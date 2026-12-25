@@ -1,0 +1,6 @@
+//! The departsync server.  It answers the watch app's requests.
+
+pub mod api;
+pub mod departures;
+pub mod feed;
+pub mod gtfs_rt;

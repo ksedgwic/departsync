@@ -4,9 +4,25 @@ Instructions for AI agents working in this repository.
 
 ## Project
 
-departsync is an app for an Android (Wear OS) watch.  It is at the
-setup stage: no language, layout, build or test commands are chosen
-yet.  Add them to this file when they exist.
+departsync is an app for an Android (Wear OS) watch.  It shows the
+transit departures at a stop.  The tree holds one directory for each
+program and `docs/` for the requirements and design decisions.
+
+- `server/`: the departsync server, in Rust.  It answers the watch
+  app's requests.  `server/README.md` describes its calls and
+  settings.
+- The watch app is not started.  No language, build or test commands
+  are chosen for it yet.  Add them to this file when they exist.
+
+## Server: build and test
+
+Run these in `server/`:
+
+- `cargo build`
+- `cargo test` runs the whole suite.  It needs no network: the tests
+  read the saved feeds in `server/tests/data/`.
+- Before handing off a change: `cargo fmt`, and
+  `cargo clippy --all-targets -- -D warnings`.
 
 ## Who you work for
 

@@ -1,0 +1,301 @@
+//! The departures call over HTTP, with a local server in place of the feed
+//! source.
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+
+use axum::Router;
+use axum::extract::Query;
+use axum::http::StatusCode;
+use axum::routing::get;
+use departsync_server::api::{AppState, router};
+use departsync_server::feed::FeedSource;
+use departsync_server::gtfs_rt::{
+    FeedEntity, FeedHeader, FeedMessage, StopTimeEvent, StopTimeUpdate, TripDescriptor, TripUpdate,
+};
+use prost::Message;
+use serde_json::{Value, json};
+
+const BART_FEED_TIME: i64 = 1798135207;
+
+fn bart_feed_time() -> i64 {
+    BART_FEED_TIME
+}
+
+fn saved_feed(name: &str) -> Vec<u8> {
+    let path = format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+}
+
+async fn serve(router: Router) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    address
+}
+
+/// An address on this machine that nothing listens on.
+async fn unused_address() -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    listener.local_addr().unwrap()
+}
+
+/// A feed with line names that hold a space or a slash, as some agencies
+/// have them.  Each line has one departure at stop `S`; `Blue` is there to
+/// show that `Blue Line` is not taken apart.
+fn feed_with_spaces_and_slashes() -> Vec<u8> {
+    let departure = |line: &str, seconds: i64| FeedEntity {
+        trip_update: Some(TripUpdate {
+            trip: Some(TripDescriptor {
+                trip_id: Some(format!("trip {line}")),
+                schedule_relationship: None,
+                route_id: Some(line.to_string()),
+            }),
+            stop_time_update: vec![StopTimeUpdate {
+                arrival: None,
+                departure: Some(StopTimeEvent {
+                    time: Some(BART_FEED_TIME + seconds),
+                }),
+                stop_id: Some("S".to_string()),
+                schedule_relationship: None,
+            }],
+        }),
+    };
+    FeedMessage {
+        header: Some(FeedHeader {
+            timestamp: Some(BART_FEED_TIME as u64),
+        }),
+        entity: vec![
+            departure("Blue Line", 60),
+            departure("Hollis/Holi", 120),
+            departure("Blue", 180),
+        ],
+    }
+    .encode_to_vec()
+}
+
+/// Stands in for the feed source.  `BA` has the saved BART feed, `ODD` has
+/// the feed with spaces and slashes in its line names, `BAD` has a body
+/// that is not a feed, `EMPTY` has an empty body, and any other agency gets
+/// an error status.
+async fn feed_source(Query(params): Query<HashMap<String, String>>) -> (StatusCode, Vec<u8>) {
+    match params.get("agency").map(String::as_str) {
+        Some("BA") => (StatusCode::OK, saved_feed("bart.pb")),
+        Some("ODD") => (StatusCode::OK, feed_with_spaces_and_slashes()),
+        Some("BAD") => (StatusCode::OK, b"not a feed".to_vec()),
+        Some("EMPTY") => (StatusCode::OK, Vec::new()),
+        _ => (StatusCode::INTERNAL_SERVER_ERROR, Vec::new()),
+    }
+}
+
+/// Starts the feed source and the server, and returns the server's address.
+async fn start() -> SocketAddr {
+    let source = serve(Router::new().route("/feed", get(feed_source))).await;
+    start_with_feed_url(format!("http://{source}/feed?agency={{agency}}")).await
+}
+
+async fn start_with_feed_url(feed_url: String) -> SocketAddr {
+    let state = AppState {
+        feeds: FeedSource::new(feed_url).unwrap(),
+        clock: bart_feed_time,
+    };
+    serve(router(state)).await
+}
+
+async fn get_json(server: SocketAddr, path_and_query: &str) -> (StatusCode, Value) {
+    // Without `no_proxy` a proxy variable in the environment would send
+    // the request away from this machine.
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let response = client
+        .get(format!("http://{server}{path_and_query}"))
+        .send()
+        .await
+        .unwrap();
+    let status = StatusCode::from_u16(response.status().as_u16()).unwrap();
+    let body = response.text().await.unwrap();
+    let value = serde_json::from_str(&body).unwrap_or_else(|error| panic!("{body}: {error}"));
+    (status, value)
+}
+
+async fn departure_count(server: SocketAddr, query: &str) -> usize {
+    let (status, body) = get_json(server, &format!("/v1/departures?{query}")).await;
+    assert_eq!(status, StatusCode::OK, "{query}");
+    body["departures"].as_array().unwrap().len()
+}
+
+async fn assert_error(server: SocketAddr, query: &str, expected: StatusCode) {
+    let (status, body) = get_json(server, &format!("/v1/departures?{query}")).await;
+    assert_eq!(status, expected, "{query}");
+    assert!(body["error"].is_string(), "{query}");
+}
+
+#[tokio::test]
+async fn answers_with_the_departures_of_the_asked_lines() {
+    let server = start().await;
+    let (status, body) = get_json(
+        server,
+        "/v1/departures?agency=BA&stop=900201&lines=Red-N,Orange-N",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({
+            "agency": "BA",
+            "stop": "900201",
+            "server_time": BART_FEED_TIME,
+            "feed_time": BART_FEED_TIME,
+            "departures": [
+                {"line": "Red-N", "time": 1798135555, "trip": "1965678"},
+                {"line": "Orange-N", "time": 1798136083, "trip": "1965380"},
+                {"line": "Red-N", "time": 1798136595, "trip": "1965679"},
+                {"line": "Orange-N", "time": 1798137283, "trip": "1965381"},
+                {"line": "Red-N", "time": 1798137795, "trip": "1965680"},
+                {"line": "Orange-N", "time": 1798138483, "trip": "1965382"},
+            ],
+        })
+    );
+}
+
+/// The platform has three Red-N and three Orange-N trains in the hour.
+#[tokio::test]
+async fn the_lines_parameter_limits_the_answer() {
+    let server = start().await;
+    assert_eq!(
+        departure_count(server, "agency=BA&stop=900201&lines=Red-N").await,
+        3
+    );
+    assert_eq!(departure_count(server, "agency=BA&stop=900201").await, 6);
+    assert_eq!(
+        departure_count(server, "agency=BA&stop=900201&lines=").await,
+        6
+    );
+}
+
+#[tokio::test]
+async fn spaces_and_empty_items_in_lines_are_ignored() {
+    let server = start().await;
+    assert_eq!(
+        departure_count(server, "agency=BA&stop=900201&lines=%20Red-N%20,,").await,
+        3
+    );
+}
+
+async fn departure_lines(server: SocketAddr, query: &str) -> Vec<String> {
+    let (status, body) = get_json(server, &format!("/v1/departures?{query}")).await;
+    assert_eq!(status, StatusCode::OK, "{query}");
+    let departures = body["departures"].as_array().unwrap();
+    let line = |departure: &Value| departure["line"].as_str().unwrap().to_string();
+    departures.iter().map(line).collect()
+}
+
+#[tokio::test]
+async fn an_escaped_line_name_with_a_space_or_a_slash_is_matched() {
+    let server = start().await;
+    // As the watch app writes them: "+" for the space, "%2F" for the slash
+    // and "%2C" for the comma between two lines.
+    assert_eq!(
+        departure_lines(server, "agency=ODD&stop=S&lines=Blue+Line%2CHollis%2FHoli").await,
+        ["Blue Line", "Hollis/Holi"]
+    );
+    assert_eq!(
+        departure_lines(server, "agency=ODD&stop=S&lines=Blue%20Line").await,
+        ["Blue Line"]
+    );
+    assert_eq!(
+        departure_lines(server, "agency=ODD&stop=S&lines=Blue").await,
+        ["Blue"]
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_stop_has_an_empty_list() {
+    let server = start().await;
+    assert_eq!(departure_count(server, "agency=BA&stop=nowhere").await, 0);
+}
+
+#[tokio::test]
+async fn refuses_a_request_without_agency_or_stop() {
+    let server = start().await;
+    for query in [
+        "stop=900201",
+        "agency=&stop=900201",
+        "agency=BA",
+        "agency=BA&stop=",
+        "",
+    ] {
+        assert_error(server, query, StatusCode::BAD_REQUEST).await;
+    }
+}
+
+#[tokio::test]
+async fn refuses_a_parameter_that_is_given_twice() {
+    let server = start().await;
+    for query in [
+        "agency=BA&agency=XX&stop=900201",
+        "agency=BA&stop=900201&stop=900202",
+    ] {
+        assert_error(server, query, StatusCode::BAD_REQUEST).await;
+    }
+}
+
+/// The agency becomes part of the feed's address.  `A%26b%3Dc` is `A&b=c`,
+/// which would add a parameter to it.
+#[tokio::test]
+async fn refuses_an_agency_that_is_not_a_code() {
+    let server = start().await;
+    for agency in ["A%26b%3Dc", "..%2Fother", "B%20A", "ABCDEFGHI"] {
+        let query = format!("agency={agency}&stop=900201");
+        assert_error(server, &query, StatusCode::BAD_REQUEST).await;
+    }
+}
+
+#[tokio::test]
+async fn reports_a_feed_that_cannot_be_read() {
+    let server = start().await;
+    // The source answers with an error status, with a body that is not a
+    // feed, and with an empty body.
+    for agency in ["XX", "BAD", "EMPTY"] {
+        let query = format!("agency={agency}&stop=900201");
+        assert_error(server, &query, StatusCode::BAD_GATEWAY).await;
+    }
+}
+
+#[tokio::test]
+async fn reports_a_feed_source_that_refuses_the_connection() {
+    let unused = unused_address().await;
+    let server = start_with_feed_url(format!("http://{unused}/feed?agency={{agency}}")).await;
+    assert_error(server, "agency=BA&stop=900201", StatusCode::BAD_GATEWAY).await;
+}
+
+#[tokio::test]
+async fn a_fetch_error_does_not_name_the_feed_address() {
+    let unused = unused_address().await;
+    let feeds = FeedSource::new(format!(
+        "http://{unused}/private-path?agency={{agency}}&key=private-key"
+    ))
+    .unwrap();
+    let message = match feeds.fetch("BA").await {
+        Ok(_) => panic!("the fetch succeeded"),
+        Err(error) => error.to_string(),
+    };
+    for part in ["private-path", "private-key", &unused.to_string()] {
+        assert!(!message.contains(part), "{message}");
+    }
+}
+
+#[test]
+fn a_feed_address_needs_the_agency_placeholder() {
+    assert!(FeedSource::new("http://127.0.0.1/feed".to_string()).is_err());
+}
+
+#[test]
+fn a_feed_address_must_be_an_http_address() {
+    for address in [
+        "feeds.example/feed?agency={agency}",
+        "ftp://feeds.example/feed?agency={agency}",
+    ] {
+        assert!(FeedSource::new(address.to_string()).is_err(), "{address}");
+    }
+    assert!(FeedSource::new("https://feeds.example/feed?agency={agency}".to_string()).is_ok());
+}
