@@ -2,10 +2,10 @@
 
 Two questions about how departsync is built: whether the watch app
 needs a phone app, and where the project is developed and tested.
-State of 2026-12-23.
+State of 2026-12-24.
 
 - Each point is marked **Decided** or **Open**.  A decided point
-  names who decided it and when.
+  names who decided it and when.  Dates are UTC.
 - A line that starts "Proposed" is a suggestion from the agent
   session that prepared this file.  It is not a decision.
 - Numbers in brackets refer to the sources at the end.
@@ -17,7 +17,8 @@ The requirements and the discussion behind them are in
 
 ### Requirements that bear on the question
 
-Stated by Ken on 2026-12-23:
+Stated by Ken on 2026-12-23.  They are requirements 9 to 12 in the
+requirements discussion:
 
 - In use the app is watch only.  The user does not take out the
   phone.
@@ -55,12 +56,24 @@ Stated by Ken on 2026-12-23:
   recommend that Wear OS apps work independently of a phone so users
   can complete tasks on a watch without access to an Android or iOS
   phone."  [4]
+- The trip-update feeds hold predicted times for each stop.  They do
+  not hold vehicle positions.  The timeline needs times only.
+- Some agencies also answer a request for the departures at one
+  stop.  One such answer, for one rail stop and one direction, was
+  measured in the design discussion at 1.4 kB.
 - Feed providers issue API keys with request limits.  A key built
   into an app package can be read out of it.
+- An Android app refuses unencrypted HTTP unless its configuration
+  allows it.  "Starting with Android 9 (API level 28), cleartext
+  support is disabled by default."  [11]
 
 ### Points
 
 - **Decided: in use the app is watch only.**  (Ken, 2026-12-23)
+
+- **Decided: the main watch screen is settled first, with mockups.**
+  (Ken, 2026-12-23)
+  The decisions about a phone app and about a server wait for it.
 
 - **Open: whether there is a phone app at all.**
   Of the requirements above, only the choice of connections gains
@@ -83,32 +96,61 @@ Stated by Ken on 2026-12-23:
   Proposed: option 1 first.  Option 2 if the watch screen proves too
   small.
 
-- **Open: what polls the transit feeds.**
-  Three options:
-  1. The watch downloads the feeds.  Slow over Bluetooth, and each
-     download costs battery.
+- **Open: where the watch gets the departures.**
+  Four options:
+  1. The watch downloads the whole feeds.  Slow over Bluetooth, and
+     each download costs battery.
   2. A phone app downloads them and passes the result to the watch.
      It has to run in the background, which Android restricts, and
      Google advises against this path.
   3. A server polls the feeds and answers the watch with the
      departures for the chosen stops only.  The watch asks while the
      timeline is on screen.
-  With option 3 the API keys stay on the server.  The same server
-  could answer an app on another watch platform; Apple Watch support
-  is an open question in the requirements discussion.
+  4. The watch sends an agency's own request for one stop, where the
+     agency has one.  No server.  Where the agency requires a key,
+     the key is in the app package.
+  With option 3 the API keys stay on the server, and the server's
+  cache keeps the requests of several users from each going to the
+  agency.  The same server could answer an app on another watch
+  platform; Apple Watch support is an open question in the
+  requirements discussion.
+  Ken (2026-12-24): the simplest thing first.  He sees much to gain
+  from the proxy he already runs for another project; see the next
+  point.  This is a preference, not a decision.
+  Set aside in the design discussion: Google's Routes API.  It plans
+  a trip from A to B and has no request for the departures at one
+  stop.
   Proposed: option 3.
+  Proposed in the design discussion: option 4 for the first version,
+  and a server once other people use the app.
 
 - **Open: where the server part lives and who runs it.**
   A proxy that already fetches such feeds for another project exists.
-  It passes whole feeds through.  An answer per stop would be new
-  work, in that proxy or in a service of this project.
+  What it has: the trip-update feeds of the agencies of one regional
+  feed provider, and a cache of 30 seconds.  It adds the provider's
+  key to each request, so a client needs none.  It already fetches
+  the two feeds measured above, so a watch causes few or no further
+  requests to the provider.
+  What it lacks: an answer per stop for those two agencies.  It runs
+  a service that gives such answers for one rail line of another
+  agency (SIRI stop monitoring, in JSON).  That service has not been
+  tried with the feeds of other agencies.
+  Needed as well before people other than the developers use it:
+  HTTPS [11], and a limit on who may use it.
+  The proxy's address and request paths stay out of this repository;
+  see "Private data" in `AGENTS.md`.
 
-- **Open: how often position and departures are refreshed while the
-  timeline is on screen.**
+- **Decided: the departure predictions are read about once a minute,
+  the user's position often.**  (Ken, 2026-12-24)
+  The position is read often from the start.  The rate is lowered
+  only if the power use proves a problem.  Reason: the app is in use
+  for at most about 15 minutes at a time.
   The requirements have the user's mark move along the line as the
-  user walks.  Google's advice for battery life is to ask for a
-  location no more than once per minute [1], which is too coarse for
-  that.  The cost of a faster rate has to be measured on a real
+  user walks.  Google's advice for battery life, a location no more
+  than once per minute [1], is too coarse for that.
+  Proposed in the design discussion as starting values: 60 seconds
+  for the predictions, 5 seconds for the position.
+  Open under it: the power use at that rate, measured on a real
   watch.
 
 - **Open: whether departures show without opening the app.**
@@ -205,7 +247,7 @@ Stated by Ken on 2026-12-23:
 
 ## Sources
 
-Read on 2026-12-23.
+Sources 1 to 10 read on 2026-12-23, source 11 on 2026-12-24.
 
 1. [Detect location on Wear OS](https://developer.android.com/training/articles/wear-location-detection)
 2. [Network access and sync on Wear OS](https://developer.android.com/training/wearables/data/network-access)
@@ -217,3 +259,4 @@ Read on 2026-12-23.
 8. [Debug Wear OS over Wi-Fi](https://developer.android.com/training/wearables/get-started/debug-wifi)
 9. [Debug a Wear OS app](https://developer.android.com/training/wearables/get-started/debugging)
 10. [Compose Preview Screenshot Testing](https://developer.android.com/studio/preview/compose-screenshot-testing)
+11. [Network security configuration](https://developer.android.com/privacy-and-security/security-config)

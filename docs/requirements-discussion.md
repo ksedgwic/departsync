@@ -32,6 +32,21 @@ and ready to go home.
    later one.
 8. Intended users: people who walk a few minutes to reach the stop.
 
+### Stated outside the discussion
+
+Ken stated these on 2026-12-23 to the agent session that prepared
+[design-decisions.md](./design-decisions.md).  That file lists them
+too and sets out the questions that follow from them.
+
+9. In use the app is watch only.  The user does not take out the
+   phone.
+10. The first time in a place, the user chooses which transit
+    connections matter there.  Ken: a phone may suit this better
+    than a watch.
+11. The app depends on the user's location.  Requirements 1 and 2
+    name two uses of it.
+12. The transit feeds have to be polled.
+
 ## Open questions
 
 ### Raised in the discussion
@@ -60,6 +75,9 @@ Not discussed yet.
   walking route, or the user's measured pace?
 - Choice of stop and lines.  Does the user pick them beforehand for
   each place, or does the app pick them from time and location?
+  Requirement 10 answers part of this: the user chooses the
+  connections for a place.  How the user chooses them is open; see
+  [design-decisions.md](./design-decisions.md).
 - Several departures.  How many trains or buses does the line show
   at once?  Can it show more than one stop?
 
