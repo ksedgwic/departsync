@@ -12,10 +12,15 @@ import java.net.HttpURLConnection
 
 /**
  * The body of the server's answer to the request on [connection]: a POST of
- * the JSON text [post], or a GET without one.  Throws an IOException when the
- * server cannot be reached or does not answer with 200.
+ * the JSON text [post], or a GET without one.  The request carries
+ * [accessToken] unless it is empty.  Throws an IOException when the server
+ * cannot be reached or does not answer with 200.
  */
-internal suspend fun answerBody(connection: HttpURLConnection, post: String? = null): String = withContext(Dispatchers.IO) {
+internal suspend fun answerBody(
+    connection: HttpURLConnection,
+    accessToken: String,
+    post: String? = null,
+): String = withContext(Dispatchers.IO) {
     // Cancelling the coroutine does not end a connection that waits for
     // the network.  Closing the connection does.  The closer runs at once
     // up to its wait, so that it is waiting before the request is made.
@@ -30,6 +35,10 @@ internal suspend fun answerBody(connection: HttpURLConnection, post: String? = n
         ensureActive()
         connection.connectTimeout = CONNECT_TIMEOUT_MILLIS
         connection.readTimeout = READ_TIMEOUT_MILLIS
+        // The token and a walk request's places go to the server's address
+        // and to no other.
+        connection.instanceFollowRedirects = false
+        if (accessToken.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer $accessToken")
         if (post != null) {
             connection.requestMethod = "POST"
             connection.doOutput = true

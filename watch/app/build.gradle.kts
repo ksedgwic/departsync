@@ -8,6 +8,9 @@ plugins {
 // build machine through "adb reverse tcp:8650 tcp:8650".
 val server = providers.gradleProperty("departsync.server").getOrElse("http://127.0.0.1:8650")
 
+// The token that the server asks for, when it limits who uses it.
+val accessToken = providers.gradleProperty("departsync.accessToken").getOrElse("")
+
 // A target of the developer's own, in a file that git ignores.  Without the
 // file the app shows the sample target of Target.kt.
 val localTarget = providers.fileContents(rootProject.layout.projectDirectory.file("local-target.json")).asText.getOrElse("")
@@ -30,6 +33,7 @@ android {
         versionName = "0.1.0"
 
         buildConfigField("String", "SERVER", "\"$server\"")
+        buildConfigField("String", "ACCESS_TOKEN", javaLiteral(accessToken))
         buildConfigField("String", "LOCAL_TARGET", javaLiteral(localTarget))
     }
 

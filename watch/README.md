@@ -141,7 +141,7 @@ belong in the repository.
 The app does not start with a target file that it cannot read.
 `./gradlew :app:testDebugUnitTest` reports such a file.
 
-## The server's address
+## The server's address and access token
 
 The address is fixed when the app is built, from the Gradle property
 `departsync.server`.  Set it on the command line with
@@ -153,6 +153,19 @@ watch itself.  With `adb reverse tcp:8650 tcp:8650` that port leads to
 a server on the build machine while the watch is connected over adb.
 The app allows plain HTTP only to the watch itself; any other address
 needs HTTPS.
+
+A server that limits who uses it asks for an access token.  The token
+is fixed when the app is built, from the Gradle property
+`departsync.accessToken`, and the app sends it with each request.
+Without the property the app sends none.
+
+- Set the property in the `gradle.properties` file of the Gradle user
+  home.  On the command line the shell would keep the token in its
+  history.
+- The built app holds the token as text.  An app that is built with a
+  token is for the builder's own watch, not for giving to others.
+- The app follows no redirect.  The token and a walk request's
+  position go to the server's address and to no other.
 
 ## Build
 

@@ -5,13 +5,16 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::rejection::{JsonRejection, QueryRejection};
-use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::extract::{Query, Request, State};
+use axum::http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
+use axum::http::{HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+use crate::access::AccessToken;
 use crate::departures::{Departure, departures_at_stop};
 use crate::feed::FeedSource;
 use crate::walk::{Place, Walk, WalkError, WalkSource};
@@ -26,16 +29,20 @@ pub struct AppState {
     /// The routing service of the walk call.  `None` when the server has
     /// no key for it.
     pub walks: Option<WalkSource>,
+    /// The token that each request must carry.  `None` when the server
+    /// does not limit who uses it.
+    pub access: Option<AccessToken>,
     /// The current time in seconds since the Unix epoch.
     pub clock: fn() -> i64,
 }
 
 impl AppState {
     /// A state that reads the time from the system clock.
-    pub fn new(feeds: FeedSource, walks: Option<WalkSource>) -> Self {
+    pub fn new(feeds: FeedSource, walks: Option<WalkSource>, access: Option<AccessToken>) -> Self {
         Self {
             feeds,
             walks,
+            access,
             clock: system_time,
         }
     }
@@ -49,10 +56,32 @@ fn system_time() -> i64 {
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let state = Arc::new(state);
+    let calls = Router::new()
         .route("/v1/departures", get(departures))
         .route("/v1/walk", post(walk))
-        .with_state(Arc::new(state))
+        .with_state(state.clone());
+    // The check stands in front of the calls as a whole.  As a layer on
+    // the calls it would let their router add a call's methods to the
+    // answer of a refused request, which tells that the address is a call.
+    Router::new()
+        .fallback_service(calls)
+        .layer(middleware::from_fn_with_state(state, check_access))
+}
+
+/// Refuses a request that does not carry the access token, when the server
+/// has one.
+async fn check_access(
+    State(state): State<Arc<AppState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    match &state.access {
+        Some(token) if !token.admits(request.headers().get(AUTHORIZATION)) => {
+            ApiError::NoAccess.into_response()
+        }
+        _ => next.run(request).await,
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -85,6 +114,7 @@ struct WalkParams {
 enum ApiError {
     BadRequest(&'static str),
     FeedUnavailable,
+    NoAccess,
     NoWalkingRoute,
     RoutingUnavailable,
     WalkNotSetUp,
@@ -103,6 +133,10 @@ impl IntoResponse for ApiError {
                 StatusCode::BAD_GATEWAY,
                 "the feed of this agency could not be read",
             ),
+            ApiError::NoAccess => (
+                StatusCode::UNAUTHORIZED,
+                "the request does not carry the access token",
+            ),
             ApiError::NoWalkingRoute => (
                 StatusCode::NOT_FOUND,
                 "there is no walking route between the two places",
@@ -116,7 +150,14 @@ impl IntoResponse for ApiError {
                 "this server has no key for the routing service",
             ),
         };
-        (status, Json(ErrorAnswer { error })).into_response()
+        let mut response = (status, Json(ErrorAnswer { error })).into_response();
+        if status == StatusCode::UNAUTHORIZED {
+            // HTTP asks a 401 answer to name the way to get access.
+            response
+                .headers_mut()
+                .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        response
     }
 }
 

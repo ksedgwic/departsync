@@ -78,6 +78,7 @@ async fn start_with(walks: Option<WalkSource>) -> SocketAddr {
     let state = AppState {
         feeds: FeedSource::new("http://127.0.0.1:9/feed?agency={agency}".to_string()).unwrap(),
         walks,
+        access: None,
         clock: || 0,
     };
     serve(router(state)).await

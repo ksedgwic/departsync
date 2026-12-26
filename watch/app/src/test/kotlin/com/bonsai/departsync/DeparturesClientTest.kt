@@ -29,17 +29,23 @@ class DeparturesClientTest {
     )
 
     private val requests = CopyOnWriteArrayList<String>()
+    private val authorizations = CopyOnWriteArrayList<String?>()
     private var status = 200
     private var body = ""
+    private var location: String? = null
     private var holdMillis = 0L
     private val release = CountDownLatch(1)
 
     private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
         createContext("/") { exchange ->
+            authorizations += exchange.requestHeaders.getFirst("Authorization")
             requests += "${exchange.requestMethod} ${exchange.requestURI}"
             release.await(holdMillis, TimeUnit.MILLISECONDS)
             val bytes = body.toByteArray()
-            exchange.sendResponseHeaders(status, bytes.size.toLong())
+            // A redirect leads to "/elsewhere", which answers with the body.
+            val elsewhere = exchange.requestURI.path == "/elsewhere"
+            if (!elsewhere) location?.let { exchange.responseHeaders.add("Location", it) }
+            exchange.sendResponseHeaders(if (elsewhere) 200 else status, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
         start()
@@ -96,6 +102,28 @@ class DeparturesClientTest {
     fun aFeedWithoutATimeGivesNone() {
         body = """{"agency": "BA", "stop": "900201", "server_time": 1798163500, "feed_time": null, "departures": []}"""
         assertEquals(DeparturesAnswer(1798163500, null, emptyList()), runBlocking { client.fetch(target) })
+    }
+
+    @Test
+    fun aClientWithAnAccessTokenSendsItWithEachRequest() {
+        body = """{"server_time": 1798163500, "departures": []}"""
+        val withToken = DeparturesClient("http://127.0.0.1:${server.address.port}", accessToken = "s3cret")
+
+        runBlocking { withToken.fetch(target) }
+        // The client without a token sends no such header.
+        runBlocking { client.fetch(target) }
+
+        assertEquals(listOf("Bearer s3cret", null), authorizations)
+    }
+
+    @Test
+    fun aRedirectIsAnErrorAndIsNotFollowed() {
+        status = 302
+        location = "/elsewhere"
+        body = """{"server_time": 1798163500, "departures": []}"""
+
+        assertThrows(IOException::class.java) { runBlocking { client.fetch(target) } }
+        assertEquals(1, requests.size)
     }
 
     @Test

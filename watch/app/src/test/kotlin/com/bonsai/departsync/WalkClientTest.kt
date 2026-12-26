@@ -25,18 +25,24 @@ class WalkClientTest {
     private val to = Position(37.808983, -122.26786)
 
     private val requests = CopyOnWriteArrayList<String>()
+    private val authorizations = CopyOnWriteArrayList<String?>()
     private var status = 200
     private var body = ""
+    private var location: String? = null
     private var holdMillis = 0L
     private val release = CountDownLatch(1)
 
     private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
         createContext("/") { exchange ->
+            authorizations += exchange.requestHeaders.getFirst("Authorization")
             val sent = exchange.requestBody.readBytes().decodeToString()
             requests += "${exchange.requestMethod} ${exchange.requestURI} ${exchange.requestHeaders.getFirst("Content-Type")} $sent"
             release.await(holdMillis, TimeUnit.MILLISECONDS)
             val bytes = body.toByteArray()
-            exchange.sendResponseHeaders(status, bytes.size.toLong())
+            // A redirect leads to "/elsewhere", which answers with the body.
+            val elsewhere = exchange.requestURI.path == "/elsewhere"
+            if (!elsewhere) location?.let { exchange.responseHeaders.add("Location", it) }
+            exchange.sendResponseHeaders(if (elsewhere) 200 else status, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
         start()
@@ -64,6 +70,28 @@ class WalkClientTest {
             requests,
         )
         assertEquals(WalkAnswer(298), answer)
+    }
+
+    @Test
+    fun aClientWithAnAccessTokenSendsItWithEachRequest() {
+        body = """{"seconds": 298, "metres": 371}"""
+        val withToken = WalkClient("http://127.0.0.1:${server.address.port}", accessToken = "s3cret")
+
+        runBlocking { withToken.route(from, to) }
+        // The client without a token sends no such header.
+        runBlocking { client.route(from, to) }
+
+        assertEquals(listOf("Bearer s3cret", null), authorizations)
+    }
+
+    @Test
+    fun aRedirectIsAnErrorAndIsNotFollowed() {
+        status = 302
+        location = "/elsewhere"
+        body = """{"seconds": 298, "metres": 371}"""
+
+        assertThrows(IOException::class.java) { runBlocking { client.route(from, to) } }
+        assertEquals(1, requests.size)
     }
 
     @Test

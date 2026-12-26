@@ -45,9 +45,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val target = targetFromJson(BuildConfig.LOCAL_TARGET) ?: RICHMOND_FROM_19TH_STREET
         this.target = target
-        val client = DeparturesClient(BuildConfig.SERVER)
+        val client = DeparturesClient(BuildConfig.SERVER, BuildConfig.ACCESS_TOKEN)
         val fetch: suspend () -> DeparturesAnswer = { client.fetch(target) }
-        val walks = WalkClient(BuildConfig.SERVER)
+        val walks = WalkClient(BuildConfig.SERVER, BuildConfig.ACCESS_TOKEN)
         val route: suspend (Position) -> WalkAnswer = { walks.route(from = it, to = target.entrance) }
 
         mayReadPosition = hasPrecisePosition()

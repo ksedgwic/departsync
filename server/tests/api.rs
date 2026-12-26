@@ -98,6 +98,7 @@ async fn start_with_feed_url(feed_url: String) -> SocketAddr {
     let state = AppState {
         feeds: FeedSource::new(feed_url).unwrap(),
         walks: None,
+        access: None,
         clock: bart_feed_time,
     };
     serve(router(state)).await

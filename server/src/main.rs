@@ -1,6 +1,7 @@
 use std::env;
 use std::process::ExitCode;
 
+use departsync_server::access::AccessToken;
 use departsync_server::api::{AppState, router};
 use departsync_server::feed::FeedSource;
 use departsync_server::walk::{GOOGLE_ROUTES_URL, WalkSource};
@@ -16,6 +17,10 @@ const FEED_URL_VAR: &str = "DEPARTSYNC_FEED_URL";
 /// A file that holds the key for Google's Routes API.  The walk call
 /// needs it.
 const GOOGLE_KEY_FILE_VAR: &str = "DEPARTSYNC_GOOGLE_KEY_FILE";
+
+/// A file that holds the access token.  With it the server answers only
+/// the requests that carry the token.
+const ACCESS_TOKEN_FILE_VAR: &str = "DEPARTSYNC_ACCESS_TOKEN_FILE";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -38,12 +43,17 @@ async fn run() -> Result<(), String> {
             None
         }
     };
+    let access = AccessToken::from_setting(env::var_os(ACCESS_TOKEN_FILE_VAR))
+        .map_err(|error| format!("{ACCESS_TOKEN_FILE_VAR}: {error}"))?;
+    if access.is_none() {
+        eprintln!("departsync-server: anyone may ask: {ACCESS_TOKEN_FILE_VAR} is not set");
+    }
     let listen = env::var(LISTEN_VAR).unwrap_or_else(|_| DEFAULT_LISTEN.to_string());
     let listener = tokio::net::TcpListener::bind(&listen)
         .await
         .map_err(|error| format!("cannot listen on {listen}: {error}"))?;
     eprintln!("departsync-server: listening on {listen}");
-    axum::serve(listener, router(AppState::new(feeds, walks)))
+    axum::serve(listener, router(AppState::new(feeds, walks, access)))
         .await
         .map_err(|error| format!("the server stopped: {error}"))
 }
