@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">departsync</string>
+    <!-- The name of the notification channel, shown in the system's settings for the app. -->
+    <string name="dial_channel">While the dial is open</string>
+    <!-- The notification's text: "to" and the target's destination. -->
+    <string name="to_destination">to %1$s</string>
+</resources>

@@ -1,0 +1,10 @@
+# Gradle and Android build output
+.gradle/
+build/
+.kotlin/
+
+# The SDK location and other settings of one machine
+local.properties
+
+# A developer's own target; see "A target of your own" in README.md
+local-target.json

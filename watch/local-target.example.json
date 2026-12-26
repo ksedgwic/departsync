@@ -1,0 +1,13 @@
+{
+  "stop": ["19th Street", "Oakland"],
+  "via": "BART",
+  "destination": "Richmond",
+  "agency": "BA",
+  "stopId": "900201",
+  "lines": {
+    "Red-N": {"colour": "#f20000"},
+    "Orange-N": {"colour": "#f29130"}
+  },
+  "entrance": {"latitude": 37.808983, "longitude": -122.267860},
+  "secondsToPlatform": 130
+}
