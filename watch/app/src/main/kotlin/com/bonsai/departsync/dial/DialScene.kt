@@ -7,7 +7,12 @@ package com.bonsai.departsync.dial
  */
 data class Line(val colour: Long, val name: String = "")
 
-/** A train or bus that leaves the stop [seconds] from now. */
+/**
+ * A train or bus that leaves the stop [seconds] from now.  With the user's
+ * mark on the dial, the time written beside it is counted from the moment the
+ * user reaches the stop: "+4:10" leaves that long after it, "-1:30" that
+ * long before it.
+ */
 data class Departure(val line: Line, val seconds: Int)
 
 /** What the dial shows at one moment. */

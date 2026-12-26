@@ -12,6 +12,10 @@ import kotlin.math.atan2
  * those of the design drawings of 2026-12-24, less the margin of 20 units
  * that the drawings have around the screen.  The drawings were made with
  * estimated text widths, and [ESTIMATE] is the same estimate.
+ *
+ * The departures' times are the exception.  The drawings give each one as the
+ * time to the departure.  The expected places of the signed times are the
+ * ones the layout gave when DialPictureTest's pictures were looked at.
  */
 class DialLayoutTest {
     @Test
@@ -23,14 +27,15 @@ class DialLayoutTest {
                 Spot("16th Street", 200.0f, 168.2f),
                 Spot("Mission", 200.0f, 192.2f),
                 Spot("BART", 200.0f, 214.5f),
-                Spot("9:55", 106.1f, 136.6f),
-                Spot("8:13", 130.0f, 109.8f),
-                Spot("23:15", 125.1f, 296.4f),
-                Spot("25:49", 153.5f, 323.1f),
-                Spot("34:13", 252.0f, 318.7f),
-                Spot("43:15", 314.0f, 229.8f),
-                Spot("45:49", 317.7f, 198.6f),
-                Spot("54:13", 266.8f, 112.1f),
+                // The user is 11:11 from the stop.  Two trains leave before that.
+                Spot("${MINUS}1:16", 112.7f, 136.7f),
+                Spot("${MINUS}2:58", 135.2f, 110.0f),
+                Spot("+12:04", 128.0f, 293.0f),
+                Spot("+14:38", 152.8f, 319.2f),
+                Spot("+23:02", 250.8f, 316.0f),
+                Spot("+32:04", 307.4f, 228.5f),
+                Spot("+34:38", 310.8f, 199.1f),
+                Spot("+43:02", 264.6f, 115.3f),
                 Spot("11:11", 100.3f, 166.5f),
             ),
             shapes.labels().filter { it.text != "to" && it.text != "City" },
@@ -72,9 +77,10 @@ class DialLayoutTest {
                 Spot("12", 45.3f, 281.6f),
                 Spot("12", 335.5f, 312.4f),
                 Spot("12", 306.8f, 71.7f),
-                Spot("19:19", 98.6f, 257.9f),
-                Spot("38:40", 289.0f, 278.2f),
-                Spot("53:36", 272.1f, 117.7f),
+                // The user is 0:36 from the stop.
+                Spot("+18:43", 104.1f, 255.2f),
+                Spot("+38:04", 284.8f, 274.9f),
+                Spot("+53:00", 269.4f, 121.0f),
                 Spot("0:36", 191.6f, 75.9f),
             ),
             shapes.labels().filter { it.text != "to" && it.text != "City" },
@@ -117,7 +123,21 @@ class DialLayoutTest {
     }
 
     @Test
-    fun withoutTheUsersTimeThereIsNoMarkAndEveryDepartureHasItsTime() {
+    fun withTheUsersMarkATimeIsCountedFromTheMomentTheUserReachesTheStop() {
+        // The user at 5:00.  One train leaves a minute before, one at that moment, one 3:30 after.
+        val scene = TRAINS.copy(
+            userSeconds = 300,
+            departures = listOf(Departure(RED, 240), Departure(RED, 300), Departure(RED, 510)),
+        )
+        // The last one is the user's own time.
+        assertEquals(
+            listOf("${MINUS}1:00", "+0:00", "+3:30", "5:00"),
+            layoutDial(scene, ESTIMATE).labels().map { it.text }.filter { ':' in it },
+        )
+    }
+
+    @Test
+    fun withoutTheUsersTimeThereIsNoMarkAndEveryTimeIsTheOneToTheDeparture() {
         val shapes = layoutDial(TRAINS.copy(userSeconds = null), ESTIMATE)
         assertTrue(shapes.none { it is Triangle })
         assertEquals(TRAINS.departures.size, shapes.filterIsInstance<Box>().size)
@@ -131,6 +151,11 @@ class DialLayoutTest {
     fun aUserBeyondTheTimeLineHasNoMark() {
         val shapes = layoutDial(TRAINS.copy(userSeconds = DIAL_REACH_SECONDS + 1), ESTIMATE)
         assertTrue(shapes.none { it is Triangle })
+        // Without the mark the times are the ones to the departures.
+        assertEquals(
+            TRAINS.departures.map { minutesAndSeconds(it.seconds) }.toSet(),
+            shapes.labels().map { it.text }.filter { ':' in it }.toSet(),
+        )
     }
 
     @Test
@@ -153,14 +178,14 @@ class DialLayoutTest {
         val scene = TRAINS.copy(userSeconds = 543, departures = listOf(Departure(RED, 493), Departure(RED, 595)))
         val shapes = layoutDial(scene, ESTIMATE)
         val mark = shapes.filterIsInstance<Box>().single { it.colour == 0xFFFFFFFF }.bounds()
-        val before = shapes.time("8:13")
-        val after = shapes.time("9:55")
+        val before = shapes.time("${MINUS}0:50")
+        val after = shapes.time("+0:52")
 
         assertFalse(touch(before.bounds(), mark))
         assertFalse(touch(after.bounds(), mark))
         // The squares are at 310.7 and 300.5 degrees.  Toward the stop is clockwise.
-        assertTrue("8:13 is at ${before.degrees()}", before.degrees() > 311.5f)
-        assertTrue("9:55 is at ${after.degrees()}", after.degrees() < 299.5f)
+        assertTrue("the time of the train before is at ${before.degrees()}", before.degrees() > 311.5f)
+        assertTrue("the time of the train after is at ${after.degrees()}", after.degrees() < 299.5f)
     }
 
     @Test
@@ -198,7 +223,7 @@ class DialLayoutTest {
         val scene = TRAINS.copy(userSeconds = 150, departures = listOf(Departure(RED, 100)))
         val shapes = layoutDial(scene, ESTIMATE)
         val mark = shapes.filterIsInstance<Box>().single { it.colour == 0xFFFFFFFF }.bounds()
-        val time = shapes.time("1:40")
+        val time = shapes.time("${MINUS}0:50")
         assertFalse(touch(time.bounds(), mark))
         // Still on the radius of its square, which is at 350 degrees.
         assertEquals(350f, time.degrees(), 0.5f)
@@ -219,7 +244,9 @@ class DialLayoutTest {
         assertTrue(live.filterIsInstance<Box>().all { it.outline == 0f })
         // The line's number is in the line's colour, the times are grey, the user's mark is as before.
         assertTrue(old.filterIsInstance<Label>().filter { it.text == "12" }.all { it.colour == 0xFF90CAF9 })
-        assertTrue(old.filterIsInstance<Label>().filter { it.text.length == 5 && ':' in it.text }.all { it.colour == 0xFFBDBDBD })
+        val times = old.filterIsInstance<Label>().filter { it.text.startsWith("+") }
+        assertEquals(3, times.size)
+        assertTrue(times.all { it.colour == 0xFFBDBDBD })
         assertEquals(0xFF000000, old.filterIsInstance<Label>().single { it.text == "0:36" }.colour)
     }
 
@@ -262,10 +289,22 @@ class DialLayoutTest {
         assertEquals("9:05", minutesAndSeconds(545))
         assertEquals("57:00", minutesAndSeconds(3420))
     }
+
+    @Test
+    fun aTimeCountedFromTheUserHasASign() {
+        assertEquals("+0:00", signedMinutesAndSeconds(0))
+        assertEquals("+0:07", signedMinutesAndSeconds(7))
+        assertEquals("+12:04", signedMinutesAndSeconds(724))
+        assertEquals("${MINUS}0:50", signedMinutesAndSeconds(-50))
+        assertEquals("${MINUS}2:58", signedMinutesAndSeconds(-178))
+    }
 }
 
 private val RED = Line(0xFFE53935)
 private val BUS = Line(0xFF90CAF9, "12")
+
+/** The minus sign of a departure that leaves before the user reaches the stop. */
+private const val MINUS = '\u2212'
 
 private class Bounds(val left: Float, val top: Float, val right: Float, val bottom: Float)
 
@@ -307,6 +346,8 @@ private val ESTIMATE = TextWidth { text, size, bold ->
             when {
                 it == ':' -> if (bold) 0.30 else 0.27
                 it.isDigit() -> 0.572
+                // A sign is taken to be as wide as a digit.
+                it == '+' || it == MINUS -> 0.572
                 else -> 0.93
             }
         }.toFloat() * size

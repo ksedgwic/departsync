@@ -148,8 +148,9 @@ fun layoutDial(scene: DialScene, textWidth: TextWidth): List<Shape> {
     centreRows(scene, textWidth, shapes, taken)
 
     // A departure is a square in its line's colour on the time line.  It looks
-    // the same whether it leaves before or after the user reaches the stop.
-    // When the times are old, the square is an outline and the time is grey.
+    // the same whether it leaves before or after the user reaches the stop;
+    // the sign of its time tells the two apart.  When the times are old, the
+    // square is an outline and the time is grey.
     val squares = scene.departures
         .filter { it.seconds in 0..DIAL_REACH_SECONDS }
         .map { departure ->
@@ -165,6 +166,10 @@ fun layoutDial(scene: DialScene, textWidth: TextWidth): List<Shape> {
             Square(departure.seconds, angle, width, boundsOf(at.x, at.y, width, SQUARE))
         }
 
+    // A departure's time is counted from the moment the user reaches the stop,
+    // with a sign.  Without the user's mark there is no such moment, and the
+    // time is the one to the departure, without a sign.
+    //
     // The times are placed after all squares are known: first the departures
     // before the user, from the user toward the stop, then the ones after the
     // user, outward.  A time that has to move tries the direction away from
@@ -173,7 +178,7 @@ fun layoutDial(scene: DialScene, textWidth: TextWidth): List<Shape> {
     val before = squares.filter { userSeconds != null && it.seconds < userSeconds }.sortedByDescending { it.seconds }
     val after = squares.filter { userSeconds == null || it.seconds >= userSeconds }.sortedBy { it.seconds }
     for (square in before + after) {
-        val text = minutesAndSeconds(square.seconds)
+        val text = userSeconds?.let { signedMinutesAndSeconds(square.seconds - it) } ?: minutesAndSeconds(square.seconds)
         val width = textWidth.of(text, TIME_SIZE, false)
         val others = taken + squares.filter { it !== square }.map { it.bounds }
         val awayFromUser = if (square in before) 1 else -1
@@ -188,6 +193,13 @@ fun layoutDial(scene: DialScene, textWidth: TextWidth): List<Shape> {
 
 /** "m:ss" for a number of seconds. */
 fun minutesAndSeconds(seconds: Int): String = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+
+/**
+ * "+m:ss" for a number of seconds, and "-m:ss" for a negative one.  The minus
+ * is the minus sign U+2212, which is as wide as the plus.
+ */
+fun signedMinutesAndSeconds(seconds: Int): String =
+    (if (seconds < 0) "\u2212" else "+") + minutesAndSeconds(abs(seconds))
 
 private class Point(val x: Float, val y: Float)
 
