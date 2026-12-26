@@ -45,10 +45,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val target = targetFromJson(BuildConfig.LOCAL_TARGET) ?: RICHMOND_FROM_19TH_STREET
         this.target = target
-        val client = DeparturesClient(BuildConfig.SERVER, BuildConfig.ACCESS_TOKEN)
-        val fetch: suspend () -> DeparturesAnswer = { client.fetch(target) }
-        val walks = WalkClient(BuildConfig.SERVER, BuildConfig.ACCESS_TOKEN)
-        val route: suspend (Position) -> WalkAnswer = { walks.route(from = it, to = target.entrance) }
+        val requests = (application as DepartsyncApp).requestsFor(target)
 
         mayReadPosition = hasPrecisePosition()
         asking = savedInstanceState?.getBoolean(ASKING) ?: false
@@ -63,7 +60,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val fixes = remember(mayReadPosition) { if (mayReadPosition) positionFixes(this) else emptyFlow() }
-            DialScreen(target, fetch, route, SystemClock::elapsedRealtime, fixes)
+            DialScreen(target, requests.fetch, requests.route, SystemClock::elapsedRealtime, fixes)
         }
     }
 

@@ -1,7 +1,6 @@
 package com.bonsai.departsync
 
 import android.Manifest
-import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.pm.PackageManager
@@ -30,7 +29,7 @@ private const val NOTIFICATIONS = Manifest.permission.POST_NOTIFICATIONS
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w192dp-h192dp-round-xhdpi")
 class MainActivityTest {
-    private val app = ApplicationProvider.getApplicationContext<Application>()
+    private val app = ApplicationProvider.getApplicationContext<TestApp>()
     private val started = mutableListOf<ActivityController<MainActivity>>()
 
     private fun start(savedState: Bundle? = null): ActivityController<MainActivity> {
@@ -57,6 +56,19 @@ class MainActivityTest {
             if (it in granted) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED
         }
         onRequestPermissionsResult(question.requestCode, question.requestedPermissions, results.toIntArray())
+    }
+
+    @Test
+    fun theDialsRequestsComeFromTheApp() {
+        start()
+        assertEquals(1, app.requestsTaken)
+    }
+
+    @Test
+    fun theManifestNamesTheAppWhoseRequestsGoToTheServer() {
+        // The tests run in TestApp, so only the manifest says which app the watch runs.
+        // `name` is the manifest's entry; Robolectric puts TestApp in `className`.
+        assertEquals(DepartsyncApp::class.java.name, app.applicationInfo.name)
     }
 
     @Test

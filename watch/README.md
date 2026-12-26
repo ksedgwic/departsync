@@ -189,8 +189,10 @@ Run these in `watch/`:
 - `./gradlew :app:assembleDebug` builds
   `app/build/outputs/apk/debug/app-debug.apk`.
 - `./gradlew :app:testDebugUnitTest` runs the tests.  They need no
-  watch and no emulator.  The first run downloads the copy of Android
-  that Robolectric runs the drawing tests on.
+  watch and no emulator.  They send no request to the server that the
+  build names: Robolectric runs them in `TestApp`, whose requests are
+  not sent.  The first run downloads the copy of Android that
+  Robolectric runs the drawing tests on.
 - `./gradlew :app:lintDebug` runs Android lint.
 - `./gradlew :app:installDebug` installs the app on a watch that is
   connected over adb.
@@ -218,6 +220,8 @@ In `app/src/main/kotlin/com/bonsai/departsync/`:
   the dial's content at a given time.
 - `DeparturesClient.kt` and `WalkClient.kt`: the two requests to the
   server.  `Http.kt` holds what they share.
+- `DepartsyncApp.kt`: the app's object.  It makes the dial's requests
+  to the server that the build names.
 - `DialScreen.kt`: the dial with its loops: one asks for the
   departures, one reads the position, one moves the dial once a
   second.  A fourth part asks for the walking route.  They run only
@@ -226,5 +230,5 @@ In `app/src/main/kotlin/com/bonsai/departsync/`:
   it.
 - `MainActivity.kt`: the app's one activity.  It asks for the
   permissions, shows the dial screen for the target file's target or
-  for the sample target, and keeps the Ongoing Activity while the
-  dial is in front.
+  for the sample target with the app's requests, and keeps the Ongoing
+  Activity while the dial is in front.
