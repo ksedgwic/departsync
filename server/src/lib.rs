@@ -4,3 +4,4 @@ pub mod api;
 pub mod departures;
 pub mod feed;
 pub mod gtfs_rt;
+pub mod walk;

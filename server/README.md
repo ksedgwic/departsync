@@ -1,12 +1,16 @@
 # departsync server
 
-The server answers the watch app's requests.  It has one call so far:
-the departures at one stop.
+The server answers the watch app's requests.  It has two calls: the
+departures at one stop, and the walking time between two places.
 
 The watch's dial shows the next hour at one stop.  A transit agency's
 live feed holds every trip of the agency: about 40 kB for BART and
 300 kB for AC Transit by day.  The server reads the feed and returns
 the entries for one stop and the asked lines, a few hundred bytes.
+
+The dial also shows the user's walking time to the stop.  The server
+asks Google's Routes API for the walking route, so the key for that
+service stays on the server.
 
 ## Build and test
 
@@ -16,7 +20,8 @@ cargo test
 ```
 
 The tests need no network.  They read two saved feeds in
-`tests/data/`.
+`tests/data/`, and a server on the test machine stands in for the
+routing service.
 
 ## Run
 
@@ -29,12 +34,18 @@ DEPARTSYNC_FEED_URL='https://feeds.example/tripupdates?agency={agency}' \
 |---|---|---|
 | `DEPARTSYNC_FEED_URL` | Address of the GTFS-realtime trip-update feeds.  `{agency}` is replaced by the agency code of the request. | required |
 | `DEPARTSYNC_LISTEN` | Address and port the server listens on. | `127.0.0.1:8650` |
+| `DEPARTSYNC_GOOGLE_KEY_FILE` | A file that holds a Google Maps Platform key with the Routes API enabled, and nothing else.  The walk call needs it. | not set: no walk call |
 
 The server does not start when `DEPARTSYNC_FEED_URL` is not set, has
-no `{agency}` placeholder or is not an `http` or `https` address.
+no `{agency}` placeholder or is not an `http` or `https` address.  It
+does not start either when `DEPARTSYNC_GOOGLE_KEY_FILE` names a file
+that cannot be read or that holds no key.  The key file is read once,
+at the start.
 
 The server serves plain HTTP and does not check who asks.  It is meant
-to run behind a web server that adds HTTPS and limits access.
+to run behind a web server that adds HTTPS and limits access.  Each
+request to the walk call makes one request to the Routes API, which
+counts against the key's quota.
 
 The server fetches the feed on each request and keeps no copy.  The
 feed source should cache its answers.  The fetch goes straight to the
@@ -95,6 +106,49 @@ that holds a sentence.
 | 400 | `agency` or `stop` is missing or empty, `agency` is not an agency code, or a parameter is given twice. |
 | 502 | The feed could not be fetched or is not a GTFS-realtime feed.  The server writes the cause to its standard error.  It gives up on the feed source after 10 seconds, so this answer can take that long. |
 
+## Walking time between two places
+
+```
+POST /v1/walk
+Content-Type: application/json
+
+{"from": {"latitude": 37.8113, "longitude": -122.2662},
+ "to": {"latitude": 37.808983, "longitude": -122.26786}}
+```
+
+`from` and `to` are places in degrees.  They are in the body and not
+in the address, so that a web server in front of this one does not
+write a user's position to its access log.  This server writes
+neither place to its own output.
+
+The answer:
+
+```json
+{"seconds": 298, "metres": 371}
+```
+
+| Field | Meaning |
+|---|---|
+| `seconds` | The time of the walking route that the Routes API gives from `from` to `to`. |
+| `metres` | The length of that route. |
+
+The route ends at `to`.  It holds no time for a way from a station's
+entrance to its platform.
+
+The errors of this call have a JSON body with one field, `error`,
+that holds a sentence.
+
+| Status | Cause |
+|---|---|
+| 400 | The body is not JSON of the form above, the `Content-Type` is not `application/json`, or a latitude or a longitude is out of range. |
+| 404 | The Routes API has no walking route between the two places. |
+| 502 | The Routes API could not be reached, answered with an error or gave an answer that cannot be read.  The server writes the cause to its standard error.  It gives up on the Routes API after 10 seconds, so this answer can take that long. |
+| 503 | The server was started without `DEPARTSYNC_GOOGLE_KEY_FILE`. |
+
+Each request sends both places to Google.  The request to the Routes
+API does not go through a proxy from the environment (`http_proxy`
+and the like).
+
 ## Limits
 
 - The answer holds what the feed holds.  The feed may list a trip
@@ -104,3 +158,5 @@ that holds a sentence.
   trip the feed gives an arrival, and the answer lists it as a
   departure.  This matters when a stop is the end of one trip and the
   start of another and `lines` does not tell them apart.
+- The walk call keeps no copy of an answer.  Two requests for the
+  same places make two requests to the Routes API.
