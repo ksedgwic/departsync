@@ -11,8 +11,8 @@ program and `docs/` for the requirements and design decisions.
 - `server/`: the departsync server, in Rust.  It answers the watch
   app's requests.  `server/README.md` describes its calls and
   settings.
-- The watch app is not started.  No language, build or test commands
-  are chosen for it yet.  Add them to this file when they exist.
+- `watch/`: the watch app, in Kotlin with Jetpack Compose.
+  `watch/README.md` describes the dial, the build and the code.
 
 ## Server: build and test
 
@@ -23,6 +23,21 @@ Run these in `server/`:
   read the saved feeds in `server/tests/data/`.
 - Before handing off a change: `cargo fmt`, and
   `cargo clippy --all-targets -- -D warnings`.
+
+## Watch app: build and test
+
+Run these in `watch/`.  The build needs a JDK that includes the
+compiler, and the Android SDK; `watch/README.md` says how to name
+them to the build.
+
+- `./gradlew :app:assembleDebug`
+- `./gradlew :app:testDebugUnitTest` runs the whole suite.  It needs
+  no watch and no emulator: the tests run on the build machine.
+- Before handing off a change: `./gradlew :app:lintDebug`.
+- `./gradlew :app:installDebug` installs the app on a watch that is
+  connected over adb.
+- `watch/local-target.json` is a developer's own target for the app.
+  Git ignores it.  Do not copy its stop into a tracked file.
 
 ## Who you work for
 
