@@ -72,7 +72,9 @@ code that is not made of letters and digits, at most 8.  A word after
 The server fetches the feed on each request and keeps no copy.  The
 feed source should cache its answers.  The fetch goes straight to the
 feed's address: proxy variables in the environment (`http_proxy` and
-the like) are not used.
+the like) are not used.  When the source redirects the request, the
+server follows and sends no `Referer` header, which would hold the
+address and its key.
 
 ## Access
 

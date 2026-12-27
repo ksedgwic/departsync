@@ -75,8 +75,11 @@ impl FeedSource {
         }
         // The feed address is an explicit setting.  A proxy variable in the
         // environment must not change where the request and its key go.
+        // Without `referer(false)` a redirect of the source would pass the
+        // address, with its key, on to the place that it names.
         let client = reqwest::Client::builder()
             .no_proxy()
+            .referer(false)
             .timeout(FETCH_TIMEOUT)
             .user_agent(concat!("departsync-server/", env!("CARGO_PKG_VERSION")))
             .build()

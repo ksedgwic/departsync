@@ -3,10 +3,11 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::extract::Query;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
 use departsync_server::api::{AppState, router};
 use departsync_server::feed::FeedSource;
@@ -285,6 +286,37 @@ async fn a_fetch_error_does_not_name_the_feed_address() {
     for part in ["private-path", "private-key", &unused.to_string()] {
         assert!(!message.contains(part), "{message}");
     }
+}
+
+#[tokio::test]
+async fn a_redirect_of_the_feed_source_does_not_pass_the_address_on() {
+    // The place that a redirect names keeps the `Referer` header of each
+    // request.  The header would hold the feed address with its key.
+    let referers: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+    let elsewhere = {
+        let referers = referers.clone();
+        move |headers: HeaderMap| async move {
+            let referer = headers.get("Referer").map(|value| format!("{value:?}"));
+            referers.lock().unwrap().push(referer);
+            saved_feed("bart.pb")
+        }
+    };
+    let other = serve(Router::new().route("/elsewhere", get(elsewhere))).await;
+    let redirect = move || async move {
+        (
+            StatusCode::FOUND,
+            [("Location", format!("http://{other}/elsewhere"))],
+        )
+    };
+    let redirecting = serve(Router::new().route("/feed", get(redirect))).await;
+    let feeds = FeedSource::new(format!(
+        "http://{redirecting}/feed?api_key=secret&agency={{agency}}"
+    ))
+    .unwrap();
+
+    let feed = feeds.fetch("BA").await.unwrap();
+    assert!(!feed.entity.is_empty());
+    assert_eq!(*referers.lock().unwrap(), [None]);
 }
 
 #[test]
