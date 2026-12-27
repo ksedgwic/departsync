@@ -72,7 +72,8 @@ through the phone's connection or through its own.
   transfer to another device.
 - The server keeps the colour of each line that a way of a setup
   rides, under the agency's code and the line's id.  It keeps no
-  place and no word with it.
+  place and no word with it.  It gives the colour with the departures
+  of that line to every client that asks for them.
 
 ## State
 

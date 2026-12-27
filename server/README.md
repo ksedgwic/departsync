@@ -50,7 +50,7 @@ DEPARTSYNC_FEED_URL='https://feeds.example/tripupdates?agency={agency}' \
 | `DEPARTSYNC_GOOGLE_KEY_FILE` | A file that holds a Google Maps Platform key, and nothing else.  The walk call needs a key with the Routes API enabled.  The setup call needs the Routes API and the Places API (New). | not set: no walk call and no setup call |
 | `DEPARTSYNC_TIMETABLE_URL` | Address of the agencies' timetables as GTFS zip files.  `{agency}` is replaced by an agency code of `DEPARTSYNC_AGENCIES`.  The setup call needs it. | not set: no setup call |
 | `DEPARTSYNC_AGENCIES` | The agencies that the setup call makes targets for: their codes at the feed source and the timetable source, separated by commas.  A code can be followed by `=` and the word that the dial shows for the agency's transit, as in `BA=BART,AC`.  Without the word the dial shows the kind of vehicle, such as `bus`. | required with `DEPARTSYNC_TIMETABLE_URL` |
-| `DEPARTSYNC_LINE_COLOURS_FILE` | A file in which the setup call keeps the colours of the lines.  The server writes it, and it writes a second file beside it, so it needs the right to write in the file's directory.  "Line colours" describes the file. | not set: the colours are forgotten when the server stops |
+| `DEPARTSYNC_LINE_COLOURS_FILE` | A file in which the setup call keeps the colours of the lines.  The server writes it, and it writes a second file beside it, so it needs the right to write in the file's directory.  A server without the setup call does not read it.  "Line colours" describes the file. | not set: the colours are forgotten when the server stops |
 | `DEPARTSYNC_ACCESS_TOKEN_FILE` | A file that holds the access token, and nothing else.  With it the server answers only the requests that carry the token. | not set: anyone may ask |
 
 The server does not start when `DEPARTSYNC_FEED_URL` is not set, has
@@ -153,7 +153,7 @@ The answer:
   "server_time": 1798163993,
   "feed_time": 1798163993,
   "departures": [
-    {"line": "Red-N", "time": 1798164483, "trip": "1965702"},
+    {"line": "Red-N", "time": 1798164483, "trip": "1965702", "colour": "#f20000"},
     {"line": "Orange-N", "time": 1798164950, "trip": "1965404"}
   ]
 }
@@ -169,6 +169,7 @@ All times are seconds since the Unix epoch.
 | `line` | The trip's `route_id` in the feed.  Empty when the feed gives none. |
 | `time` | The predicted departure.  When the feed gives only an arrival time for the stop, it is the arrival time. |
 | `trip` | The trip's `trip_id` in the feed.  It stays the same from one feed to the next, so a client can follow one vehicle.  Empty when the feed gives none. |
+| `colour` | The line's colour as `#rrggbb`, as the server holds it now; see "Line colours".  Left out when the server holds none for the line, or one that is close to black.  A client then draws the line in the colour that it has from the setup call. |
 
 Left out of the answer:
 
@@ -413,6 +414,16 @@ time and no word of a user.
 Without the setting the server forgets the colours when it stops.  A
 line then has the timetable's colour until an answer names it again.
 
+The departures call gives each departure the colour that the server
+holds for its line at that moment.  So a client that draws a
+departure in that colour follows a colour that changed after the
+setup call.  The departures call gives no colour of a timetable: a
+client has that one from the setup call.  A server without the setup
+call holds no colours and gives none.  A server that has forgotten
+its colours gives none for a line until an answer of the Routes API
+rides the line again.  A client draws the line in its saved colour
+meanwhile.
+
 ## Timetables
 
 With the settings of the setup call, the server fetches the timetable
@@ -526,7 +537,7 @@ The answer:
   target can have the same colour.
 - A target has the colours that the server kept at the time of the
   setup call.  A colour that changes later does not reach a target
-  that a client has saved.
+  that a client has saved; it reaches the client with the departures.
 - The server removes no kept colour.  When a newer timetable gives a
   line's `route_id` to another line, that line has the kept colour
   until an answer of the Routes API rides it.

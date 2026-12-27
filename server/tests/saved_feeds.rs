@@ -25,6 +25,7 @@ fn expected(rows: &[(&str, i64, &str)]) -> Vec<Departure> {
             line: line.to_string(),
             time: *time,
             trip: trip.to_string(),
+            colour: None,
         })
         .collect()
 }

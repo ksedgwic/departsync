@@ -4,7 +4,7 @@
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
-use crate::colours::LineColours;
+use crate::colours::{LineColours, shows_on_black};
 use crate::timetable::{Boarding, Timetable};
 use crate::transit::{Ride, RideColour};
 use crate::walk::Place;
@@ -12,11 +12,6 @@ use crate::walk::Place;
 /// The colour of a line for which neither the routing service nor the
 /// timetable gives one that the dial can show.
 const NO_COLOUR: &str = "#9e9e9e";
-
-/// A colour whose red, green and blue are all below this is not used.  The
-/// dial draws a line's box on black.  AC Transit's timetable gives each of
-/// its school lines the colour black.
-const MIN_COLOUR_PART: u8 = 0x40;
 
 /// The longest line name that the dial writes into a line's box.
 const MAX_BOX_NAME_CHARS: usize = 3;
@@ -164,16 +159,6 @@ pub fn stop_rows(name: &str) -> Vec<String> {
         Some(at) => vec![name[..at].to_string(), name[at + 1..].to_string()],
         None => vec![name.to_string()],
     }
-}
-
-/// Whether the dial can show a box in `colour`, which is `#rrggbb`.
-fn shows_on_black(colour: &str) -> bool {
-    [1, 3, 5].into_iter().any(|at| {
-        colour
-            .get(at..at + 2)
-            .and_then(|part| u8::from_str_radix(part, 16).ok())
-            .is_some_and(|part| part >= MIN_COLOUR_PART)
-    })
 }
 
 /// The colours that one answer of the routing service gives, for the lines

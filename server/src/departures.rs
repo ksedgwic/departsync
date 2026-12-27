@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 
+use crate::colours::{LineColours, shows_on_black};
 use crate::gtfs_rt::{FeedMessage, STOP_SKIPPED, StopTimeUpdate, TRIP_CANCELED, TRIP_DELETED};
 
 /// How far ahead the answer reaches, in seconds.  The watch's dial shows
@@ -18,6 +19,10 @@ pub struct Departure {
     /// The feed's id for the trip.  It is the same in successive feeds, so
     /// a client can follow one vehicle from answer to answer.
     pub trip: String,
+    /// The line's colour as `#rrggbb`.  `None` when the server holds none
+    /// for the line, or one that the dial cannot show.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colour: Option<String>,
 }
 
 /// Returns the departures at `stop` from `now` to `now + HORIZON_SECS`,
@@ -61,11 +66,24 @@ pub fn departures_at_stop(
                 line: line.to_string(),
                 time,
                 trip: trip.trip_id.clone().unwrap_or_default(),
+                colour: None,
             });
         }
     }
     found.sort_by(|a, b| (a.time, &a.line, &a.trip).cmp(&(b.time, &b.line, &b.trip)));
     found
+}
+
+/// Gives each departure the colour that `colours` holds for its line of
+/// the agency `agency`.  A departure whose line has no colour there, or one
+/// that the dial cannot show, is left without a colour.
+pub fn set_colours(departures: &mut [Departure], agency: &str, colours: &LineColours) {
+    for departure in departures {
+        departure.colour = colours
+            .of(agency, &departure.line)
+            .filter(|colour| shows_on_black(colour))
+            .map(str::to_string);
+    }
 }
 
 /// The time a vehicle leaves the stop, or `None` when the trip skips the
@@ -147,7 +165,32 @@ mod tests {
                 line: "12".to_string(),
                 time: NOW + 120,
                 trip: "t1".to_string(),
+                colour: None,
             }]
+        );
+    }
+
+    #[test]
+    fn a_departure_gets_the_colour_of_its_line_of_the_agency() {
+        let feed = feed(vec![
+            trip("t1", "12", vec![stop_time("A", None, Some(NOW + 60))]),
+            trip("t2", "72", vec![stop_time("A", None, Some(NOW + 120))]),
+            trip("t3", "651", vec![stop_time("A", None, Some(NOW + 180))]),
+            trip("t4", "12", vec![stop_time("A", None, Some(NOW + 240))]),
+        ]);
+        let mut colours = LineColours::default();
+        colours.set("AC", "12", "#87d2df");
+        // Another agency has a line 72.  The dial cannot show the colour of
+        // line 651.
+        colours.set("BA", "72", "#249870");
+        colours.set("AC", "651", "#3f0000");
+
+        let mut found = departures_at_stop(&feed, "A", &[], NOW);
+        set_colours(&mut found, "AC", &colours);
+        let colours_found: Vec<Option<&str>> = found.iter().map(|d| d.colour.as_deref()).collect();
+        assert_eq!(
+            colours_found,
+            vec![Some("#87d2df"), None, None, Some("#87d2df")]
         );
     }
 

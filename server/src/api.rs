@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::access::AccessToken;
 use crate::colours::ColourStore;
-use crate::departures::{Departure, departures_at_stop};
+use crate::departures::{Departure, departures_at_stop, set_colours};
 use crate::feed::FeedSource;
 use crate::places::{FoundPlace, PlaceError, PlaceSource};
 use crate::setup::{Agency, Target, colours_in_answer, targets};
@@ -38,7 +38,8 @@ pub struct Setup {
     pub places: PlaceSource,
     pub transit: TransitSource,
     pub timetables: Arc<Timetables>,
-    /// The colours that the routing service has given the lines.
+    /// The colours that the routing service has given the lines.  The
+    /// departures call reads them as well.
     pub colours: Arc<ColourStore>,
 }
 
@@ -292,7 +293,11 @@ async fn departures(
         ApiError::FeedUnavailable
     })?;
     let server_time = (state.clock)();
-    let departures = departures_at_stop(&feed, &stop, &lines, server_time);
+    let mut departures = departures_at_stop(&feed, &stop, &lines, server_time);
+    // The colours come from the answers to the setup call.
+    if let Some(setup) = &state.setup {
+        set_colours(&mut departures, &agency, &setup.colours.known());
+    }
     Ok(Json(DeparturesAnswer {
         agency,
         stop,

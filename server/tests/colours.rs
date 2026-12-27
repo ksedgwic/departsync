@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use departsync_server::colours::{ColourStore, LineColours, checked_colour};
 
@@ -271,5 +272,56 @@ async fn a_file_that_cannot_be_written_later_is_told_and_the_colours_are_held() 
     std::fs::write(&file, "a mark").unwrap();
     assert_eq!(store.learn(newer.clone()).await, (newer, Ok(())));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "a mark");
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// The departures call reads the colours for each answer.  It gets them
+/// while the file is being written.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_colours_can_be_read_while_the_file_is_written() {
+    let directory = directory("slow");
+    let file = directory.join("line-colours.json");
+    let store = Arc::new(ColourStore::open(file).unwrap());
+
+    // A named pipe in the place of the second file.  The write waits
+    // until the other end of the pipe is opened.
+    let beside = directory.join("line-colours.json.new");
+    let made = std::process::Command::new("mkfifo").arg(&beside).status();
+    assert!(made.unwrap().success());
+
+    let newer = colours(&[("AC", "12", "#87d2df")]);
+    let learning = {
+        let (store, newer) = (store.clone(), newer.clone());
+        tokio::spawn(async move { store.learn(newer).await })
+    };
+    // Another thread reads the colours until it sees the new one.
+    let (seen, when_seen) = std::sync::mpsc::channel();
+    {
+        let (store, newer) = (store.clone(), newer.clone());
+        std::thread::spawn(move || {
+            while store.known() != newer {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let _ = seen.send(());
+        });
+    }
+    let read_in_time = when_seen.recv_timeout(Duration::from_secs(5)).is_ok();
+    let still_writing = !learning.is_finished();
+
+    // The write goes on when the pipe is read.
+    let text = tokio::task::spawn_blocking(move || std::fs::read_to_string(beside));
+    let text = text.await.unwrap().unwrap();
+    let (known, _) = tokio::time::timeout(Duration::from_secs(5), learning)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        read_in_time,
+        "the colours were not read while the file was written"
+    );
+    assert!(still_writing, "the write did not wait for the pipe");
+    assert!(text.contains("#87d2df"), "{text}");
+    assert_eq!(known, newer);
     std::fs::remove_dir_all(&directory).unwrap();
 }

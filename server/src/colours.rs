@@ -14,11 +14,26 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
+/// A colour whose red, green and blue are all below this is not used.  The
+/// dial draws a line's box on black.  AC Transit's timetable gives each of
+/// its school lines the colour black.
+const MIN_COLOUR_PART: u8 = 0x40;
+
 /// `#rrggbb` in small letters, when `colour` has that form.
 pub fn checked_colour(colour: &str) -> Option<String> {
     let digits = colour.strip_prefix('#')?;
     (digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
         .then(|| colour.to_ascii_lowercase())
+}
+
+/// Whether the dial can show a box in `colour`, which is `#rrggbb`.
+pub fn shows_on_black(colour: &str) -> bool {
+    [1, 3, 5].into_iter().any(|at| {
+        colour
+            .get(at..at + 2)
+            .and_then(|part| u8::from_str_radix(part, 16).ok())
+            .is_some_and(|part| part >= MIN_COLOUR_PART)
+    })
 }
 
 /// The colours of lines: under each agency's code, each line's id with its
@@ -121,21 +136,21 @@ fn write(file: &Path, colours: &LineColours) -> std::io::Result<()> {
     written
 }
 
-/// The colours that a store holds, and whether its file lacks them.
-#[derive(Default)]
-struct Held {
-    colours: LineColours,
-    /// Set by a write that failed.  The next answer's colours are then
-    /// written even when the answer changes none.
-    unwritten: bool,
-}
-
 /// The line colours that the server has learned from the routing service.
 pub struct ColourStore {
     /// Where the colours are kept over a restart.  Without a file they are
     /// kept while the server runs.
     file: Option<PathBuf>,
-    held: Mutex<Held>,
+    /// This lock is not held while the file is written.  The departures
+    /// call reads the colours for each answer, and it must not wait for a
+    /// disk.
+    known: Mutex<LineColours>,
+    /// Whether the file is behind: it lacks colours that the store holds.
+    /// A write that failed sets it; the next answer's colours are then
+    /// written even when the answer changes none.  The lock is held while
+    /// one answer's colours are taken in and written, so the file gets the
+    /// texts in the order of the changes.
+    file_behind: Mutex<bool>,
 }
 
 impl ColourStore {
@@ -143,7 +158,8 @@ impl ColourStore {
     pub fn in_memory() -> Self {
         Self {
             file: None,
-            held: Mutex::default(),
+            known: Mutex::default(),
+            file_behind: Mutex::default(),
         }
     }
 
@@ -154,26 +170,24 @@ impl ColourStore {
     /// cannot write is an error at the start and not at the first answer
     /// that brings a colour.
     pub fn open(file: PathBuf) -> Result<Self, String> {
-        let colours = read(&file)?.unwrap_or_default();
-        write(&file, &colours).map_err(|error| format!("the file cannot be written: {error}"))?;
+        let known = read(&file)?.unwrap_or_default();
+        write(&file, &known).map_err(|error| format!("the file cannot be written: {error}"))?;
         Ok(Self {
             file: Some(file),
-            held: Mutex::new(Held {
-                colours,
-                unwritten: false,
-            }),
+            known: Mutex::new(known),
+            file_behind: Mutex::default(),
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, Held> {
+    fn lock_known(&self) -> MutexGuard<'_, LineColours> {
         // A panic of another request leaves the colours as they were
         // before or after one line's colour was set.
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// All colours that the store holds.
     pub fn known(&self) -> LineColours {
-        self.lock().colours.clone()
+        self.lock_known().clone()
     }
 
     /// Takes in the colours of one answer of the routing service: each
@@ -200,16 +214,23 @@ impl ColourStore {
     fn take_in(&self, newer: &LineColours) -> (LineColours, Result<(), String>) {
         // The file is written before the next answer's colours are taken
         // in, so that it holds what the store holds.
-        let mut held = self.lock();
-        let changed = held.colours.take_in(newer);
+        let mut file_behind = self
+            .file_behind
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (known, changed) = {
+            let mut known = self.lock_known();
+            let changed = known.take_in(newer);
+            (known.clone(), changed)
+        };
         let saved = match &self.file {
-            Some(file) if changed || held.unwritten => {
-                let written = write(file, &held.colours);
-                held.unwritten = written.is_err();
+            Some(file) if changed || *file_behind => {
+                let written = write(file, &known);
+                *file_behind = written.is_err();
                 written.map_err(|error| format!("the file cannot be written: {error}"))
             }
             _ => Ok(()),
         };
-        (held.colours.clone(), saved)
+        (known, saved)
     }
 }

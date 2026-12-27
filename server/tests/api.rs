@@ -9,11 +9,15 @@ use axum::Router;
 use axum::extract::Query;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
-use departsync_server::api::{AppState, router};
+use departsync_server::api::{AppState, Setup, router};
+use departsync_server::colours::{ColourStore, LineColours};
 use departsync_server::feed::FeedSource;
 use departsync_server::gtfs_rt::{
     FeedEntity, FeedHeader, FeedMessage, StopTimeEvent, StopTimeUpdate, TripDescriptor, TripUpdate,
 };
+use departsync_server::places::PlaceSource;
+use departsync_server::timetables::Timetables;
+use departsync_server::transit::TransitSource;
 use prost::Message;
 use serde_json::{Value, json};
 
@@ -106,6 +110,40 @@ async fn start_with_feed_url(feed_url: String) -> SocketAddr {
     serve(router(state)).await
 }
 
+/// Starts the feed source and a server that is set up for the setup call.
+/// Returns the server's address and its store of line colours.  Its place
+/// search, its routing service and its timetables are not asked by the
+/// departures call.
+async fn start_with_store() -> (SocketAddr, Arc<ColourStore>) {
+    let store = Arc::new(ColourStore::in_memory());
+    let source = serve(Router::new().route("/feed", get(feed_source))).await;
+    let unused = unused_address().await;
+    let key = "test-key".to_string();
+    let state = AppState {
+        feeds: FeedSource::new(format!("http://{source}/feed?agency={{agency}}")).unwrap(),
+        walks: None,
+        setup: Some(Setup {
+            places: PlaceSource::new(format!("http://{unused}/places"), key.clone()).unwrap(),
+            transit: TransitSource::new(format!("http://{unused}/routes"), key).unwrap(),
+            timetables: Arc::new(Timetables::new(Vec::new())),
+            colours: store.clone(),
+        }),
+        access: None,
+        clock: bart_feed_time,
+    };
+    (serve(router(state)).await, store)
+}
+
+/// Gives the store the colours of one answer of the routing service, each
+/// an agency's code, a line's id and a colour.
+async fn learn(store: &Arc<ColourStore>, colours: &[(&str, &str, &str)]) {
+    let mut newer = LineColours::default();
+    for (agency, line, colour) in colours {
+        newer.set(agency, line, colour);
+    }
+    assert_eq!(store.learn(newer).await.1, Ok(()));
+}
+
 async fn get_json(server: SocketAddr, path_and_query: &str) -> (StatusCode, Value) {
     // Without `no_proxy` a proxy variable in the environment would send
     // the request away from this machine.
@@ -159,6 +197,52 @@ async fn answers_with_the_departures_of_the_asked_lines() {
             ],
         })
     );
+}
+
+/// A departure has the colour that the server holds for its line of the
+/// asked agency when the request comes.
+#[tokio::test]
+async fn a_departure_has_the_colour_that_the_server_holds_for_its_line() {
+    let (server, store) = start_with_store().await;
+    let departures = || async {
+        let query = "/v1/departures?agency=BA&stop=900201&lines=Red-N,Orange-N";
+        let (status, body) = get_json(server, query).await;
+        assert_eq!(status, StatusCode::OK);
+        body["departures"].clone()
+    };
+    let with_red = |red: Option<&str>| {
+        let mut expected = json!([
+            {"line": "Red-N", "time": 1798135555, "trip": "1965678"},
+            {"line": "Orange-N", "time": 1798136083, "trip": "1965380"},
+            {"line": "Red-N", "time": 1798136595, "trip": "1965679"},
+            {"line": "Orange-N", "time": 1798137283, "trip": "1965381"},
+            {"line": "Red-N", "time": 1798137795, "trip": "1965680"},
+            {"line": "Orange-N", "time": 1798138483, "trip": "1965382"},
+        ]);
+        for departure in expected.as_array_mut().unwrap() {
+            if let (Some(red), "Red-N") = (red, departure["line"].as_str().unwrap()) {
+                departure["colour"] = json!(red);
+            }
+        }
+        expected
+    };
+
+    // The server holds no colour yet.
+    assert_eq!(departures().await, with_red(None));
+
+    // An answer of the routing service brings the colour of Red-N.  The
+    // answer has no colour for Orange-N: the server holds one only for a
+    // line of that id of another agency.
+    learn(
+        &store,
+        &[("BA", "Red-N", "#f20000"), ("AC", "Orange-N", "#f29130")],
+    )
+    .await;
+    assert_eq!(departures().await, with_red(Some("#f20000")));
+
+    // A later answer changes the colour.
+    learn(&store, &[("BA", "Red-N", "#aa3366")]).await;
+    assert_eq!(departures().await, with_red(Some("#aa3366")));
 }
 
 /// The platform has three Red-N and three Orange-N trains in the hour.
