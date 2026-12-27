@@ -1,13 +1,16 @@
 # Design decisions
 
-Two questions about how departsync is built: whether the watch app
-needs a phone app, and where the project is developed and tested.
-State of 2026-12-24.
+Three questions about how departsync is built: whether the watch app
+needs a phone app, where the project is developed and tested, and
+how the server part is built.  State of 2026-12-27.
 
 - Each point is marked **Decided** or **Open**.  A decided point
   names who decided it and when.  Dates are UTC.
 - A line that starts "Proposed" is a suggestion from the agent
   session that prepared this file.  It is not a decision.
+- A point marked "as built" was a choice that Ken's development
+  agent made in the build.  Ken committed it and has not decided it
+  as a separate point.
 - Numbers in brackets refer to the sources at the end.
 
 The requirements and the discussion behind them are in
@@ -43,9 +46,9 @@ requirements discussion:
   bandwidth of only 4 kilobytes per second, depending on the watch".
   [4]
 - Whole feeds are large for that path.  Two GTFS-realtime trip-update
-  feeds measured in November 2026: about 40 kB per fetch for a rail
-  agency, about 180 kB for a bus agency.  At 4 kB per second they
-  take about 10 and 45 seconds.
+  feeds measured in November and December 2026: about 40 kB per fetch
+  for a rail agency, and 180 kB to 300 kB for a bus agency.  At 4 kB
+  per second they take about 10 seconds and 45 to 75 seconds.
 - Google advises against a phone app as the watch's network path.
   "Don't use the Data Layer API to connect a Wear OS app to a
   network."  [2]
@@ -73,70 +76,74 @@ requirements discussion:
 
 - **Decided: the main watch screen is settled first, with mockups.**
   (Ken, 2026-12-23)
-  The decisions about a phone app and about a server wait for it.
+  The decisions about a phone app and about a server waited for it.
+  The dial was drawn in mockups on 2026-12-23 and 2026-12-24 and then
+  built; `watch/README.md` describes it.
 
-- **Open: whether there is a phone app at all.**
-  Of the requirements above, only the choice of connections gains
-  from a phone.  Location and network reach the watch without a
-  phone app.  A phone app costs a second app, works with Android
-  phones only, and adds a link that can be tested only with a paired
-  phone and watch.
-  Proposed: no phone app in the first version.
+- **Decided: no phone app.**  (Ken, 2026-12-24, as a preference.  The
+  app was then built without one, and Ken tried and committed each
+  step.)
+  Ken: a companion phone app for the setup is harder to find among
+  the other apps and is one more app.  He accepts that the phone has
+  to be nearby during the setup, for its network.
+  Of the requirements above, only the choice of connections would
+  gain from a phone, and it is made on the watch; see the next point.
+  Location and network reach the watch without a phone app.  The app
+  is declared as standalone.
 
-- **Open: how the user chooses the connections for a place.**
-  Three options:
-  1. On the watch.  It lists the stops near the current position and
-     the user selects the ones wanted.  No phone app.
-  2. On a web page, opened on a phone or a computer.  The watch
-     fetches its settings from the server that serves the page.  No
-     phone app.
-  3. In a phone app that sends the settings to the watch.
-  The requirements discussion also leaves open whether the user
-  chooses at all, or the app picks from time and location.
-  Proposed: option 1 first.  Option 2 if the watch screen proves too
-  small.
+- **Decided: the user sets up the connections on the watch, by
+  speech.**  (Ken, 2026-12-24 and 2026-12-27)
+  Three options were considered: on the watch from a list of the
+  stops nearby, on a web page, and in a phone app.  What was built is
+  on the watch and has no list of stops.  The user says where to go.
+  The server answers with the stops and lines that lead there
+  (section 3), and a tap saves one of them as a target.
+  Ken (2026-12-24): the setup asks where the user wants to go and
+  then asks refining questions.  It does not gather everything first.
+  Added by Ken on 2026-12-27: the user can name a start place other
+  than the watch's position, with "Current location" as the default;
+  a saved target can be renamed.
+  Open under it: the refining questions, such as bus, train or ferry.
+  They are not built.  The setup offers each target that the server
+  made as a button.
 
-- **Open: where the watch gets the departures.**
-  Four options:
+- **Decided: the watch gets the departures from a server.**  (Ken,
+  2026-12-25)
+  Four options were considered:
   1. The watch downloads the whole feeds.  Slow over Bluetooth, and
      each download costs battery.
   2. A phone app downloads them and passes the result to the watch.
      It has to run in the background, which Android restricts, and
      Google advises against this path.
-  3. A server polls the feeds and answers the watch with the
-     departures for the chosen stops only.  The watch asks while the
-     timeline is on screen.
+  3. A server reads the feeds and answers the watch with the
+     departures for one stop only.  The watch asks while the dial is
+     on the screen.
   4. The watch sends an agency's own request for one stop, where the
      agency has one.  No server.  Where the agency requires a key,
      the key is in the app package.
-  With option 3 the API keys stay on the server, and the server's
-  cache keeps the requests of several users from each going to the
-  agency.  The same server could answer an app on another watch
-  platform; Apple Watch support is an open question in the
-  requirements discussion.
-  Ken (2026-12-24): the simplest thing first.  He sees much to gain
-  from the proxy he already runs for another project; see the next
-  point.  This is a preference, not a decision.
-  Set aside in the design discussion: Google's Routes API.  It plans
-  a trip from A to B and has no request for the departures at one
-  stop.
-  Proposed: option 3.
-  Proposed in the design discussion: option 4 for the first version,
-  and a server once other people use the app.
 
-- **Open: where the server part lives and who runs it.**
-  A proxy that already fetches such feeds for another project exists.
-  What it has: the trip-update feeds of the agencies of one regional
-  feed provider, and a cache of 30 seconds.  It adds the provider's
-  key to each request, so a client needs none.  It already fetches
-  the two feeds measured above, so a watch causes few or no further
-  requests to the provider.
-  What it lacks: an answer per stop for those two agencies.  It runs
-  a service that gives such answers for one rail line of another
-  agency (SIRI stop monitoring, in JSON).  That service has not been
-  tried with the feeds of other agencies.
-  Needed as well before people other than the developers use it:
-  HTTPS [11], and a limit on who may use it.
+  Option 3 was chosen.  The API keys stay on the server side: the
+  proxy holds the feed provider's key, and the server holds the
+  Google key.  The proxy's cache, between the server and the feed
+  provider, keeps the requests of several users from each going to
+  the feed provider.  The same server could answer an app on another
+  watch platform; Apple Watch support is an open question in the
+  requirements discussion.
+  Set aside in the design discussion: Google's Routes API as the
+  source of the departures.  It plans a trip from A to B and has no
+  request for the departures at one stop.
+
+- **Decided: the server part is a program of this project, behind
+  the proxy that Ken already runs for another project.**  (Ken,
+  2026-12-25 and 2026-12-26)
+  What the proxy has: the trip-update feeds of the agencies of one
+  regional feed provider, and a cache of 30 seconds.  It adds the
+  provider's key to each request, so a client needs none.  It
+  already fetches the feeds of the two agencies that the app was
+  tried with, so a watch causes few or no further requests to the
+  provider.
+  What it lacked, an answer for one stop, is a call of the departsync
+  server.  Section 3 has the points.
   The proxy's address and request paths stay out of this repository;
   see "Private data" in `AGENTS.md`.
 
@@ -148,15 +155,30 @@ requirements discussion:
   The requirements have the user's mark move along the line as the
   user walks.  Google's advice for battery life, a location no more
   than once per minute [1], is too coarse for that.
-  Proposed in the design discussion as starting values: 60 seconds
-  for the predictions, 5 seconds for the position.
+  Built with 60 seconds for the predictions and 5 seconds for the
+  position.
   Open under it: the power use at that rate, measured on a real
   watch.
 
-- **Open: whether departures show without opening the app.**
-  A tile or a watch-face complication would show them at a glance.
-  Either means work in the background, and possibly the permission
-  for location in the background.  Not discussed yet.
+- **Decided: the dial stays in front until the user leaves it.**
+  (Ken, 2026-12-25)
+  Wear OS may put the watch face in front when an app has had no
+  touch for a time.  [12]  On the test watch that happened about 110
+  seconds after the dial came to the front.  The app declares the
+  dial as an Ongoing Activity, which keeps an app visible for longer.
+  [13]  With it the dial stayed in front for 7 minutes 55 seconds,
+  with the screen dimmed for most of that time, until the user left
+  it.  A longer time was not tried.
+  Open under it: nothing closes a dial that the user forgets to
+  leave.  The app reads the position and asks the server meanwhile.
+
+- **Decided: the dial is an app.  A tile as the way into the dial is
+  a later step.**  (Ken, 2026-12-25)
+  A tile shows a small amount of information for a glance, and a tap
+  on it can open an app.  [14]  The pages that were read do not say
+  that a tile can stay in front during a walk.  The tile would show
+  the next departures, and a tap on it would open the dial.
+  Not discussed: a watch-face complication.
 
 ## 2. Where to develop and test
 
@@ -215,10 +237,18 @@ requirements discussion:
 - **Decided: tests that need the running app use a real watch over
   `adb`.**  (Follows from the point above.)
   The supported emulator is not available in that environment.
-  Wi-Fi debugging works with every current watch.  From a virtual
-  machine behind NAT, `adb` is not expected to find the watch by
-  itself; the address and port shown on the watch are typed.  Not
-  tested yet.
+  Wi-Fi debugging works from the virtual machine.  The address and
+  port that the watch shows are typed: `adb pair` with the code, then
+  `adb connect` to the address and port shown under "Wireless
+  debugging".  Tested on 2026-12-25.
+
+- **Decided: the watch is debugged over Wi-Fi, not over its charging
+  cable.**  (Ken, 2026-12-25)
+  The test watch's charging cable carries data, and `adb` lists the
+  watch.  But a watch with a screen lock locks again in its cradle,
+  so the watch's question whether to allow debugging from the
+  computer could not be answered there.  Over Wi-Fi the watch is on
+  the wrist and stays unlocked.  The screen lock stays on.
 
 - **Open: the emulator without acceleration.**
   Not tried.  It may be too slow to use, or may not start a Wear OS
@@ -228,26 +258,151 @@ requirements discussion:
   A contributor whose own machine has `/dev/kvm`, and is not itself a
   virtual machine, can use the accelerated emulator.
 
-- **Open: screenshot tests on the build machine.**
-  They would let a contributor without a watch, and an agent, see
-  what a screen looks like.  Not tried.  Which tool and which
-  versions is part of the build setup below.
+- **Decided, as built: the unit tests draw the screens on the build
+  machine.**  (Committed by Ken, 2026-12-26)
+  Robolectric runs the app's drawing code, and Roborazzi writes the
+  pictures to `watch/app/build/outputs/roborazzi/`.  So a contributor
+  without a watch, and an agent, can see each screen.  The tool of
+  source 10 is not used.
 
-- **Open: which watches are used for testing.**
-  The make, model and Wear OS version of the first test watch are not
-  recorded yet.  They decide whether USB is available.  The
-  requirements discussion notes that nobody else has reported having
-  an Android watch.
+- **Decided: the first test watch is a Pixel Watch 3 with Wear OS
+  7.1.**  (Ken, 2026-12-25)
+  The app is compiled against that version's API level, 37.2.  Its
+  lowest supported version is Wear OS 3 (API level 30).  It has run
+  only on the test watch.  The requirements discussion notes that
+  nobody else has reported having an Android watch.
 
-- **Open: the build setup.**
-  JDK, Android SDK packages, Gradle and plugin versions are not
-  chosen.  When they are, the commands go into `AGENTS.md`.
-  Proposed: the build and the unit tests need neither an emulator
-  nor a watch, so that every contributor can run them.
+- **Decided, as built: the build setup.**  (Committed by Ken,
+  2026-12-25 and 2026-12-26)
+  The server builds with Cargo.  The watch app builds with the Gradle
+  wrapper, a JDK of version 17 or newer and the Android SDK.  The
+  commands are in `AGENTS.md` and in the README of each program.  The
+  builds and the unit tests need neither an emulator nor a watch.
+  The server's tests need no network.  The watch app's tests send no
+  request to a departsync server; their first run downloads the copy
+  of Android that Robolectric uses.
+
+## 3. The server
+
+`server/README.md` describes the server's calls and settings.  This
+section holds the decisions behind them.
+
+### Facts
+
+- A transit agency's live feed holds every trip of the agency.  In
+  December 2026 the feeds that 511.org publishes had about 40 kB for
+  BART and about 300 kB for AC Transit by day.
+- BART's feed lists a train from about 40 minutes before the train
+  starts its run.  At the first station of a line the feed therefore
+  holds about 40 minutes of trains, and more at each later station.
+  AC Transit's feed holds every predicted arrival of the next 59
+  minutes, also for buses that have not started.  (Feeds fetched on
+  2026-12-24, by night and by day.)
+- Google's Routes API names a stop by its name and position and a
+  line by its name.  It gives no stop id.  The live feed names stops
+  and lines by ids.  The agency's timetable (GTFS) holds the names,
+  the positions and the ids.
+- A walking request to a station gives the walk on the streets only.
+  A request for a way by public transit has a step for the station's
+  entrance, with the time from the entrance to the platform.
+
+### Points
+
+- **Decided: one server program gives the watch the departures and
+  the setup.**  (Ken, 2026-12-25)
+  It is in this repository, in `server/`.  The proxy also runs a
+  service that answers for one stop on one rail line of another
+  agency.  That service is not changed and not used.
+
+- **Decided: the server is written in Rust.**  (Ken, 2026-12-25)
+
+- **Decided: the departures come from the live feed alone.**  (Ken,
+  2026-12-24, for BART.  The buses are built the same way.)
+  The departures call uses no timetable and matches no timetable to
+  the feed.  The dial can therefore show less than its hour near the
+  start of a line.  Ken: about 40 minutes of trains at the first
+  station of a BART line is enough for the first version.
+  As built, the server fetches the feed through the proxy on each
+  request and keeps no copy.  The proxy's cache of 30 seconds bounds
+  the requests to the feed provider.
+
+- **Decided: the server runs behind the proxy, with HTTPS.**  (Ken,
+  2026-12-26)
+  The proxy's web server adds HTTPS and passes the requests on.  The
+  app allows plain HTTP only to the watch itself.  [11]
+
+- **Decided: an access token limits who may use the server, with one
+  token for now.**  (Ken, 2026-12-26)
+  The app sends the token with each request, and the server answers
+  with status 401 without it.  Reason: each walk request and each
+  setup request counts against the quota of the server's Google key.
+  A token for each watch can come with a second watch.
+  The token is fixed when the app is built, and the built app holds
+  it as text.  So a build is for the builder's own watch.
+
+- **Decided: the user's walking time comes from a walking route that
+  is looked up each time the dial opens.**  (Ken, 2026-12-26)
+  As built, that is each time the dial comes to the screen, also
+  when it comes back from the watch face or from another app.
+  The server asks Google's Routes API for the route from the watch's
+  position to the target's entrance.  For the rest of the walk the
+  watch scales its straight line to the entrance by the answer.
+  Until the answer comes, and when the request fails, the dial counts
+  1 second for each metre and draws the user's box as an outline.
+  It replaces the first form, a straight line at a fixed factor and
+  walking speed (Ken, 2026-12-24: something simple first).
+  Not chosen: a number that the setup saves with the target.  It does
+  not fit a walk that starts at another place.
+
+- **Decided: a route request carries the precise position.**  (Ken,
+  2026-12-26)
+  A rounded position can lie across a road that has no crossing
+  nearby, which gives another route.  Ken accepts that the precise
+  position goes to the routing service.
+
+- **Decided: the user's time includes the time from a station's
+  entrance to the platform.**  (Ken, 2026-12-24)
+  The setup takes the entrance and the seconds from the routing
+  answer's entrance step and saves them with the target.
+
+- **Decided: a line's colour comes from Google's routing answer at
+  setup and is saved with the target, for now.**  (Ken, 2026-12-25)
+  The live feed carries no colour.  When the routing answer gives
+  none, the server takes the timetable's colour, and grey without
+  one.
+  Open under it: what Google's terms allow an app to keep.  The
+  target also keeps the entrance's position and the seconds to the
+  platform from that answer, and the destination's name from the
+  place search.
+
+- **Decided: the server takes the agencies' timetables through the
+  proxy.**  (Ken, 2026-12-27)
+  The setup needs a timetable to find the feed's ids for the stops
+  and lines that Google names.  Not chosen: timetable files that
+  someone puts in a directory.  Ken: such files go out of date and
+  nobody notices.  The server fetches each timetable when it starts
+  and once a day, and compares its copy with the live feed.
+
+- **Decided: two saved feeds are in the repository as test data.**
+  (Ken, 2026-12-25)
+  One trip-update feed of BART and one of AC Transit, as 511.org
+  published them, with the credit beside them.
+
+- **Decided: the watch app's id is under the company's name.**  (Ken,
+  2026-12-25)
+  It is `com.bonsai.departsync`.  The spelling was chosen in the
+  build.
+
+- **Open: what is needed before other people use the app.**
+  Not discussed.  Named by Ken's development agent on 2026-12-27: an
+  install that does not need the build machine, and an access token
+  for each watch.  The README at the top of the repository states
+  what the app sends.
 
 ## Sources
 
-Sources 1 to 10 read on 2026-12-23, source 11 on 2026-12-24.
+Sources 1 to 10 read on 2026-12-23, source 11 on 2026-12-24, sources
+12 to 14 on 2026-12-25.
 
 1. [Detect location on Wear OS](https://developer.android.com/training/articles/wear-location-detection)
 2. [Network access and sync on Wear OS](https://developer.android.com/training/wearables/data/network-access)
@@ -260,3 +415,6 @@ Sources 1 to 10 read on 2026-12-23, source 11 on 2026-12-24.
 9. [Debug a Wear OS app](https://developer.android.com/training/wearables/get-started/debugging)
 10. [Compose Preview Screenshot Testing](https://developer.android.com/studio/preview/compose-screenshot-testing)
 11. [Network security configuration](https://developer.android.com/privacy-and-security/security-config)
+12. [Always-on apps and system ambient mode](https://developer.android.com/training/wearables/always-on)
+13. [Display ongoing activities](https://developer.android.com/training/wearables/notifications/ongoing-activity)
+14. [Tiles](https://developer.android.com/training/wearables/tiles)

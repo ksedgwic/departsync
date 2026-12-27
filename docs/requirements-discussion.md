@@ -1,18 +1,117 @@
 # Requirements discussion
 
-This file records the design discussion for departsync up to
-2026-12-23 19:38 UTC.  Decisions and requirements name the person who
-stated them.  Open questions are listed separately.  None of them is
-decided.
+This file records what departsync is to do, from the design
+discussion up to 2026-12-27 17:00 UTC.  Decisions and requirements
+name the person who stated them.  Dates are UTC.  Open questions are
+listed separately.  None of them is decided.
+
+How the app and the server are built is in
+[design-decisions.md](./design-decisions.md).  What was built is
+described in the READMEs of `watch/` and `server/`.
 
 ## Decisions
 
 - Name: departsync, the same as the repository.  (Ken, 2026-12-23)
 - Platform: an Android (Wear OS) watch.  (Ken, 2026-12-23)
+- Intended use: the app is for people who make the same trips every
+  day.  It is not for a place where the user does not know which stop
+  to go to.  (Ken, 2026-12-23)
+  Ken built the same display as LED strips for another project and
+  uses them daily.  The app serves the same purpose on the wrist.
+- A choice is one stop and one set of bus and train lines that leave
+  from it.  (Ken, 2026-12-23)
+  Ken: "the simplest thing which covers the basic case".  It follows
+  that the app does not compare stops, and that a user with two
+  stops for one destination sets up two choices.  The code and the
+  READMEs call a choice a target.
+- The main watch screen is settled first, with mockups.  (Ken,
+  2026-12-23)
+
+### The dial
+
+- The centre names the stop, the kind of transit, and "to" with the
+  destination.  Nothing is written at the top.  (Ken, 2026-12-24)
+  It replaces the form of 2026-12-23: the destination in the centre
+  and the stop's name at the top.
+- The user's mark is white, for now.  The fine points of the dial are
+  tuned later.  (Ken, 2026-12-24)
+- A target shows every train that takes the user toward the
+  destination, also a train that needs a change later.  (Ken,
+  2026-12-24)
+- Less than the full hour is acceptable for the first version.  About
+  40 minutes of trains at the first station of a BART line is
+  enough.  (Ken, 2026-12-24)
+- The dial stays in front until the user leaves it.  (Ken,
+  2026-12-25)
+- A tile as the way into the dial is a later step.  The dial stays an
+  app.  (Ken, 2026-12-25)
+- A departure's time on the dial is counted from the user's arrival
+  at the stop: plus when it leaves after that, minus when before.
+  (Ken, 2026-12-26)
+  Reason: the time relative to the user's own mark is more useful
+  than the time to the departure.
+
+### The user's time to the stop
+
+- Something simple first.  A coarse estimate is enough, because the
+  user sees the departures come closer and knows whether to hurry.
+  (Ken, 2026-12-24)
+- The departure predictions are read about once a minute, because
+  they change, the buses most of all.  The user's position is read
+  often, and less often only if the power use proves a problem.
+  (Ken, 2026-12-24)
+- The user's time includes the time from a station's entrance to the
+  platform.  At the entrance the user's mark is still short of the
+  stop by that time.  (Ken, 2026-12-24)
+- The walk is looked up as a walking route from the exact position,
+  each time the dial opens.  (Ken, 2026-12-26)
+  Reason: a number that is fixed when the target is set up does not
+  fit a walk from another place.  The position is not rounded: next
+  to a highway a small error gives a different path.
+- Until the route's answer comes, and when the request fails, the
+  dial shows a rough estimate, and the rough time looks different
+  from the looked-up one.  (Ken, 2026-12-26)
+
+### Selecting a target
+
+- The app selects a target by the watch's position.  (Ken,
+  2026-12-26)
+- A target's location is the point where its ride starts, not a place
+  of its own.  Near that point the user wants the target also when
+  coming from another side, and the walk is looked up from where the
+  user is.  (Ken, 2026-12-26)
+- "Near" is at least a 15-minute walk wide.  (Ken, 2026-12-26)
+  As built it is 1.5 km in a straight line.
+
+### Setting up a target
+
+- The setup may require the phone to be nearby, for its network.  A
+  setup that needs no companion phone app is preferred.  (Ken,
+  2026-12-24)
+- The setup is a conversation.  The watch asks where the user wants
+  to go and then asks refining questions, such as whether to take a
+  ferry, a bus or a train.  It does not gather everything first.
+  (Ken, 2026-12-24)
+  Built so far: the destination by speech, and the ways there as
+  buttons.  The refining questions are not built.
+- The targets that the user sets up are saved on the watch, beside
+  those that the app was built with.  "New target" is the chooser's
+  last button.  A saved target is removed after a long press on its
+  button.  (Ken, 2026-12-27)
+- The setup takes a start place by speech, and its screen shows
+  "Current location" as the default.  (Ken, 2026-12-27)
+  Reason: a user sets up a target for one place while being at
+  another.
+- A saved target can be renamed after a long press on its button.
+  The name comes by speech and is shown before it is saved.  (Ken,
+  2026-12-27)
+  The app has no keyboard of its own.  A name that was heard wrong is
+  said again, or corrected with the keyboard that the watch's speech
+  input offers before it gives the words to the app.
 
 ## Requirements
 
-All stated by Ken on 2026-12-23.  His example: the user is at work
+All stated by Ken on 2026-12-23.  The example: a user who is at work
 and ready to go home.
 
 1. The watch shows the upcoming departures of trains and buses.  It
@@ -47,39 +146,96 @@ too and sets out the questions that follow from them.
     name two uses of it.
 12. The transit feeds have to be polled.
 
+### The dial
+
+Stated by Ken on 2026-12-23, in answer to the first mockups.
+
+13. The line is bent into a circle around the watch face.
+14. The stop is at the top of the circle.
+15. The circle covers one hour, also when the trains and buses are
+    closer than that.  An hour of upcoming departures lets the user
+    plan ahead.
+16. The line winds clockwise, so the user and the trains and buses
+    move clockwise.  A user who is a 15-minute walk from the stop is
+    at about 9 o'clock.
+17. The circle is not closed.  A gap just after the top shows that it
+    is a number line wrapped into a circle.
+18. The times of the user and of the trains and buses are in minutes
+    and seconds.
+19. The user is a circle, and the trains and buses are squares.
+20. A train or bus keeps its colour when it is ahead of the user.  A
+    change of colour as it passes the user would confuse.  In the
+    mockups and in the app a square has the colour of its line.
+
+As built, the user's mark is a white box that holds the user's time,
+with a pointer to the line.  Ken has not decided that form as a
+separate point.
+
+### The chooser
+
+Stated by Ken on 2026-12-23.
+
+21. A screen comes before the dial.  On it the user picks where to
+    go.
+22. The choices belong to a location.  One place can have three
+    choices: rail lines one way from a station, bus lines from a stop
+    nearby, and rail lines the other way from the same station.
+23. Two or three choices fit on the screen without scrolling.  With
+    more, the user scrolls.
+
 ## Open questions
 
 ### Raised in the discussion
 
-- Apple Watch support.  Raunaq offered an Apple Watch for testing.
-  Ken is not sure he wants to develop for Apple.  He said covering
-  both platforms could work if someone else takes the Apple side.
-- Android watches for testing.  Ken asked who has one.  Nobody in
-  the discussion has reported having one.
+- Apple Watch support.  Raunaq offered an older Apple Watch for
+  testing.  Ken is not sure he wants to develop for Apple.  He said
+  covering both platforms could work if someone else takes the Apple
+  side.
+- Android watches for testing.  Ken asked who has one.  His own is a
+  Pixel Watch 3.  Nobody else in the discussion has reported having
+  one.
 - Citymapper.  Raunaq asked whether Citymapper already does something
   similar.  A check of public descriptions found no such view; see
   "Comparison with Citymapper" below.  Nobody has looked at
   Citymapper on a Wear OS watch.
 - tellviolet.com.  Raunaq posted the link.  Its relation to
   departsync was not stated.
+- Several stops for one trip.  Raunaq asked what the app does when
+  several stops lead to one destination, and when a stop with a
+  longer walk has a departure that the user catches sooner.  Ken
+  chose one stop for a choice; see "Decisions".  Whether the app
+  handles several stops later was not said.
+- What a chooser button shows.  Raunaq suggested that a button need
+  not show the lines.  As built it shows the destination and the
+  lines.  Ken has not decided it as a separate point.
+- The walking pace.  After the first walk with the app, on
+  2026-12-26, Ken found the user's time mostly right; another walker
+  was a little faster.  Whether the pace is fitted to the user is
+  open.  As built it is the pace of the looked-up route, the same for
+  every user.
 
-### Left open by the requirements
+### Left open by what was built
 
-Raised by Ken's development agent in its summary of the discussion.
-Not discussed yet.
+Raised by Ken's development agent.  Not discussed, except where an
+item says so.
 
-- Data.  Which transit agencies come first?  Are the departure times
-  real-time predictions or the timetable?
-- The user's time to the stop.  How is it estimated from the GPS
-  position: straight-line distance at a fixed walking speed, the
-  walking route, or the user's measured pace?
-- Choice of stop and lines.  Does the user pick them beforehand for
-  each place, or does the app pick them from time and location?
-  Requirement 10 answers part of this: the user chooses the
-  connections for a place.  How the user chooses them is open; see
-  [design-decisions.md](./design-decisions.md).
-- Several departures.  How many trains or buses does the line show
-  at once?  Can it show more than one stop?
+- A dial that the user forgets to leave.  Nothing closes it, and the
+  app reads the position and asks the server meanwhile.
+- The refining questions of the setup, and a saved place such as
+  "home" that the user can name in it.
+- Agencies.  The app was tried with BART and AC Transit.  A ride with
+  an agency that the server has no timetable for gets no target.
+- The values that were chosen in the build, such as 1.5 km for "near"
+  and 10 minutes for a dial that the user picked.  They are in
+  `watch/README.md`.  Ken looks at them again after using the app
+  (2026-12-27).
+- The power use over a day.  It has not been measured.
+
+Answered since 2026-12-23, under "Decisions" or in
+[design-decisions.md](./design-decisions.md): whether the departure
+times are predictions or the timetable, how the user's time to the
+stop is estimated, who chooses the stop and the lines, and whether
+the dial shows more than one stop.
 
 ## Comparison with Citymapper
 
