@@ -20,33 +20,66 @@ data class Target(
     val stopId: String,
     /** The lines, each under its name in the agency's feed. */
     val lines: Map<String, Line>,
-    /** Where the walk on the street ends: the station's entrance, or the stop itself. */
+    /**
+     * Where the walk on the street ends: the station's entrance, or the stop
+     * itself.  The app selects a target by the distance to this point.
+     */
     val entrance: Position,
     /** The seconds from the entrance to the platform.  0 at a stop on the street. */
     val secondsToPlatform: Int,
 )
 
+// Entrance B4 of 19th Street station, on 20th Street east of Broadway.
+private val ENTRANCE_19TH_STREET = Position(37.808983, -122.267860)
+
+// The BART colours are the ones that Google's transit routing gives for the lines.
+private const val BART_RED = 0xFFF20000
+private const val BART_ORANGE = 0xFFF29130
+private const val BART_YELLOW = 0xFFF2F230
+
 /**
- * The sample target.  The app shows it unless the build had a target file.
- * It is written here by hand because the app has no setup yet.
+ * The sample targets.  The app has them unless the build had a targets
+ * file.  They are written here by hand because the app has no setup yet.
  */
-val RICHMOND_FROM_19TH_STREET = Target(
-    stop = listOf("19th Street", "Oakland"),
-    via = "BART",
-    destination = "Richmond",
-    agency = "BA",
-    stopId = "900201",
-    // The colours that Google's transit routing gives for the two lines.
-    lines = mapOf(
-        "Red-N" to Line(0xFFF20000),
-        "Orange-N" to Line(0xFFF29130),
+val SAMPLE_TARGETS = listOf(
+    Target(
+        stop = listOf("19th Street", "Oakland"),
+        via = "BART",
+        destination = "Richmond",
+        agency = "BA",
+        stopId = "900201",
+        lines = mapOf("Red-N" to Line(BART_RED), "Orange-N" to Line(BART_ORANGE)),
+        entrance = ENTRANCE_19TH_STREET,
+        secondsToPlatform = 130,
     ),
-    // Entrance B4, on 20th Street east of Broadway.
-    entrance = Position(37.808983, -122.267860),
-    secondsToPlatform = 130,
+    Target(
+        stop = listOf("19th Street", "Oakland"),
+        via = "BART",
+        destination = "SF",
+        agency = "BA",
+        stopId = "900202",
+        lines = mapOf("Red-S" to Line(BART_RED), "Yellow-S" to Line(BART_YELLOW)),
+        entrance = ENTRANCE_19TH_STREET,
+        secondsToPlatform = 130,
+    ),
+    Target(
+        stop = listOf("Broadway", "& 17th St"),
+        via = "bus",
+        destination = "Jack London Sq",
+        agency = "AC",
+        stopId = "50958",
+        // The 12 has the colour from Google's transit routing.
+        lines = mapOf(
+            "12" to Line(0xFF87D2DF, "12"),
+            "72" to Line(0xFF66BB6A, "72"),
+            "72M" to Line(0xFFBA68C8, "72M"),
+        ),
+        entrance = Position(37.806323, -122.270078),
+        secondsToPlatform = 0,
+    ),
 )
 
-/** A target as a target file holds it.  `local-target.example.json` shows the form. */
+/** A target as a targets file holds it.  `local-targets.example.json` shows the form. */
 @Serializable
 private data class TargetFile(
     val stop: List<String>,
@@ -69,28 +102,31 @@ private data class PositionFile(val latitude: Double, val longitude: Double)
 private val COLOUR = Regex("#[0-9a-fA-F]{6}")
 
 /**
- * The target that the text of a target file describes, or null when the
- * text is blank: the build had no target file.
+ * The targets that the text of a targets file describes, or null when the
+ * text is blank: the build had no targets file.
  *
- * @throws IllegalArgumentException when the text is not a target.
+ * @throws IllegalArgumentException when the text is not a list of targets.
  */
-fun targetFromJson(json: String): Target? {
+fun targetsFromJson(json: String): List<Target>? {
     if (json.isBlank()) return null
-    val file = Json.decodeFromString<TargetFile>(json)
-    require(file.stop.size in 1..2) { "stop: one or two rows, not ${file.stop.size}" }
-    require(file.lines.isNotEmpty()) { "lines: at least one line" }
-    require(file.secondsToPlatform >= 0) { "secondsToPlatform: ${file.secondsToPlatform} is below 0" }
-    return Target(
-        stop = file.stop,
-        via = file.via,
-        destination = file.destination,
-        agency = file.agency,
-        stopId = file.stopId,
-        lines = file.lines.mapValues { (id, line) ->
-            require(COLOUR.matches(line.colour)) { "lines: the colour \"${line.colour}\" of $id is not of the form #rrggbb" }
-            Line(0xFF000000 or line.colour.drop(1).toLong(16), line.name)
-        },
-        entrance = Position(file.entrance.latitude, file.entrance.longitude),
-        secondsToPlatform = file.secondsToPlatform,
-    )
+    val files = Json.decodeFromString<List<TargetFile>>(json)
+    require(files.isNotEmpty()) { "at least one target" }
+    return files.map { file ->
+        require(file.stop.size in 1..2) { "stop: one or two rows, not ${file.stop.size}" }
+        require(file.lines.isNotEmpty()) { "lines: at least one line" }
+        require(file.secondsToPlatform >= 0) { "secondsToPlatform: ${file.secondsToPlatform} is below 0" }
+        Target(
+            stop = file.stop,
+            via = file.via,
+            destination = file.destination,
+            agency = file.agency,
+            stopId = file.stopId,
+            lines = file.lines.mapValues { (id, line) ->
+                require(COLOUR.matches(line.colour)) { "lines: the colour \"${line.colour}\" of $id is not of the form #rrggbb" }
+                Line(0xFF000000 or line.colour.drop(1).toLong(16), line.name)
+            },
+            entrance = Position(file.entrance.latitude, file.entrance.longitude),
+            secondsToPlatform = file.secondsToPlatform,
+        )
+    }
 }

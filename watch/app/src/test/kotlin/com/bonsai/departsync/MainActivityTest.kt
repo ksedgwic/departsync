@@ -61,7 +61,7 @@ class MainActivityTest {
     @Test
     fun theDialsRequestsComeFromTheApp() {
         start()
-        assertEquals(1, app.requestsTaken)
+        assertEquals(listOf(TO_HARBOR), app.requestsTaken)
     }
 
     @Test
@@ -131,16 +131,27 @@ class MainActivityTest {
         assertEquals(DIAL_NOTIFICATION, posted.id)
         assertEquals(DIAL_CHANNEL, posted.notification.channelId)
         assertTrue(posted.notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
-        // The activity shows the target file's target when the build has one.
-        val target = targetFromJson(BuildConfig.LOCAL_TARGET) ?: RICHMOND_FROM_19TH_STREET
-        assertEquals(target.stop.joinToString(" "), posted.notification.extras.getString(Notification.EXTRA_TITLE))
-        assertEquals("to ${target.destination}", posted.notification.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals("Library", posted.notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("to Harbor", posted.notification.extras.getString(Notification.EXTRA_TEXT))
 
         // What Wear OS reads from the notification.
         val ongoing = OngoingActivity.recoverOngoingActivity(app)
         assertNotNull(ongoing)
         val opens = shadowOf(ongoing!!.touchIntent).savedIntent
         assertEquals(MainActivity::class.java.name, opens.component?.className)
+    }
+
+    @Test
+    fun withSeveralTargetsItOpensNoDialByItselfAndIsNoOngoingActivity() {
+        app.targets = FOUR_TARGETS
+        shadowOf(app).grantPermissions(PRECISE, APPROXIMATE, NOTIFICATIONS)
+        val controller = start()
+
+        assertEquals(emptyList<Target>(), app.requestsTaken)
+        assertTrue(notifications().isEmpty())
+
+        controller.pause().resume()
+        assertTrue(notifications().isEmpty())
     }
 
     @Test

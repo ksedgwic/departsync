@@ -11,9 +11,9 @@ val server = providers.gradleProperty("departsync.server").getOrElse("http://127
 // The token that the server asks for, when it limits who uses it.
 val accessToken = providers.gradleProperty("departsync.accessToken").getOrElse("")
 
-// A target of the developer's own, in a file that git ignores.  Without the
-// file the app shows the sample target of Target.kt.
-val localTarget = providers.fileContents(rootProject.layout.projectDirectory.file("local-target.json")).asText.getOrElse("")
+// The developer's own targets, in a file that git ignores.  Without the
+// file the app has the sample targets of Target.kt.
+val localTargets = providers.fileContents(rootProject.layout.projectDirectory.file("local-targets.json")).asText.getOrElse("")
 
 /** [text] as a string literal of Java source. */
 fun javaLiteral(text: String) =
@@ -34,7 +34,7 @@ android {
 
         buildConfigField("String", "SERVER", "\"$server\"")
         buildConfigField("String", "ACCESS_TOKEN", javaLiteral(accessToken))
-        buildConfigField("String", "LOCAL_TARGET", javaLiteral(localTarget))
+        buildConfigField("String", "LOCAL_TARGETS", javaLiteral(localTargets))
     }
 
     buildFeatures {
@@ -66,6 +66,7 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.core)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.wear.compose.foundation)
     implementation(libs.androidx.wear.ongoing)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)

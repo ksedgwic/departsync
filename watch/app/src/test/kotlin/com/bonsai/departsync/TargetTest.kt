@@ -9,40 +9,54 @@ import org.junit.Test
 import java.io.File
 
 class TargetTest {
-    private val example = File("../local-target.example.json").readText()
+    private val example = File("../local-targets.example.json").readText()
 
-    @Test
-    fun theExampleFileHoldsTheSampleTarget() {
-        assertEquals(RICHMOND_FROM_19TH_STREET, targetFromJson(example))
+    /** [example] with the first [old] in it replaced by [new]. */
+    private fun exampleWith(old: String, new: String): String {
+        assertTrue(old, example.contains(old))
+        return example.replaceFirst(old, new)
+    }
+
+    private fun assertRefused(json: String) {
+        assertThrows(json, IllegalArgumentException::class.java) { targetsFromJson(json) }
     }
 
     @Test
-    fun aBlankTextIsNoTarget() {
-        assertNull(targetFromJson(""))
-        assertNull(targetFromJson(" \n"))
+    fun theExampleFileHoldsTheSampleTargets() {
+        assertEquals(SAMPLE_TARGETS, targetsFromJson(example))
     }
 
     @Test
-    fun aLineCanHaveANameForItsBox() {
-        val target = targetFromJson(
-            """
-            {"stop": ["Main St & 1st St"], "via": "bus", "destination": "Harbor", "agency": "XX",
-             "stopId": "55555", "lines": {"7": {"colour": "#87D2DF", "name": "7"}},
-             "entrance": {"latitude": 37.81, "longitude": -122.27}, "secondsToPlatform": 0}
-            """,
-        )!!
+    fun aBlankTextIsNoTargetsFile() {
+        assertNull(targetsFromJson(""))
+        assertNull(targetsFromJson(" \n"))
+    }
 
-        assertEquals(listOf("Main St & 1st St"), target.stop)
-        assertEquals(mapOf("7" to Line(0xFF87D2DF, "7")), target.lines)
-        assertEquals(Position(37.81, -122.27), target.entrance)
-        assertEquals(0, target.secondsToPlatform)
+    @Test
+    fun aFileHoldsItsTargetsInItsOrder() {
+        val target = """{"stop": ["Main St & 1st St"], "via": "bus", "destination": "%s", "agency": "XX",
+            "stopId": "55555", "lines": {"7": {"colour": "#87D2DF", "name": "7"}},
+            "entrance": {"latitude": 37.81, "longitude": -122.27}, "secondsToPlatform": 0}"""
+        val targets = targetsFromJson("[${target.format("Harbor")}, ${target.format("Hills")}]")!!
+
+        assertEquals(listOf("Harbor", "Hills"), targets.map { it.destination })
+        val harbor = targets[0]
+        assertEquals(listOf("Main St & 1st St"), harbor.stop)
+        assertEquals(mapOf("7" to Line(0xFF87D2DF, "7")), harbor.lines)
+        assertEquals(Position(37.81, -122.27), harbor.entrance)
+        assertEquals(0, harbor.secondsToPlatform)
+    }
+
+    @Test
+    fun aFileWithoutATargetIsRefused() {
+        assertRefused("[]")
     }
 
     @Test
     fun aColourThatIsNotSixHexDigitsIsRefused() {
         for (colour in listOf("f20000", "#f2000", "#f200000", "#g20000", "red")) {
             val error = assertThrows(IllegalArgumentException::class.java) {
-                targetFromJson(example.replace("#f20000", colour))
+                targetsFromJson(exampleWith("#f20000", colour))
             }
             assertTrue(error.message, error.message!!.contains("\"$colour\" of Red-N"))
         }
@@ -51,41 +65,48 @@ class TargetTest {
     @Test
     fun aStopWithNoRowOrThreeRowsIsRefused() {
         for (rows in listOf("[]", """["19th", "Street", "Oakland"]""")) {
-            assertThrows(IllegalArgumentException::class.java) {
-                targetFromJson(example.replace("""["19th Street", "Oakland"]""", rows))
-            }
+            assertRefused(exampleWith("""["19th Street", "Oakland"]""", rows))
         }
     }
 
     @Test
     fun aTargetWithoutLinesIsRefused() {
-        val withoutLines = example.replace(Regex(""""lines": \{.*?\n  \}""", RegexOption.DOT_MATCHES_ALL), """"lines": {}""")
+        val lines = Regex(""""lines": \{.*?\n    \}""", RegexOption.DOT_MATCHES_ALL)
+        val withoutLines = lines.replaceFirst(example, """"lines": {}""")
         assertTrue(withoutLines, withoutLines.contains(""""lines": {}"""))
 
-        assertThrows(IllegalArgumentException::class.java) { targetFromJson(withoutLines) }
+        assertRefused(withoutLines)
     }
 
     @Test
     fun aNegativeTimeToThePlatformIsRefused() {
-        assertThrows(IllegalArgumentException::class.java) {
-            targetFromJson(example.replace("\"secondsToPlatform\": 130", "\"secondsToPlatform\": -1"))
-        }
+        assertRefused(exampleWith("\"secondsToPlatform\": 130", "\"secondsToPlatform\": -1"))
+    }
+
+    @Test
+    fun aFaultInALaterTargetIsRefusedToo() {
+        assertRefused(exampleWith("\"secondsToPlatform\": 0", "\"secondsToPlatform\": -1"))
+        assertRefused(exampleWith("#ba68c8", "purple"))
     }
 
     @Test
     fun aMisspelledOrMissingKeyIsRefused() {
-        assertThrows(IllegalArgumentException::class.java) { targetFromJson(example.replace("\"stopId\"", "\"stopID\"")) }
-        assertThrows(IllegalArgumentException::class.java) { targetFromJson(example.replace("\"via\": \"BART\",", "")) }
+        assertRefused(exampleWith("\"stopId\"", "\"stopID\""))
+        assertRefused(exampleWith("\"via\": \"BART\",", ""))
     }
 
     @Test
-    fun aTextThatIsNotJsonIsRefused() {
-        assertThrows(IllegalArgumentException::class.java) { targetFromJson("19th Street") }
+    fun aTextThatIsNotAListOfTargetsIsRefused() {
+        assertRefused("19th Street")
+        // One target alone, as the file held it while the app had one target.
+        val first = Regex("""\{\s*"stop".*?"secondsToPlatform": 130\s*\}""", RegexOption.DOT_MATCHES_ALL).find(example)!!.value
+        assertEquals(1, targetsFromJson("[$first]")!!.size)
+        assertRefused(first)
     }
 
-    /** Fails when this machine has a `local-target.json` that the app could not start with. */
+    /** Fails when this machine has a `local-targets.json` that the app could not start with. */
     @Test
-    fun theTargetFileOfThisBuildIsATarget() {
-        targetFromJson(BuildConfig.LOCAL_TARGET)
+    fun theTargetsFileOfThisBuildHoldsTargets() {
+        targetsFromJson(BuildConfig.LOCAL_TARGETS)
     }
 }

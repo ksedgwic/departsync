@@ -1,0 +1,42 @@
+[
+  {
+    "stop": ["19th Street", "Oakland"],
+    "via": "BART",
+    "destination": "Richmond",
+    "agency": "BA",
+    "stopId": "900201",
+    "lines": {
+      "Red-N": {"colour": "#f20000"},
+      "Orange-N": {"colour": "#f29130"}
+    },
+    "entrance": {"latitude": 37.808983, "longitude": -122.267860},
+    "secondsToPlatform": 130
+  },
+  {
+    "stop": ["19th Street", "Oakland"],
+    "via": "BART",
+    "destination": "SF",
+    "agency": "BA",
+    "stopId": "900202",
+    "lines": {
+      "Red-S": {"colour": "#f20000"},
+      "Yellow-S": {"colour": "#f2f230"}
+    },
+    "entrance": {"latitude": 37.808983, "longitude": -122.267860},
+    "secondsToPlatform": 130
+  },
+  {
+    "stop": ["Broadway", "& 17th St"],
+    "via": "bus",
+    "destination": "Jack London Sq",
+    "agency": "AC",
+    "stopId": "50958",
+    "lines": {
+      "12": {"colour": "#87d2df", "name": "12"},
+      "72": {"colour": "#66bb6a", "name": "72"},
+      "72M": {"colour": "#ba68c8", "name": "72M"}
+    },
+    "entrance": {"latitude": 37.806323, "longitude": -122.270078},
+    "secondsToPlatform": 0
+  }
+]

@@ -1,8 +1,6 @@
 package com.bonsai.departsync
 
 import android.app.Application
-import android.content.pm.ActivityInfo
-import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
@@ -10,7 +8,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.test.core.app.ApplicationProvider
 import com.bonsai.departsync.dial.DIAL_SIZE
 import com.bonsai.departsync.dial.Line
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -19,10 +16,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -34,17 +29,8 @@ import javax.imageio.ImageIO
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w192dp-h192dp-round-xhdpi")
 class DialScreenTest {
-    /** The activity that the Compose rule starts is not in the app's manifest. */
     @get:Rule(order = 0)
-    val testActivity = object : ExternalResource() {
-        override fun before() {
-            val app = ApplicationProvider.getApplicationContext<Application>()
-            val activity = ActivityInfo()
-            activity.name = ComponentActivity::class.java.name
-            activity.packageName = app.packageName
-            shadowOf(app.packageManager).addOrUpdateActivity(activity)
-        }
-    }
+    val composeActivity = ComposeActivityRule()
 
     @get:Rule(order = 1)
     val compose = createComposeRule()

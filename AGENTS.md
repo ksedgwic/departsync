@@ -36,8 +36,8 @@ them to the build.
 - Before handing off a change: `./gradlew :app:lintDebug`.
 - `./gradlew :app:installDebug` installs the app on a watch that is
   connected over adb.
-- `watch/local-target.json` is a developer's own target for the app.
-  Git ignores it.  Do not copy its stop into a tracked file.
+- `watch/local-targets.json` holds a developer's own targets for the
+  app.  Git ignores it.  Do not copy its stops into a tracked file.
 
 ## Who you work for
 

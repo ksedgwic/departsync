@@ -21,12 +21,13 @@ private val LOCATION_PERMISSIONS =
 private const val ASKING = "asking"
 
 class MainActivity : ComponentActivity() {
-    private lateinit var target: Target
+    /** The target whose dial is on the screen, or null while the app shows no dial. */
+    private var dial: Target? = null
 
     /**
      * The app has the permission for the precise location.  Without it the
-     * dial has no user's mark: an approximate position is of no use for the
-     * walk to a stop.
+     * app does not select a target by itself and the dial has no user's
+     * mark: an approximate position is of no use for the walk to a stop.
      */
     internal var mayReadPosition by mutableStateOf(false)
         private set
@@ -38,14 +39,13 @@ class MainActivity : ComponentActivity() {
         asking = false
         mayReadPosition = hasPrecisePosition()
         // The answer usually comes before the dial is in front again, and onResume declares it then.
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) declareDialOngoing(this, target)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) declareOngoing()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val target = targetFromJson(BuildConfig.LOCAL_TARGET) ?: RICHMOND_FROM_19TH_STREET
-        this.target = target
-        val requests = (application as DepartsyncApp).requestsFor(target)
+        val app = application as DepartsyncApp
+        val targets = app.targets
 
         mayReadPosition = hasPrecisePosition()
         asking = savedInstanceState?.getBoolean(ASKING) ?: false
@@ -59,8 +59,8 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val fixes = remember(mayReadPosition) { if (mayReadPosition) positionFixes(this) else emptyFlow() }
-            DialScreen(target, requests.fetch, requests.route, SystemClock::elapsedRealtime, fixes)
+            val fixes = remember(mayReadPosition) { if (mayReadPosition) app.fixes() else emptyFlow() }
+            AppScreen(targets, app::requestsFor, SystemClock::elapsedRealtime, fixes, ::showsDial)
         }
     }
 
@@ -72,8 +72,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Keeps the dial in front until the user leaves it.
-        declareDialOngoing(this, target)
+        declareOngoing()
     }
 
     override fun onPause() {
@@ -84,6 +83,18 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(ASKING, asking)
+    }
+
+    /** The app's screen now shows the dial of [target], or no dial when it is null. */
+    private fun showsDial(target: Target?) {
+        dial = target
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (target == null) endDialOngoing(this) else declareOngoing()
+    }
+
+    /** Keeps a dial in front until the user leaves it.  The chooser gets no Ongoing Activity. */
+    private fun declareOngoing() {
+        dial?.let { declareDialOngoing(this, it) }
     }
 
     private fun hasPrecisePosition() =

@@ -1,0 +1,435 @@
+package com.bonsai.departsync
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+private const val NOTICE = "Reading the position"
+
+/** The app's screen on a round screen of 192 dp: what it selects, and what a tap and a swipe do. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w192dp-h192dp-round-xhdpi")
+class AppScreenTest {
+    @get:Rule(order = 0)
+    val composeActivity = ComposeActivityRule()
+
+    @get:Rule(order = 1)
+    val compose = createComposeRule()
+
+    private val position = MutableSharedFlow<Fix>(extraBufferCapacity = 8)
+
+    /** The flow the screen reads its fixes from.  Without the permission the activity gives an empty one. */
+    private var fixes: Flow<Fix> by mutableStateOf(position)
+
+    /** The targets whose requests the screen has taken, and what it has told about its dial. */
+    private val requested = mutableListOf<Target>()
+    private val dials = mutableListOf<Target?>()
+
+    /** Says whether the app is on the screen: started, or only created. */
+    private val screen = object : LifecycleOwner {
+        val registry = LifecycleRegistry(this)
+        override val lifecycle: Lifecycle get() = registry
+    }
+
+    private fun onScreen(on: Boolean) {
+        compose.runOnUiThread { screen.registry.currentState = if (on) Lifecycle.State.STARTED else Lifecycle.State.CREATED }
+        compose.mainClock.advanceTimeBy(100)
+    }
+
+    private fun show(targets: List<Target>) {
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { screen.registry.currentState = Lifecycle.State.STARTED }
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides screen) {
+                AppScreen(
+                    targets,
+                    requestsFor = {
+                        requested += it
+                        DialRequests(fetch = { awaitCancellation() }, route = { awaitCancellation() })
+                    },
+                    clockMillis = { compose.mainClock.currentTime },
+                    fixes = fixes,
+                    onDial = { dials += it },
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(100)
+    }
+
+    /** The watch reads a good fix at [where]. */
+    private fun fixAt(where: Position) {
+        position.tryEmit(Fix(where, compose.mainClock.currentTime, accuracyMetres = 10f))
+        compose.mainClock.advanceTimeBy(500)
+    }
+
+    private fun tap(text: String) {
+        compose.onNodeWithText(text).performClick()
+        compose.mainClock.advanceTimeBy(500)
+    }
+
+    private fun swipeToTheRight() {
+        compose.onRoot().performTouchInput { swipeRight() }
+        compose.mainClock.advanceTimeBy(2_000)
+    }
+
+    private fun assertShown(vararg texts: String) = texts.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+
+    private fun assertNotShown(vararg texts: String) = texts.forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+
+    @Test
+    fun untilThePositionIsKnownItSaysThatItReadsIt() {
+        show(FOUR_TARGETS)
+
+        assertShown(NOTICE)
+        assertNotShown("Library", "Market")
+        assertEquals(emptyList<Target>(), requested)
+        assertNull(dials.last())
+    }
+
+    @Test
+    fun withOneTargetNearItsDialOpens() {
+        show(FOUR_TARGETS)
+        fixAt(north(LIBRARY, -700.0))
+
+        assertEquals(listOf(TO_HARBOR), requested)
+        assertEquals(TO_HARBOR, dials.last())
+        assertNotShown(NOTICE, "Library", "Harbor")
+    }
+
+    @Test
+    fun withSeveralTargetsNearTheChooserOpensAndATapOpensTheDial() {
+        show(FOUR_TARGETS)
+        fixAt(MARKET)
+
+        assertShown("Market", "Hills", "Lake")
+        assertNotShown(NOTICE)
+        assertEquals(emptyList<Target>(), requested)
+        assertNull(dials.last())
+
+        tap("Lake")
+        assertEquals(listOf(TO_LAKE), requested)
+        assertEquals(TO_LAKE, dials.last())
+        assertNotShown("Market", "Hills", "Lake")
+    }
+
+    @Test
+    fun withNoTargetNearTheChooserOpensWithTheNearestStopFirst() {
+        show(FOUR_TARGETS)
+        fixAt(north(POOL, -3000.0))
+
+        assertShown("Pool", "Depot")
+        assertEquals(emptyList<Target>(), requested)
+    }
+
+    @Test
+    fun withoutAPositionTheChooserOpensAfterFiveSecondsInTheGivenOrder() {
+        show(listOf(TO_DEPOT, TO_HARBOR, TO_HILLS, TO_LAKE))
+        compose.mainClock.advanceTimeBy(4_800)
+        assertShown(NOTICE)
+
+        compose.mainClock.advanceTimeBy(300)
+        assertNotShown(NOTICE)
+        assertShown("Pool", "Depot", "Library")
+        assertEquals(emptyList<Target>(), requested)
+    }
+
+    @Test
+    fun aFixThatComesAfterTheWaitDoesNotChangeTheChooser() {
+        show(FOUR_TARGETS)
+        compose.mainClock.advanceTimeBy(5_100)
+        assertShown("Library")
+
+        // A button does not move away under the user's finger.
+        fixAt(POOL)
+        assertShown("Library")
+        assertEquals(emptyList<Target>(), requested)
+        assertEquals(0, position.subscriptionCount.value)
+    }
+
+    @Test
+    fun aFixThatIsRoughOrOldIsNotSelectedBy() {
+        show(FOUR_TARGETS)
+        val now = compose.mainClock.currentTime
+        position.tryEmit(Fix(LIBRARY, now, accuracyMetres = 101f))
+        position.tryEmit(Fix(LIBRARY, now - 31_000, accuracyMetres = 10f))
+        compose.mainClock.advanceTimeBy(500)
+        assertShown(NOTICE)
+        assertEquals(emptyList<Target>(), requested)
+
+        position.tryEmit(Fix(LIBRARY, compose.mainClock.currentTime - 30_000, accuracyMetres = 100f))
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(listOf(TO_HARBOR), requested)
+    }
+
+    @Test
+    fun aSwipeToTheRightOnTheDialGoesToTheChooser() {
+        show(FOUR_TARGETS)
+        fixAt(LIBRARY)
+        assertEquals(TO_HARBOR, dials.last())
+
+        swipeToTheRight()
+        assertNull(dials.last())
+        assertShown("Library", "Harbor")
+
+        // From there the user can open any dial, also one that is not near.
+        tap("Harbor")
+        assertEquals(TO_HARBOR, dials.last())
+        swipeToTheRight()
+        tap("Hills")
+        assertEquals(TO_HILLS, dials.last())
+        assertEquals(listOf(TO_HARBOR, TO_HARBOR, TO_HILLS), requested)
+    }
+
+    @Test
+    fun withOneTargetInAllItsDialOpensAtOnceAndASwipeChangesNothing() {
+        show(listOf(TO_HARBOR))
+
+        assertEquals(listOf(TO_HARBOR), requested)
+        assertEquals(TO_HARBOR, dials.last())
+        assertNotShown(NOTICE)
+        // Only the dial reads the position.
+        assertEquals(1, position.subscriptionCount.value)
+
+        swipeToTheRight()
+        assertEquals(TO_HARBOR, dials.last())
+        assertNotShown("Library")
+    }
+
+    @Test
+    fun backOnTheScreenFarFromTheDialsTargetItSelectsAgain() {
+        show(FOUR_TARGETS)
+        fixAt(LIBRARY)
+
+        onScreen(false)
+        compose.mainClock.advanceTimeBy(3_600_000)
+        onScreen(true)
+        fixAt(POOL)
+        assertEquals(listOf(TO_HARBOR, TO_DEPOT), requested)
+        assertEquals(TO_DEPOT, dials.last())
+
+        onScreen(false)
+        onScreen(true)
+        fixAt(MARKET)
+        assertNull(dials.last())
+        assertShown("Market", "Hills", "Lake")
+    }
+
+    @Test
+    fun backOnTheScreenNearTheDialsTargetTheDialStays() {
+        show(FOUR_TARGETS)
+        fixAt(MARKET)
+        tap("Lake")
+
+        onScreen(false)
+        compose.mainClock.advanceTimeBy(3_600_000)
+        onScreen(true)
+        fixAt(north(MARKET, 900.0))
+        assertEquals(listOf(TO_LAKE), requested)
+        assertEquals(TO_LAKE, dials.last())
+        assertNotShown("Market")
+    }
+
+    @Test
+    fun aDialThatTheUserChoseStaysForTenMinutesWhereItsTargetIsNotNear() {
+        show(FOUR_TARGETS)
+        fixAt(LIBRARY)
+        swipeToTheRight()
+        tap("Hills")
+        assertEquals(TO_HILLS, dials.last())
+
+        // The ten minutes count from the moment the app leaves the screen.
+        compose.mainClock.advanceTimeBy(15 * 60_000L)
+        // At the library the dial to the harbor would open by itself.
+        onScreen(false)
+        compose.mainClock.advanceTimeBy(9 * 60_000L)
+        onScreen(true)
+        fixAt(LIBRARY)
+        assertEquals(TO_HILLS, dials.last())
+
+        onScreen(false)
+        compose.mainClock.advanceTimeBy(11 * 60_000L)
+        onScreen(true)
+        fixAt(LIBRARY)
+        assertEquals(TO_HARBOR, dials.last())
+    }
+
+    @Test
+    fun backOnTheScreenWithTheChooserItSelectsAgainInTheSamePlace() {
+        show(FOUR_TARGETS)
+        fixAt(LIBRARY)
+        swipeToTheRight()
+        assertNull(dials.last())
+
+        // The user has left the app from the chooser and opens it again.
+        onScreen(false)
+        onScreen(true)
+        fixAt(LIBRARY)
+        assertEquals(TO_HARBOR, dials.last())
+        assertEquals(listOf(TO_HARBOR, TO_HARBOR), requested)
+    }
+
+    @Test
+    fun aWaitCutShortByLeavingTheScreenStartsAgain() {
+        show(FOUR_TARGETS)
+        compose.mainClock.advanceTimeBy(3_000)
+        onScreen(false)
+        compose.mainClock.advanceTimeBy(60_000)
+        onScreen(true)
+        compose.mainClock.advanceTimeBy(4_700)
+        assertShown(NOTICE)
+
+        fixAt(LIBRARY)
+        assertEquals(TO_HARBOR, dials.last())
+    }
+
+    @Test
+    fun aSwipeFromTheDialComesBackToWhereTheChooserWas() {
+        show(FOUR_TARGETS)
+        compose.mainClock.advanceTimeBy(5_100)
+        assertShown("Library")
+        // The user scrolls to the end of the list and opens the last target.
+        compose.onRoot().performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNodeWithText("Library").assertIsNotDisplayed()
+        tap("Depot")
+        assertEquals(TO_DEPOT, dials.last())
+
+        swipeToTheRight()
+        assertShown("Pool", "Depot")
+        compose.onNodeWithText("Library").assertIsNotDisplayed()
+    }
+
+    @Test
+    fun backOnTheScreenWithADialItWaitsForThePositionAsLongAsItTakes() {
+        show(FOUR_TARGETS)
+        fixAt(LIBRARY)
+
+        onScreen(false)
+        onScreen(true)
+        compose.mainClock.advanceTimeBy(60_000)
+        assertEquals(TO_HARBOR, dials.last())
+
+        fixAt(POOL)
+        assertEquals(TO_DEPOT, dials.last())
+    }
+
+    @Test
+    fun backOnTheScreenWithTheChooserItWaitsFiveSecondsForThePosition() {
+        show(FOUR_TARGETS)
+        fixAt(MARKET)
+        assertShown("Market")
+
+        onScreen(false)
+        onScreen(true)
+        compose.mainClock.advanceTimeBy(5_100)
+        assertEquals(0, position.subscriptionCount.value)
+        fixAt(LIBRARY)
+        assertShown("Market")
+        assertEquals(emptyList<Target>(), requested)
+
+        onScreen(false)
+        onScreen(true)
+        fixAt(LIBRARY)
+        assertEquals(listOf(TO_HARBOR), requested)
+    }
+
+    @Test
+    fun whatTheUserChoosesWhileItWaitsForThePositionStays() {
+        show(FOUR_TARGETS)
+        fixAt(MARKET)
+
+        onScreen(false)
+        compose.mainClock.advanceTimeBy(3_600_000)
+        onScreen(true)
+        tap("Lake")
+        // The tap has ended the wait: only the dial reads the position.
+        assertEquals(1, position.subscriptionCount.value)
+        fixAt(LIBRARY)
+        assertEquals(TO_LAKE, dials.last())
+        assertEquals(listOf(TO_LAKE), requested)
+
+        // The same on a dial, which waits for the position without a limit.
+        onScreen(false)
+        compose.mainClock.advanceTimeBy(3_600_000)
+        onScreen(true)
+        swipeToTheRight()
+        assertEquals(0, position.subscriptionCount.value)
+        fixAt(LIBRARY)
+        assertNull(dials.last())
+        assertShown("Market", "Hills", "Lake")
+    }
+
+    @Test
+    fun aChooserInANewOrderOpensAtItsTop() {
+        fixes = emptyFlow()
+        show(listOf(TO_DEPOT, TO_HARBOR, TO_HILLS, TO_LAKE))
+        // The user scrolls to the end of the list.
+        compose.onRoot().performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNodeWithText("Pool").assertIsNotDisplayed()
+
+        fixes = position
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(100)
+        fixAt(MARKET)
+        assertShown("Market", "Hills", "Lake")
+    }
+
+    @Test
+    fun theDialsRequestsAreTakenOnceWhileTheDialStays() {
+        fixes = emptyFlow()
+        show(listOf(TO_HARBOR))
+        assertEquals(listOf(TO_HARBOR), requested)
+
+        // The user gives the permission, and the screen is drawn again with the watch's fixes.
+        fixes = position
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(100)
+        assertEquals(1, position.subscriptionCount.value)
+        assertEquals(listOf(TO_HARBOR), requested)
+    }
+
+    @Test
+    fun withoutThePermissionTheChooserOpensAtOnceAndThePermissionBringsTheSelection() {
+        fixes = emptyFlow()
+        show(listOf(TO_DEPOT, TO_HARBOR, TO_HILLS, TO_LAKE))
+        assertNotShown(NOTICE)
+        assertShown("Pool", "Depot")
+
+        // The user gives the permission: the activity hands over the watch's fixes.
+        fixes = position
+        // The clock alone does not bring a change made here to the screen.
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(100)
+        fixAt(MARKET)
+        assertShown("Market", "Hills", "Lake")
+        assertNotShown("Pool")
+    }
+}

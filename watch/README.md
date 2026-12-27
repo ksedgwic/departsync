@@ -1,10 +1,47 @@
 # departsync watch app
 
-The app for a Wear OS watch, in Kotlin with Jetpack Compose.  It shows
-one screen, the dial, for one target that is fixed when the app is
-built.  The departures come from the departsync server.  The user's
-time to the stop comes from the watch's position and from a walking
-route that the server looks up.
+The app for a Wear OS watch, in Kotlin with Jetpack Compose.  A target
+is one stop and the lines that take the user from it to one
+destination.  The app holds a list of targets that is fixed when it is
+built.  It selects a target by the watch's position and shows that
+target's dial.  The departures come from the departsync server.  The
+user's time to the stop comes from the watch's position and from a
+walking route that the server looks up.
+
+## Selecting a target
+
+A target's place is its entrance: the station's entrance, or the stop
+itself.  A target is near while the watch is within 1.5 km of that
+point in a straight line.  On streets that is a walk of about 25
+minutes.
+
+- When the app opens, it reads the watch's position.  With one target
+  near, it shows that target's dial.  With several near, or none, it
+  shows the chooser.
+- The chooser lists every target under the name of its stop, and the
+  stop of the nearest target comes first.  A target's button shows
+  the destination and the lines.  A tap on it opens the target's
+  dial.
+- A swipe to the right on the dial goes to the chooser.  A swipe to
+  the right on the chooser leaves the app.
+- The app waits up to 5 seconds for a position and shows a notice
+  meanwhile.  Without a position by then, it shows the chooser with
+  the targets in the order of the targets file.  A position that
+  comes later does not change the chooser.
+- A position is used under the dial's limits: an accuracy of 100 m or
+  better, and at most 30 seconds old.
+- When the app comes back to the screen, it reads the position again.
+  A dial stays while its target is near, because the user may be on
+  the way to the stop.  A dial that the user chose in the chooser
+  stays for 10 minutes after the app left the screen, wherever the
+  user is.  Otherwise the app selects again, and from the chooser it
+  always does.
+- A tap or a swipe while the app waits for the position ends the
+  wait, and what the user chose stays.
+- Without the permission for the precise location the app shows the
+  chooser at once.
+- With one target in all, the app shows that target's dial at once
+  and has no chooser.  A swipe to the right then leaves the app.
 
 ## The dial
 
@@ -84,7 +121,7 @@ the watch's own receiver.
   platform, so it is not exact inside a station.
 - The app needs the permission for the precise location.  It asks for
   it when it is opened without it, and it checks the permission again
-  each time the dial comes to the screen.
+  each time the app comes to the screen.
 - The dial has no user's mark without that permission, with only the
   approximate location allowed, with the location switched off on the
   watch, and when the provider refuses the request.
@@ -110,40 +147,46 @@ declares the dial as an Ongoing Activity, with the
 Ongoing Activity visible for longer.
 
 - An Ongoing Activity is an ongoing notification that carries the
-  library's data.  The app posts it when the dial comes to the front
-  and cancels it when the dial leaves the front.
+  library's data.  The app posts it when a dial comes to the front
+  and cancels it when the dial leaves the front.  The chooser is no
+  Ongoing Activity.
 - The app needs the permission to post notifications.  It asks for it
   when it is opened without it.  Without the permission the dial
   works, and the watch goes back to its face as it does for any app.
 
-## The target
+## The targets
 
-A target is one stop and the lines that take the user from it to one
-destination.  The app has no setup yet, so it shows one target that
-is fixed when the app is built.
+The app has no setup yet, so its targets are fixed when the app is
+built.
 
-Without a target file the app shows the sample target of `Target.kt`:
-19th Street Oakland, BART, to Richmond.
+Without a targets file the app has the sample targets of `Target.kt`:
+from 19th Street Oakland by BART to Richmond and to SF, and from
+Broadway & 17th St by bus to Jack London Sq.
 
-To build the app with a target of your own, write it in
-`local-target.json` in this directory.  `local-target.example.json`
-shows the form; it holds the sample target.  Git ignores
-`local-target.json`, because a stop near a developer's home does not
+To build the app with targets of your own, write them as a list in
+`local-targets.json` in this directory.  `local-targets.example.json`
+shows the form; it holds the sample targets.  Git ignores
+`local-targets.json`, because a stop near a developer's home does not
 belong in the repository.
 
-- `stop`: the stop's name, on one or two rows.
+Each target has:
+
+- `stop`: the stop's name, on one or two rows.  The chooser lists the
+  targets with the same name under one heading.
 - `via`: the kind of transit, such as "BART" or "bus".
+- `destination`: the destination's name.
 - `agency` and `stopId`: the agency's code and the stop's id, as the
   server's departures call takes them.
 - `lines`: the lines, each under its name in the agency's feed, with
   its colour as `#rrggbb`.  A `name` beside the colour is written in
   the line's box, as for a bus number.
 - `entrance`: where the walk on the street ends: the station's
-  entrance, or the stop itself.
+  entrance, or the stop itself.  The app selects a target by the
+  distance to this point.
 - `secondsToPlatform`: the seconds from the entrance to the platform;
   0 at a stop on the street.
 
-The app does not start with a target file that it cannot read.
+The app does not start with a targets file that it cannot read.
 `./gradlew :app:testDebugUnitTest` reports such a file.
 
 ## The server's address and access token
@@ -198,7 +241,8 @@ Run these in `watch/`:
   connected over adb.
 
 `DialPictureTest` draws the dial with the app's code and writes the
-pictures to `app/build/outputs/roborazzi/`.  Gradle skips a test task
+pictures to `app/build/outputs/roborazzi/`.  `ChooserTest` writes the
+chooser's pictures there.  Gradle skips a test task
 whose inputs have not changed; `--rerun` makes it run and write the
 pictures again.
 
@@ -211,8 +255,10 @@ In `app/src/main/kotlin/com/bonsai/departsync/`:
   code.  Lengths are in units of its own: the screen is 400 units
   across, whatever its size in pixels.
 - `dial/Dial.kt`: draws the shapes with Compose.
-- `Target.kt`: a target, the sample target, and the reading of a
-  target file.
+- `Target.kt`: a target, the sample targets, and the reading of a
+  targets file.
+- `Selection.kt`: which targets are near a position, and what the app
+  shows for it.  It has no Android code.
 - `Walk.kt`: the user's time to the stop from a position, and the
   request for the walking route that gives the seconds for each metre.
 - `PositionFixes.kt`: reads the watch's position.
@@ -220,15 +266,17 @@ In `app/src/main/kotlin/com/bonsai/departsync/`:
   the dial's content at a given time.
 - `DeparturesClient.kt` and `WalkClient.kt`: the two requests to the
   server.  `Http.kt` holds what they share.
-- `DepartsyncApp.kt`: the app's object.  It makes the dial's requests
-  to the server that the build names.
+- `DepartsyncApp.kt`: the app's object.  It holds the targets, and it
+  makes the dial's requests to the server that the build names.
 - `DialScreen.kt`: the dial with its loops: one asks for the
   departures, one reads the position, one moves the dial once a
   second.  A fourth part asks for the walking route.  They run only
   while the dial is on the screen.
 - `DialOngoing.kt`: declares the dial as an Ongoing Activity and ends
   it.
+- `Chooser.kt`: the chooser's list.
+- `AppScreen.kt`: the app's screen.  It selects by the position and
+  shows the chooser or a target's dial screen.
 - `MainActivity.kt`: the app's one activity.  It asks for the
-  permissions, shows the dial screen for the target file's target or
-  for the sample target with the app's requests, and keeps the Ongoing
-  Activity while the dial is in front.
+  permissions, shows the app's screen with the app's targets and
+  requests, and keeps the Ongoing Activity while a dial is in front.

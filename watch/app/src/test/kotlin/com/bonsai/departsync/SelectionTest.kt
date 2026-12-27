@@ -1,0 +1,211 @@
+package com.bonsai.departsync
+
+import com.bonsai.departsync.dial.Line
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** A target of the tests: to [destination], from the stop [stop] at [entrance]. */
+internal fun targetTo(destination: String, stop: String, entrance: Position) =
+    Target(listOf(stop), "bus", destination, "XX", "55555", mapOf("7" to Line(0xFF87D2DF, "7")), entrance, 0)
+
+/*
+ * Three stops on a line to the north, so far apart that no point is near two
+ * of them.  One target leaves from the library and one from the pool, two
+ * leave from the market.
+ */
+internal val LIBRARY = Position(37.8, -122.27)
+internal val MARKET = north(LIBRARY, 4000.0)
+internal val POOL = north(LIBRARY, 12_000.0)
+internal val TO_HARBOR = targetTo("Harbor", "Library", LIBRARY)
+internal val TO_HILLS = targetTo("Hills", "Market", MARKET)
+internal val TO_LAKE = targetTo("Lake", "Market", MARKET)
+internal val TO_DEPOT = targetTo("Depot", "Pool", POOL)
+internal val FOUR_TARGETS = listOf(TO_HARBOR, TO_HILLS, TO_LAKE, TO_DEPOT)
+
+/** A point with no target near: 3 km from the market, further from the others. */
+internal val FAR_FROM_ALL = north(LIBRARY, 7000.0)
+
+/** Longer off the screen than a dial that the user chose is kept. */
+private const val LONG_AWAY_MILLIS = HAND_CHOICE_KEPT_MILLIS + 1
+
+class SelectionTest {
+    @Test
+    fun aTargetIsNearWithinAKilometreAndAHalfOfItsEntrance() {
+        assertEquals(listOf(TO_HARBOR), targetsNear(FOUR_TARGETS, LIBRARY))
+        assertEquals(listOf(TO_HARBOR), targetsNear(FOUR_TARGETS, north(LIBRARY, 1499.0)))
+        assertEquals(listOf(TO_HARBOR), targetsNear(FOUR_TARGETS, north(LIBRARY, -1499.0)))
+        assertEquals(emptyList<Target>(), targetsNear(FOUR_TARGETS, north(LIBRARY, 1501.0)))
+        assertEquals(listOf(TO_HILLS, TO_LAKE), targetsNear(FOUR_TARGETS, north(MARKET, -1499.0)))
+        assertEquals(emptyList<Target>(), targetsNear(FOUR_TARGETS, FAR_FROM_ALL))
+    }
+
+    @Test
+    fun targetsOfTwoStopsCanBeNearAtOnce() {
+        val cafe = targetTo("Depot", "Cafe", north(LIBRARY, 800.0))
+
+        assertEquals(listOf(TO_HARBOR, cafe), targetsNear(listOf(TO_HARBOR, TO_HILLS, cafe), north(LIBRARY, 400.0)))
+    }
+
+    @Test
+    fun withOneTargetNearItsDialIsShown() {
+        // On the far side of the stop, seen from the other stops.
+        val selection = selectionAt(FOUR_TARGETS, north(LIBRARY, -700.0))
+
+        assertEquals(TO_HARBOR, selection.dial)
+        assertFalse(selection.byHand)
+        assertEquals(FOUR_TARGETS, selection.targets)
+    }
+
+    @Test
+    fun withSeveralTargetsNearTheChooserIsShownWithTheNearestFirst() {
+        val selection = selectionAt(FOUR_TARGETS, north(MARKET, 300.0))
+
+        assertNull(selection.dial)
+        assertEquals(listOf(TO_HILLS, TO_LAKE, TO_HARBOR, TO_DEPOT), selection.targets)
+    }
+
+    @Test
+    fun withNoTargetNearTheChooserIsShownWithTheNearestFirst() {
+        val selection = selectionAt(FOUR_TARGETS, north(POOL, -3000.0))
+
+        assertNull(selection.dial)
+        assertEquals(listOf(TO_DEPOT, TO_HILLS, TO_LAKE, TO_HARBOR), selection.targets)
+    }
+
+    @Test
+    fun withoutAPositionTheChooserIsShownInTheFilesOrder() {
+        val targets = listOf(TO_DEPOT, TO_HARBOR, TO_LAKE, TO_HILLS)
+        val selection = selectionAt(targets, null)
+
+        assertNull(selection.dial)
+        assertEquals(targets, selection.targets)
+    }
+
+    @Test
+    fun withOneTargetInAllItsDialIsShownWhereverTheUserIs() {
+        val targets = listOf(TO_HARBOR)
+
+        assertEquals(TO_HARBOR, selectionAt(targets, null).dial)
+        assertEquals(TO_HARBOR, selectionAt(targets, LIBRARY).dial)
+        assertEquals(TO_HARBOR, selectionAt(targets, north(LIBRARY, 50_000.0)).dial)
+    }
+
+    @Test
+    fun aDialThatOpenedByItselfStaysWhileItsTargetIsNear() {
+        val cafe = targetTo("Depot", "Cafe", north(LIBRARY, 2500.0))
+        val targets = listOf(TO_HARBOR, cafe)
+        val dial = selectionAt(targets, LIBRARY)
+        assertEquals(TO_HARBOR, dial.dial)
+
+        // A second target is near by now: selecting again would give the chooser.
+        val between = north(LIBRARY, 1200.0)
+        assertEquals(targets, targetsNear(targets, between))
+        val back = selectionOnReturn(targets, dial, between, LONG_AWAY_MILLIS)
+        assertEquals(TO_HARBOR, back.dial)
+        assertFalse(back.byHand)
+    }
+
+    @Test
+    fun aDialThatTheUserChoseStaysWhileItsTargetIsNearHoweverLongTheAppWasAway() {
+        val chosen = selectionAt(FOUR_TARGETS, MARKET).chosen(TO_LAKE)
+
+        val back = selectionOnReturn(FOUR_TARGETS, chosen, north(MARKET, -900.0), LONG_AWAY_MILLIS)
+        assertEquals(TO_LAKE, back.dial)
+        assertTrue(back.byHand)
+    }
+
+    @Test
+    fun whenTheTargetOfADialThatOpenedByItselfIsNoLongerNearTheAppSelectsAgain() {
+        val atTheLibrary = selectionAt(FOUR_TARGETS, LIBRARY)
+
+        // At once, also when the app was away for no time.
+        assertEquals(selectionAt(FOUR_TARGETS, POOL), selectionOnReturn(FOUR_TARGETS, atTheLibrary, POOL, 0))
+        assertEquals(TO_DEPOT, selectionOnReturn(FOUR_TARGETS, atTheLibrary, POOL, 0).dial)
+
+        val atTheMarket = selectionOnReturn(FOUR_TARGETS, atTheLibrary, MARKET, 0)
+        assertNull(atTheMarket.dial)
+        assertEquals(listOf(TO_HILLS, TO_LAKE, TO_HARBOR, TO_DEPOT), atTheMarket.targets)
+
+        val farFromAll = selectionOnReturn(FOUR_TARGETS, atTheLibrary, FAR_FROM_ALL, 0)
+        assertNull(farFromAll.dial)
+        assertEquals(listOf(TO_HILLS, TO_LAKE, TO_DEPOT, TO_HARBOR), farFromAll.targets)
+    }
+
+    @Test
+    fun aDialThatTheUserChoseStaysForTenMinutesWhereItsTargetIsNotNear() {
+        // Far from all targets the user has picked one.
+        val byHand = selectionAt(FOUR_TARGETS, FAR_FROM_ALL).chosen(TO_DEPOT)
+
+        assertEquals(TO_DEPOT, selectionOnReturn(FOUR_TARGETS, byHand, FAR_FROM_ALL, 10 * 60_000L).dial)
+        // Also near another target, whose dial would open by itself.
+        val nearTheLibrary = selectionOnReturn(FOUR_TARGETS, byHand, LIBRARY, 9 * 60_000L)
+        assertEquals(TO_DEPOT, nearTheLibrary.dial)
+        assertTrue(nearTheLibrary.byHand)
+
+        // After that the app selects again.
+        assertEquals(selectionAt(FOUR_TARGETS, FAR_FROM_ALL), selectionOnReturn(FOUR_TARGETS, byHand, FAR_FROM_ALL, 10 * 60_000L + 1))
+        assertEquals(TO_HARBOR, selectionOnReturn(FOUR_TARGETS, byHand, LIBRARY, LONG_AWAY_MILLIS).dial)
+        assertFalse(selectionOnReturn(FOUR_TARGETS, byHand, LIBRARY, LONG_AWAY_MILLIS).byHand)
+    }
+
+    @Test
+    fun aDialChosenWithoutAPositionStaysTheSameWay() {
+        val byHand = selectionAt(FOUR_TARGETS, null).chosen(TO_DEPOT)
+
+        assertEquals(TO_DEPOT, selectionOnReturn(FOUR_TARGETS, byHand, LIBRARY, 60_000).dial)
+        assertEquals(TO_HARBOR, selectionOnReturn(FOUR_TARGETS, byHand, LIBRARY, LONG_AWAY_MILLIS).dial)
+    }
+
+    @Test
+    fun theChooserBehindADialThatStaysGetsTheOrderForTheNewPosition() {
+        val byHand = selectionAt(FOUR_TARGETS, null).chosen(TO_DEPOT)
+        assertEquals(FOUR_TARGETS, byHand.targets)
+
+        assertEquals(listOf(TO_HILLS, TO_LAKE, TO_DEPOT, TO_HARBOR), selectionOnReturn(FOUR_TARGETS, byHand, FAR_FROM_ALL, 0).targets)
+    }
+
+    @Test
+    fun backInTheChooserNoDialIsChosen() {
+        val chooser = selectionAt(FOUR_TARGETS, MARKET)
+
+        assertEquals(chooser, chooser.chosen(TO_LAKE).inChooser())
+    }
+
+    @Test
+    fun fromTheChooserTheAppSelectsAgainEachTime() {
+        // The user has swiped from the dial that opened by itself, and has left the app.
+        val swiped = selectionAt(FOUR_TARGETS, LIBRARY).inChooser()
+        assertEquals(TO_HARBOR, selectionOnReturn(FOUR_TARGETS, swiped, north(LIBRARY, 100.0), 0).dial)
+
+        // With no target near before and after, the order follows the user.
+        val chooser = selectionAt(FOUR_TARGETS, FAR_FROM_ALL)
+        assertEquals(listOf(TO_HILLS, TO_LAKE, TO_DEPOT, TO_HARBOR), chooser.targets)
+        val south = selectionOnReturn(FOUR_TARGETS, chooser, north(LIBRARY, -3000.0), 0)
+        assertNull(south.dial)
+        assertEquals(listOf(TO_HARBOR, TO_HILLS, TO_LAKE, TO_DEPOT), south.targets)
+    }
+
+    @Test
+    fun withoutAPositionTheSelectionStays() {
+        val shownOnes = listOf(
+            selectionAt(FOUR_TARGETS, LIBRARY),
+            selectionAt(FOUR_TARGETS, MARKET),
+            selectionAt(FOUR_TARGETS, null),
+            selectionAt(FOUR_TARGETS, FAR_FROM_ALL).chosen(TO_DEPOT),
+        )
+        for (shown in shownOnes) assertSame(shown, selectionOnReturn(FOUR_TARGETS, shown, null, LONG_AWAY_MILLIS))
+    }
+
+    @Test
+    fun aChooserShownWithoutAPositionIsOrderedOnceThePositionIsKnown() {
+        val targets = listOf(TO_DEPOT, TO_HARBOR, TO_LAKE, TO_HILLS)
+        val unordered = selectionAt(targets, null)
+
+        assertEquals(listOf(TO_LAKE, TO_HILLS, TO_DEPOT, TO_HARBOR), selectionOnReturn(targets, unordered, FAR_FROM_ALL, 0).targets)
+        assertEquals(TO_HARBOR, selectionOnReturn(targets, unordered, LIBRARY, 0).dial)
+    }
+}

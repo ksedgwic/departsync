@@ -5,4 +5,6 @@
     <string name="dial_channel">While the dial is open</string>
     <!-- The notification's text: "to" and the target's destination. -->
     <string name="to_destination">to %1$s</string>
+    <!-- Shown while the app waits for the watch's position to select the place. -->
+    <string name="reading_position">Reading the position</string>
 </resources>

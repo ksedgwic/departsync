@@ -4,7 +4,7 @@
     <uses-feature android:name="android.hardware.type.watch" />
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- For the user's time to the stop.  The dial works without it. -->
+    <!-- For the selection of the target and for the user's time to the stop.  The app works without it. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- For the Ongoing Activity that keeps the dial in front.  The dial works without it. -->

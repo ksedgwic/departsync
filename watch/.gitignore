@@ -6,5 +6,8 @@ build/
 # The SDK location and other settings of one machine
 local.properties
 
-# A developer's own target; see "A target of your own" in README.md
+# A developer's own targets; see "The targets" in README.md
+local-targets.json
+# The name of that file while the app had one target.  A copy may still
+# be on a developer's disk.
 local-target.json

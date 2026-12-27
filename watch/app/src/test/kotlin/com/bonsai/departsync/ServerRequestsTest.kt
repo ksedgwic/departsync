@@ -11,7 +11,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /** The dial's requests against a stand-in for the server on this machine. */
 class ServerRequestsTest {
-    private val target = RICHMOND_FROM_19TH_STREET
+    private val target = SAMPLE_TARGETS[0]
     private val requests = CopyOnWriteArrayList<String>()
     private var body = ""
 
