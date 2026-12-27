@@ -49,7 +49,6 @@ private sealed interface Aside {
 /**
  * The app's screen.  It selects among [targets] by the position from
  * [fixes], and shows the chooser or the dial of the selected target.
- * [targets] hold at least one target.
  *
  * Each time the screen comes to the front, it waits for a position.  The
  * first time it shows nothing but a notice until then, for at most
@@ -59,7 +58,8 @@ private sealed interface Aside {
  * dial in front, which reads the position anyway, as long as it takes.  A
  * tap or a swipe ends the wait, and what the user chose by it stays.  With
  * one target in all there is nothing to select by the position: its dial
- * is shown.
+ * is shown.  Without a target the chooser is shown, which then holds its
+ * button for a new target alone.
  *
  * A tap on a chooser button opens that target's dial, and a swipe to the
  * right on the dial goes back to the chooser.  The dial makes its requests
@@ -83,8 +83,8 @@ fun AppScreen(
     fixes: Flow<Fix>,
     onDial: (Target?) -> Unit,
 ) {
-    // With one target the dial needs no position to open.
-    var selection by remember { mutableStateOf(targets.all.singleOrNull()?.let { selectionAt(listOf(it), null) }) }
+    // With one target the dial needs no position to open, and without a target neither does the chooser.
+    var selection by remember { mutableStateOf(if (targets.all.size <= 1) selectionAt(targets.all, null) else null) }
     var aside by remember { mutableStateOf<Aside?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -97,7 +97,7 @@ fun AppScreen(
                 when {
                     // The speech recognizer takes the app off the screen and brings it back.
                     aside != null -> {}
-                    targets.all.size == 1 -> if (before?.dial == null) selection = selectionAt(targets.all, null)
+                    targets.all.size <= 1 -> if (before?.dial == null) selection = selectionAt(targets.all, null)
                     else -> {
                         val awayMillis = clockMillis() - leftAtMillis
                         // The wait ends when the user taps or swipes: what the user chose stays, whatever the position.

@@ -98,6 +98,20 @@ class ChooserTest {
     }
 
     @Test
+    fun withoutATargetTheButtonForANewTargetIsAloneInTheMiddle() {
+        show(emptyList())
+
+        val button = compose.onNodeWithText("New target").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0 to 0, list.centerItemIndex to list.centerItemScrollOffset) }
+        val bounds = button.fetchSemanticsNode().boundsInRoot
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        assertEquals(screen.center.y, bounds.center.y, 2f)
+        button.performClick()
+        assertEquals(1, news)
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/chooser-no-targets.png")
+    }
+
+    @Test
     fun aLongPressOnASavedTargetGivesItForAnEditAndOnAnotherItIsATap() {
         saved = listOf(TO_LAKE)
         show(listOf(TO_HILLS, TO_LAKE))

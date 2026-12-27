@@ -155,6 +155,22 @@ class MainActivityTest {
     }
 
     @Test
+    fun withoutATargetItOpensNoDialAndIsNoOngoingActivity() {
+        app.builtTargets = emptyList()
+        shadowOf(app).grantPermissions(PRECISE, APPROXIMATE, NOTIFICATIONS)
+        val controller = start()
+
+        assertEquals(emptyList<Target>(), app.targets.all)
+        assertEquals(emptyList<Target>(), app.requestsTaken)
+        assertTrue(notifications().isEmpty())
+        // Nothing is selected by the position, so it is not read.
+        assertEquals(0, app.position.subscriptionCount.value)
+
+        controller.pause().resume()
+        assertTrue(notifications().isEmpty())
+    }
+
+    @Test
     fun theOngoingActivityEndsWhenTheDialLeavesTheFront() {
         shadowOf(app).grantPermissions(NOTIFICATIONS)
         val controller = start()

@@ -115,15 +115,15 @@ private val COLOUR = Regex("#[0-9a-fA-F]{6}")
 
 /**
  * The targets that the text of a targets file describes, or null when the
- * text is blank: the build had no targets file.
+ * text is blank: the build had no targets file.  A file can hold an empty
+ * list.  An app that is built with such a file has no sample targets: its
+ * targets are those that the user sets up.
  *
  * @throws IllegalArgumentException when the text is not a list of targets.
  */
 fun targetsFromJson(json: String): List<Target>? {
     if (json.isBlank()) return null
-    val files = Json.decodeFromString<List<TargetFile>>(json)
-    require(files.isNotEmpty()) { "at least one target" }
-    return files.map { it.toTarget() }
+    return Json.decodeFromString<List<TargetFile>>(json).map { it.toTarget() }
 }
 
 /**

@@ -34,8 +34,8 @@ internal const val SAVED_TARGETS_FILE = "targets.json"
 open class DepartsyncApp : Application() {
     /**
      * The targets that the app was built with: those of the build's targets
-     * file, or the sample targets.  The app does not start with a targets
-     * file that it cannot read.
+     * file, or the sample targets.  A targets file with an empty list gives
+     * none.  The app does not start with a targets file that it cannot read.
      */
     open val builtTargets: List<Target> by lazy { targetsFromJson(BuildConfig.LOCAL_TARGETS) ?: SAMPLE_TARGETS }
 

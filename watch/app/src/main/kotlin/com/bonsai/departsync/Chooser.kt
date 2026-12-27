@@ -55,7 +55,8 @@ fun groupedByStop(targets: List<Target>): List<StopGroup> =
  * How far the chooser's list for [targets] is scrolled.  The list opens with
  * the middle target of the first stop in the middle of the screen.  With up
  * to three targets, that stop's name and all its targets are then on the
- * screen.  [targets] holds at least one target.
+ * screen.  Without a target the list holds the button for a new target
+ * alone, in the middle of the screen.
  *
  * A list for other targets opens there again.  A new name of a target alone
  * leaves the list where it is: its rows are the same, and the user sees the
@@ -63,8 +64,8 @@ fun groupedByStop(targets: List<Target>): List<StopGroup> =
  */
 @Composable
 fun rememberChooserList(targets: List<Target>): ScalingLazyListState = key(targets.map { it.copy(destination = "") }) {
-    // The list's items: a stop's name, then its targets.
-    val opensAt = 1 + (groupedByStop(targets).first().targets.size - 1) / 2
+    // The list's items: a stop's name, then its targets.  After the last target comes the button for a new one.
+    val opensAt = groupedByStop(targets).firstOrNull()?.let { 1 + (it.targets.size - 1) / 2 } ?: 0
     rememberScalingLazyListState(opensAt)
 }
 

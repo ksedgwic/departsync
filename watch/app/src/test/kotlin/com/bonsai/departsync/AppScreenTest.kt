@@ -89,7 +89,8 @@ class AppScreenTest {
         compose.mainClock.advanceTimeBy(100)
     }
 
-    private fun show(built: List<Target>) {
+    /** Shows the app's screen with [built] as the build's targets.  Without [settled] only its first frame is drawn. */
+    private fun show(built: List<Target>, settled: Boolean = true) {
         targets = TargetList(built, store)
         compose.mainClock.autoAdvance = false
         compose.runOnUiThread { screen.registry.currentState = Lifecycle.State.STARTED }
@@ -108,7 +109,7 @@ class AppScreenTest {
                 )
             }
         }
-        compose.mainClock.advanceTimeBy(100)
+        if (settled) compose.mainClock.advanceTimeBy(100)
     }
 
     /** The watch reads a good fix at [where]. */
@@ -279,6 +280,80 @@ class AppScreenTest {
         onScreen(true)
         assertEquals(TO_HARBOR, dials.last())
         assertEquals(listOf(TO_HARBOR, TO_HARBOR), requested)
+    }
+
+    @Test
+    fun withoutATargetTheChooserOpensAtOnceWithTheButtonForANewTargetAlone() {
+        // The first frame shows it already, with no notice before it.
+        show(emptyList(), settled = false)
+        assertShown(NEW_TARGET)
+        assertNotShown(NOTICE)
+        compose.mainClock.advanceTimeBy(100)
+
+        assertShown(NEW_TARGET)
+        assertNotShown(NOTICE)
+        assertNull(dials.last())
+        assertEquals(emptyList<Target>(), requested)
+        // There is nothing to select, so the position is not read.
+        assertEquals(0, position.subscriptionCount.value)
+
+        // Back on the screen it is the same, at once.
+        onScreen(false)
+        onScreen(true)
+        assertShown(NEW_TARGET)
+        assertNotShown(NOTICE)
+        assertEquals(0, position.subscriptionCount.value)
+        assertEquals(emptyList<Target?>(), dials.filterNotNull())
+    }
+
+    @Test
+    fun theFirstTargetIsSetUpFromTheChooserWithoutTargets() {
+        heard += Heard.Words("harbor mall")
+        found = MALL
+        show(emptyList())
+
+        tap(NEW_TARGET)
+        assertShown("Current location", WHERE_TO)
+        askForTheDestination()
+        fixAt(north(LIBRARY, 100.0))
+        tap("ferry")
+        assertEquals(MALL_BY_FERRY, dials.last())
+        assertEquals(listOf(MALL_BY_FERRY), requested)
+        assertEquals(listOf(MALL_BY_FERRY), targets.all)
+        assertEquals(listOf(MALL_BY_FERRY), store.read())
+
+        swipeToTheRight()
+        assertNull(dials.last())
+        assertShown("Quay", "Harbor Mall", NEW_TARGET)
+
+        // It is the one target in all now: back on the screen its dial opens.
+        onScreen(false)
+        onScreen(true)
+        assertEquals(MALL_BY_FERRY, dials.last())
+    }
+
+    @Test
+    fun afterTheLastTargetIsRemovedTheChooserHoldsTheButtonForANewTargetAlone() {
+        store.write(listOf(MALL_BY_FERRY))
+        show(emptyList())
+        // The one saved target's dial opens at once.
+        assertEquals(MALL_BY_FERRY, dials.last())
+
+        swipeToTheRight()
+        longPress("Harbor Mall")
+        tap("Remove")
+        assertNotShown(RENAME, "Harbor Mall", "Quay")
+        assertShown(NEW_TARGET)
+        assertNull(dials.last())
+        assertEquals(emptyList<Target>(), targets.all)
+        assertEquals(emptyList<Target>(), store.read())
+
+        onScreen(false)
+        onScreen(true)
+        assertShown(NEW_TARGET)
+        assertNotShown(NOTICE)
+        assertNull(dials.last())
+        assertEquals(listOf(MALL_BY_FERRY), requested)
     }
 
     @Test

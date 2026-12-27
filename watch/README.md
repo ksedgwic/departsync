@@ -43,6 +43,9 @@ minutes.
   chooser at once.
 - With one target in all, the app shows that target's dial at once.
   A swipe to the right goes to the chooser, as from any dial.
+- With no target, the app shows the chooser at once and does not read
+  the position.  The chooser then holds the button `New target`
+  alone.
 
 ## The dial
 
@@ -265,6 +268,10 @@ Each target has:
   distance to this point.
 - `secondsToPlatform`: the seconds from the entrance to the platform;
   0 at a stop on the street.
+
+A targets file that holds an empty list, `[]`, builds the app with no
+targets.  Its targets are then those that the user sets up on the
+watch, and each of them can be renamed and removed there.
 
 The app does not start with a targets file that it cannot read.
 `./gradlew :app:testDebugUnitTest` reports such a file.

@@ -61,6 +61,7 @@ data class Selection(
  * not known.  With one target near, its dial is shown, and so it is when
  * [targets] hold one target in all.  Otherwise the chooser is shown, with
  * the nearest target first, or in the order of [targets] without a position.
+ * That holds for no targets as well.
  */
 fun selectionAt(targets: List<Target>, position: Position?): Selection = Selection(
     targets = if (position == null) targets else targets.sortedBy { metresBetween(position, it.entrance) },

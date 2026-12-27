@@ -48,8 +48,12 @@ class TargetTest {
     }
 
     @Test
-    fun aFileWithoutATargetIsRefused() {
-        assertRefused("[]")
+    fun aFileWithAnEmptyListHoldsNoTargets() {
+        assertEquals(emptyList<Target>(), targetsFromJson("[]"))
+        assertEquals(emptyList<Target>(), targetsFromJson(" [ ]\n"))
+        // What is not a list holds no targets either, but it is no targets file.
+        assertRefused("{}")
+        assertRefused("null")
     }
 
     @Test
@@ -131,7 +135,7 @@ class TargetTest {
 
     /** Fails when this machine has a `local-targets.json` that the app could not start with. */
     @Test
-    fun theTargetsFileOfThisBuildHoldsTargets() {
+    fun theTargetsFileOfThisBuildCanBeRead() {
         targetsFromJson(BuildConfig.LOCAL_TARGETS)
     }
 }

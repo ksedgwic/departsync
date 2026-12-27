@@ -62,7 +62,8 @@ class SavedTargetsTest {
 
     @Test
     fun aFileThatCannotBeReadCountsAsNoTargetsAndTheNextWriteReplacesIt() {
-        for (text in listOf("not JSON", "[]", """[{"stop": []}]""", "")) {
+        // The third is a file without targets, which the app does not write: it removes the file.
+        for (text in listOf("not JSON", """[{"stop": []}]""", "[]", "")) {
             file.writeText(text)
             assertEquals(text, emptyList<Target>(), store.read())
         }
