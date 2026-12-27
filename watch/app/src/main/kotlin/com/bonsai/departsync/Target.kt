@@ -113,6 +113,10 @@ internal data class PositionFile(val latitude: Double, val longitude: Double)
 
 private val COLOUR = Regex("#[0-9a-fA-F]{6}")
 
+/** The colour that [text] names as `#rrggbb`, as an opaque 0xAARRGGBB, or null when the text has another form. */
+internal fun colourOrNull(text: String): Long? =
+    if (COLOUR.matches(text)) 0xFF000000 or text.drop(1).toLong(16) else null
+
 /**
  * The targets that the text of a targets file describes, or null when the
  * text is blank: the build had no targets file.  A file can hold an empty
@@ -143,8 +147,10 @@ internal fun TargetFile.toTarget(): Target {
         agency = agency,
         stopId = stopId,
         lines = lines.mapValues { (id, line) ->
-            require(COLOUR.matches(line.colour)) { "lines: the colour \"${line.colour}\" of $id is not of the form #rrggbb" }
-            Line(0xFF000000 or line.colour.drop(1).toLong(16), line.name)
+            val colour = requireNotNull(colourOrNull(line.colour)) {
+                "lines: the colour \"${line.colour}\" of $id is not of the form #rrggbb"
+            }
+            Line(colour, line.name)
         },
         entrance = Position(entrance.latitude, entrance.longitude),
         secondsToPlatform = secondsToPlatform,

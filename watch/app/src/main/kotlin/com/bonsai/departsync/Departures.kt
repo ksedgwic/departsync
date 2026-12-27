@@ -8,9 +8,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import java.io.IOException
 
-/** A departure of the line named [line] in the feed, at [time] in Unix seconds. */
+/**
+ * A departure of the line named [line] in the feed, at [time] in Unix
+ * seconds.  [colour] is what the server sent as the line's colour, or null
+ * when it sent none.  The server sends `#rrggbb`, and no colour that is
+ * close to black; [sceneAt] checks the form only.
+ */
 @Serializable
-data class TimedDeparture(val line: String, val time: Long)
+data class TimedDeparture(val line: String, val time: Long, val colour: String? = null)
 
 /** The server's answer to a departures request.  The times are Unix seconds. */
 @Serializable
@@ -93,10 +98,14 @@ internal suspend fun waitUntil(dueMillis: Long, clockMillis: () -> Long) {
  * The dial's content for [target] when the app's clock shows [clockMillis].
  * The departures are counted from the server's clock, so a wrong clock on the
  * watch does not move them.  Departures of a line that is not in the target
- * are left out.  The user's time is counted from [fix], the last position
- * read.  Without one, or with one that is more than five minutes old, the
- * dial has no user's mark.  [walkSecondsPerMetre] is what a walking route
- * gave for each metre of straight line; without it the user's time is rough.
+ * are left out.  A departure has the colour that the server gave with it,
+ * so the dial follows a colour that changed after the target was set up.
+ * Without one, or with one that is not of the form `#rrggbb`, it has the
+ * colour of the target's line.  The user's time is counted from [fix], the
+ * last position read.  Without one, or with one that is more than five
+ * minutes old, the dial has no user's mark.  [walkSecondsPerMetre] is what a
+ * walking route gave for each metre of straight line; without it the user's
+ * time is rough.
  */
 fun sceneAt(target: Target, departures: Departures, fix: Fix?, walkSecondsPerMetre: Double?, clockMillis: Long): DialScene {
     val reading = departures.reading
@@ -112,7 +121,10 @@ fun sceneAt(target: Target, departures: Departures, fix: Fix?, walkSecondsPerMet
         userRough = shown != null &&
             (walkSecondsPerMetre == null || clockMillis - shown.clockMillis > FIX_OLD_AFTER_MILLIS),
         departures = reading?.answer?.departures.orEmpty().mapNotNull { departure ->
-            target.lines[departure.line]?.let { Departure(it, (departure.time - now).toInt()) }
+            target.lines[departure.line]?.let { line ->
+                val colour = departure.colour?.let(::colourOrNull)
+                Departure(if (colour == null) line else line.copy(colour = colour), (departure.time - now).toInt())
+            }
         },
         old = old,
         notice = when {

@@ -55,7 +55,11 @@ stands t minutes before the hour, so 15 minutes away is at 9 o'clock.
 The user and the departures move clockwise toward the stop.
 
 - A departure is a square in its line's colour, with a time beside
-  it.  A bus line's number is written in the square.
+  it.  A bus line's number is written in the square.  The colour is
+  the one that the server sends with the departure, so the dial
+  follows a colour that changed after the target was set up.  When
+  the server sends none, it is the colour that is saved with the
+  target.
 - The user is a white box with the user's time to the stop, and a
   pointer to the line.  The box is an outline while the time is rough.
 - A departure's time is counted from the moment the user reaches the
@@ -261,8 +265,10 @@ Each target has:
 - `agency` and `stopId`: the agency's code and the stop's id, as the
   server's departures call takes them.
 - `lines`: the lines, each under its name in the agency's feed, with
-  its colour as `#rrggbb`.  A `name` beside the colour is written in
-  the line's box, as for a bus number.
+  its colour as `#rrggbb`.  The chooser draws the line in this
+  colour, and the dial does when the server sends no colour with a
+  departure.  A `name` beside the colour is written in the line's
+  box, as for a bus number.
 - `entrance`: where the walk on the street ends: the station's
   entrance, or the stop itself.  The app selects a target by the
   distance to this point.

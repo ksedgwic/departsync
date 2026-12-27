@@ -36,6 +36,42 @@ class DeparturesTest {
     private fun reading(feedAge: Long? = 20) = Reading(answer(feedAge), 1_000_000_000L - 5_000)
 
     @Test
+    fun aDepartureHasTheColourThatTheServerGaveWithIt() {
+        val orange = Line(0xFFF29130, "O")
+        val answer = DeparturesAnswer(
+            serverTime = 1_000_000,
+            departures = listOf(
+                TimedDeparture("Red-N", 1_000_100, colour = "#F20000"),
+                TimedDeparture("Orange-N", 1_000_200, colour = "#abcdef"),
+                // Without a colour, and with one that is no colour, a departure has the colour of the target's line.
+                TimedDeparture("Red-N", 1_000_300),
+                TimedDeparture("Orange-N", 1_000_400, colour = "orange"),
+                TimedDeparture("Orange-N", 1_000_500, colour = "abcdef"),
+                TimedDeparture("Orange-N", 1_000_600, colour = "#abc"),
+                TimedDeparture("Orange-N", 1_000_700, colour = "#abcdef0"),
+                TimedDeparture("Orange-N", 1_000_800, colour = ""),
+            ),
+        )
+        val lines = mapOf("Red-N" to red, "Orange-N" to orange)
+
+        val scene = sceneAt(target.copy(lines = lines), Departures(Reading(answer, 1_000_000_000L - 5_000)), null, null, 5_000)
+
+        assertEquals(
+            listOf(
+                Departure(Line(0xFFF20000), 100),
+                Departure(Line(0xFFABCDEF, "O"), 200),
+                Departure(red, 300),
+                Departure(orange, 400),
+                Departure(orange, 500),
+                Departure(orange, 600),
+                Departure(orange, 700),
+                Departure(orange, 800),
+            ),
+            scene.departures,
+        )
+    }
+
+    @Test
     fun aSceneCountsEachDepartureFromTheServersClock() {
         val scene = sceneAt(target, Departures(reading()), fix = null, walkSecondsPerMetre = null, clockMillis = 5_000 + 40_000)
         assertEquals(listOf("19th Street", "Oakland"), scene.stop)

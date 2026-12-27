@@ -79,7 +79,7 @@ class DeparturesClientTest {
               "server_time": 1798163500,
               "feed_time": 1798163480,
               "departures": [
-                {"line": "Red-N", "time": 1798163900, "trip": "1965411"},
+                {"line": "Red-N", "time": 1798163900, "trip": "1965411", "colour": "#f20000"},
                 {"line": "Orange-N", "time": 1798164283, "trip": "1965530"}
               ]
             }
@@ -92,7 +92,7 @@ class DeparturesClientTest {
             DeparturesAnswer(
                 serverTime = 1798163500,
                 feedTime = 1798163480,
-                departures = listOf(TimedDeparture("Red-N", 1798163900), TimedDeparture("Orange-N", 1798164283)),
+                departures = listOf(TimedDeparture("Red-N", 1798163900, "#f20000"), TimedDeparture("Orange-N", 1798164283)),
             ),
             answer,
         )
