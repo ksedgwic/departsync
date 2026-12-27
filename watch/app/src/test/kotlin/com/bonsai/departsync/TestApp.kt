@@ -30,11 +30,15 @@ class TestApp : DepartsyncApp() {
     /** The setup requests that an activity has made of the app: the destination and the user's place. */
     val setupsAsked = mutableListOf<Pair<String, Position>>()
 
+    /** The start places of those requests as the user named them.  Null is the watch's position. */
+    val setupOrigins = mutableListOf<String?>()
+
     /** The answer to a setup request.  Without one the request does not end. */
     var setupAnswer: SetupAnswer? = null
 
-    override suspend fun targetsTo(destination: String, from: Position): SetupAnswer {
-        setupsAsked += destination to from
+    override suspend fun targetsTo(destination: String, origin: String?, watchPosition: Position): SetupAnswer {
+        setupsAsked += destination to watchPosition
+        setupOrigins += origin
         return setupAnswer ?: awaitCancellation()
     }
 }

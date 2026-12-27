@@ -36,7 +36,7 @@ import java.io.File
 
 private const val NOTICE = "Reading the position"
 private const val NEW_TARGET = "New target"
-private const val QUESTION = "Where to?"
+private const val WHERE_TO = "Where to?"
 private const val REMOVE_QUESTION = "Remove this target?"
 
 /** The app's screen on a round screen of 192 dp: what it selects, and what a tap and a swipe do. */
@@ -72,8 +72,8 @@ class AppScreenTest {
 
     private val setup = SetupRequests(
         hear = { heard.removeFirstOrNull() ?: awaitCancellation() },
-        find = { destination, from ->
-            asked += destination to from
+        find = { destination, _, watchPosition ->
+            asked += destination to watchPosition
             found ?: awaitCancellation()
         },
     )
@@ -140,6 +140,9 @@ class AppScreenTest {
         }
         tap(NEW_TARGET)
     }
+
+    /** In the setup the user taps the button for the destination, which opens the recognizer. */
+    private fun askForTheDestination() = tap(WHERE_TO)
 
     private fun assertShown(vararg texts: String) = texts.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
 
@@ -489,12 +492,12 @@ class AppScreenTest {
         fixAt(MARKET)
 
         openTheSetup()
-        assertShown(QUESTION)
+        assertShown("Current location", WHERE_TO)
         assertNotShown(NEW_TARGET, "Market")
         assertNull(dials.last())
 
         swipeToTheRight()
-        assertNotShown(QUESTION)
+        assertNotShown(WHERE_TO)
         assertShown(NEW_TARGET, "Depot")
         assertEquals(FOUR_TARGETS, targets.all)
         assertEquals(emptyList<Pair<String, Position>>(), asked)
@@ -508,6 +511,7 @@ class AppScreenTest {
         fixAt(MARKET)
 
         openTheSetup()
+        askForTheDestination()
         fixAt(north(LIBRARY, 100.0))
         assertEquals(listOf("harbor mall" to north(LIBRARY, 100.0)), asked)
         assertShown("Harbor Mall", "Quay", "ferry")
@@ -529,6 +533,7 @@ class AppScreenTest {
         show(FOUR_TARGETS)
         fixAt(MARKET)
         openTheSetup()
+        askForTheDestination()
 
         // The recognizer takes the app off the screen and brings it back.
         onScreen(false)
@@ -536,7 +541,7 @@ class AppScreenTest {
         assertEquals(0, position.subscriptionCount.value)
         // At the library the dial to the harbor would open by itself.
         fixAt(LIBRARY)
-        assertShown(QUESTION)
+        assertShown(WHERE_TO)
         assertNull(dials.last())
         assertEquals(emptyList<Target>(), requested)
     }
@@ -553,7 +558,7 @@ class AppScreenTest {
         compose.onRoot().performTouchInput { swipeUp() }
         compose.mainClock.advanceTimeBy(1_000)
         tap(NEW_TARGET)
-        assertShown(QUESTION)
+        assertShown(WHERE_TO)
         assertEquals(0, position.subscriptionCount.value)
     }
 
@@ -577,6 +582,7 @@ class AppScreenTest {
         show(listOf(TO_HARBOR))
         swipeToTheRight()
         tap(NEW_TARGET)
+        askForTheDestination()
         fixAt(POOL)
         tap("bus")
         assertEquals(fromThePool, dials.last())

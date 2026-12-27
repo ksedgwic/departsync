@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val app = application as DepartsyncApp
         val targets = app.targets
-        val setup = SetupRequests(hear = { hear(getString(R.string.where_to)) }, find = app::targetsTo)
+        val setup = SetupRequests(hear = ::hear, find = app::targetsTo)
 
         mayReadPosition = hasPrecisePosition()
         asking = savedInstanceState?.getBoolean(ASKING) ?: false

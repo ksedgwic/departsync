@@ -36,7 +36,7 @@ data class Selection(
     /**
      * The user has set up [target], and the app's targets are now [all].
      * The dial of [target] is shown as one that the user chose.  The
-     * chooser lists it first: the user is near its stop.
+     * chooser lists it first: it is the target that the user has in mind.
      */
     fun withNew(target: Target, all: List<Target>) =
         Selection(listOf(target) + inTheOrderShown(all - target), dial = target, byHand = true)

@@ -3,8 +3,10 @@ package com.bonsai.departsync
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.SerializationException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,7 +28,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.IOException
 
-private const val QUESTION = "Where to?"
+private const val WHERE_TO = "Where to?"
+private const val WHERE_FROM = "Where from?"
+private const val CURRENT_LOCATION = "Current location"
+private const val NOT_HEARD = "Nothing heard"
 private const val LOOKING = "Looking for"
 private const val ASK_AGAIN = "Ask again"
 private const val TRY_AGAIN = "Try again"
@@ -34,6 +40,9 @@ private const val TRY_AGAIN = "Try again"
 internal val MALL_BY_BUS = targetTo("Harbor Mall", "Library", LIBRARY)
 internal val MALL_BY_FERRY = targetTo("Harbor Mall", "Quay", north(LIBRARY, 300.0)).copy(via = "ferry", stopId = "66666")
 internal val MALL = SetupAnswer.Found(FoundPlace("Harbor Mall", "1 Water St, Portside"), listOf(MALL_BY_BUS, MALL_BY_FERRY), emptyList())
+
+/** The server's answer to a request with the start "city hall". */
+internal val MALL_FROM_CITY_HALL = MALL.copy(origin = FoundPlace("City Hall", "2 Main St, Portside"))
 
 /**
  * The setup screen on a round screen of 192 dp.  The tests also write its
@@ -52,23 +61,30 @@ class SetupScreenTest {
     private val position = MutableSharedFlow<Fix>(extraBufferCapacity = 8)
     private var fixes: Flow<Fix> by mutableStateOf(position)
 
-    /** What the speech recognizer gives to each question in turn.  Without an answer left it stays open. */
+    /** The questions of the speech recognizer, and what it gives to each in turn.  Without an answer left it stays open. */
+    private val questions = mutableListOf<String>()
     private val heard = ArrayDeque<Heard>()
-    private var questions = 0
 
-    /** The requests to the server, and what the server does with each in turn.  Without one left a request does not end. */
+    /**
+     * The requests to the server: the destination and the watch's position,
+     * and in [origins] the start place as the user named it.  [answers] is
+     * what the server does with each in turn.  Without one left a request
+     * does not end.
+     */
     private val asked = mutableListOf<Pair<String, Position>>()
+    private val origins = mutableListOf<String?>()
     private val answers = ArrayDeque<() -> SetupAnswer>()
 
     private val chosen = mutableListOf<Target>()
 
     private val requests = SetupRequests(
-        hear = {
-            questions++
+        hear = { question ->
+            questions += question
             heard.removeFirstOrNull() ?: awaitCancellation()
         },
-        find = { destination, from ->
-            asked += destination to from
+        find = { destination, origin, watchPosition ->
+            asked += destination to watchPosition
+            origins += origin
             (answers.removeFirstOrNull() ?: awaitCancellation())()
         },
     )
@@ -79,10 +95,18 @@ class SetupScreenTest {
         compose.mainClock.advanceTimeBy(100)
     }
 
-    /** The user says [words] to the first question, and the screen is shown. */
+    /** The screen is shown, the user taps the button for the destination and says [words]. */
     private fun showAfter(words: String) {
         heard += Heard.Words(words)
         show()
+        tap(WHERE_TO)
+    }
+
+    /** The screen is shown, the user taps the button for the start and says [words]. */
+    private fun showWithStart(words: String) {
+        heard += Heard.Words(words)
+        show()
+        tap(CURRENT_LOCATION)
     }
 
     /** The watch reads a good fix at [where]. */
@@ -100,16 +124,207 @@ class SetupScreenTest {
 
     private fun assertNotShown(vararg texts: String) = texts.forEach { compose.onNodeWithText(it).assertDoesNotExist() }
 
+    /** The row with [text] is in the middle of the screen, where a list opens. */
+    private fun assertInTheMiddle(text: String) {
+        val row = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue("$text at ${row.center.y} of ${screen.height}", kotlin.math.abs(row.center.y - screen.center.y) <= 2f)
+    }
+
+    /** No row of the list is empty. */
+    private fun assertNoEmptyRow() = compose.onAllNodesWithText("").assertCountEquals(0)
+
     private fun picture(name: String) = compose.onRoot().captureRoboImage("build/outputs/roborazzi/setup-$name.png")
+
+    @Test
+    fun itOpensWithTheCurrentLocationAsTheStartAndAsksNothing() {
+        show()
+
+        assertShown("From", CURRENT_LOCATION, "To", WHERE_TO)
+        assertNotShown(NOT_HEARD)
+        assertInTheMiddle("To")
+        assertEquals(emptyList<String>(), questions)
+        assertEquals(0, position.subscriptionCount.value)
+        assertEquals(emptyList<Pair<String, Position>>(), asked)
+        picture("places")
+    }
 
     @Test
     fun whileTheRecognizerIsOpenItShowsTheQuestionAndReadsNoPosition() {
         show()
+        tap(WHERE_TO)
 
-        assertShown(QUESTION)
-        assertEquals(1, questions)
+        assertShown(WHERE_TO)
+        assertNotShown(CURRENT_LOCATION, "From", "To")
+        assertEquals(listOf(WHERE_TO), questions)
         assertEquals(0, position.subscriptionCount.value)
         assertEquals(emptyList<Pair<String, Position>>(), asked)
+    }
+
+    @Test
+    fun aTapOnTheStartAsksWhereFromAndTheButtonShowsTheWords() {
+        showWithStart("city hall")
+
+        assertEquals(listOf(WHERE_FROM), questions)
+        assertShown("From", "city hall", "To", WHERE_TO)
+        assertNotShown(CURRENT_LOCATION, NOT_HEARD)
+        // The start alone asks the server nothing and reads no position.
+        assertEquals(0, position.subscriptionCount.value)
+        assertEquals(emptyList<Pair<String, Position>>(), asked)
+        picture("places-from")
+    }
+
+    @Test
+    fun whileTheRecognizerAsksForTheStartItShowsThatQuestion() {
+        show()
+        tap(CURRENT_LOCATION)
+
+        assertShown(WHERE_FROM)
+        assertNotShown(CURRENT_LOCATION, WHERE_TO)
+        assertEquals(listOf(WHERE_FROM), questions)
+    }
+
+    @Test
+    fun withAStartPlaceItAsksTheServerWithBothAndShowsBothPlacesThatTheServerFound() {
+        answers += { MALL_FROM_CITY_HALL }
+        showWithStart("city hall")
+        heard += Heard.Words("harbor mall")
+        tap(WHERE_TO)
+
+        assertEquals(listOf(WHERE_FROM, WHERE_TO), questions)
+        assertShown(LOOKING, "harbor mall", "from city hall")
+        picture("looking-from")
+
+        fixAt(north(LIBRARY, 100.0))
+        // The watch's position goes along: the server searches for the places near it.
+        assertEquals(listOf("harbor mall" to north(LIBRARY, 100.0)), asked)
+        assertEquals(listOf<String?>("city hall"), origins)
+        assertShown("From", "City Hall", "2 Main St, Portside", "To", "Harbor Mall", "1 Water St, Portside")
+        assertInTheMiddle("To")
+        picture("offer-from")
+
+        // The stops are further down.
+        compose.onRoot().performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(2_000)
+        tap("ferry")
+        assertEquals(listOf(MALL_BY_FERRY), chosen)
+    }
+
+    @Test
+    fun aStartPlaceWithoutAnAddressHasNoEmptyRow() {
+        answers += { MALL.copy(origin = FoundPlace("City Hall", "")) }
+        showWithStart("city hall")
+        heard += Heard.Words("harbor mall")
+        tap(WHERE_TO)
+        fixAt(LIBRARY)
+
+        assertShown("From", "City Hall", "To", "Harbor Mall", "1 Water St, Portside", "Library")
+        assertInTheMiddle("To")
+        assertNoEmptyRow()
+    }
+
+    @Test
+    fun theWordsOnTheButtonGiveTheWatchsPositionBack() {
+        answers += { MALL }
+        showWithStart("city hall")
+        assertShown("city hall")
+
+        // A recognizer writes the words in its own case and can end them with a full stop.
+        heard += Heard.Words(" Current Location. ")
+        tap("city hall")
+        assertEquals(listOf(WHERE_FROM, WHERE_FROM), questions)
+        assertShown(CURRENT_LOCATION)
+        assertNotShown("city hall", "Current Location.")
+
+        heard += Heard.Words("harbor mall")
+        tap(WHERE_TO)
+        assertNotShown("from city hall")
+        fixAt(LIBRARY)
+        assertEquals(listOf<String?>(null), origins)
+    }
+
+    @Test
+    fun whenNothingIsHeardForTheStartItSaysSoAndKeepsTheStart() {
+        showWithStart("city hall")
+
+        heard += Heard.NoWords
+        tap("city hall")
+        assertShown(NOT_HEARD, "city hall", WHERE_TO)
+
+        // A second place replaces the first.
+        heard += Heard.Words("the depot")
+        tap("city hall")
+        assertShown("the depot")
+        assertNotShown(NOT_HEARD, "city hall")
+    }
+
+    @Test
+    fun whenNothingIsHeardForTheDestinationItKeepsTheStart() {
+        answers += { MALL_FROM_CITY_HALL }
+        showWithStart("city hall")
+
+        heard += Heard.NoWords
+        tap(WHERE_TO)
+        assertShown(NOT_HEARD, "city hall", WHERE_TO)
+        assertInTheMiddle("To")
+
+        heard += Heard.Words("harbor mall")
+        tap(WHERE_TO)
+        fixAt(LIBRARY)
+        assertEquals(listOf<String?>("city hall"), origins)
+    }
+
+    @Test
+    fun otherWordsWithCurrentLocationInThemAreAPlace() {
+        showWithStart("current location cafe")
+
+        assertShown("current location cafe")
+        assertNotShown(CURRENT_LOCATION)
+    }
+
+    @Test
+    fun askAgainGoesBackToTheFirstScreenAndKeepsTheStart() {
+        answers += { SetupAnswer.NothingFound("no place was found for the start") }
+        answers += { MALL_FROM_CITY_HALL }
+        showWithStart("sitty hall")
+        heard += Heard.Words("harbor mall")
+        tap(WHERE_TO)
+        fixAt(LIBRARY)
+
+        assertShown("Nothing found for", "harbor mall", "from sitty hall", "no place was found for the start", ASK_AGAIN)
+        assertInTheMiddle("no place was found for the start")
+        picture("nothing-found-from")
+
+        tap(ASK_AGAIN)
+        assertShown("From", "sitty hall", "To", WHERE_TO)
+        assertEquals(2, questions.size)
+        assertEquals(1, asked.size)
+
+        heard += Heard.Words("city hall")
+        tap("sitty hall")
+        heard += Heard.Words("harbor mall")
+        tap(WHERE_TO)
+        fixAt(LIBRARY)
+        assertEquals(listOf<String?>("sitty hall", "city hall"), origins)
+        assertShown("City Hall", "Harbor Mall")
+    }
+
+    @Test
+    fun tryAgainSendsTheStartPlaceAgain() {
+        answers += { throw IOException("the server answered with status 503") }
+        answers += { MALL_FROM_CITY_HALL }
+        showWithStart("city hall")
+        heard += Heard.Words("harbor mall")
+        tap(WHERE_TO)
+        fixAt(LIBRARY)
+        assertShown("No answer from the server")
+
+        tap(TRY_AGAIN)
+        fixAt(LIBRARY)
+        assertEquals(listOf("harbor mall" to LIBRARY, "harbor mall" to LIBRARY), asked)
+        assertEquals(listOf<String?>("city hall", "city hall"), origins)
+        assertEquals(2, questions.size)
+        assertShown("City Hall")
     }
 
     @Test
@@ -118,22 +333,27 @@ class SetupScreenTest {
         showAfter("harbor mall")
 
         assertShown(LOOKING, "harbor mall")
-        assertNotShown(QUESTION)
+        assertNotShown(WHERE_TO)
+        // Without a start place there is no row for one.
+        compose.onAllNodesWithText("from", substring = true).assertCountEquals(0)
         assertEquals(emptyList<Pair<String, Position>>(), asked)
         picture("looking")
 
         fixAt(north(LIBRARY, 100.0))
         assertEquals(listOf("harbor mall" to north(LIBRARY, 100.0)), asked)
+        assertEquals(listOf<String?>(null), origins)
         // The place with its address, and under each stop a button with the kind of transit.
         assertShown("Harbor Mall", "1 Water St, Portside", "Library", "bus", "Quay", "ferry")
-        assertNotShown(LOOKING)
+        // Without a start place the answer has no rows for one.
+        assertNotShown(LOOKING, "From", "To")
+        assertInTheMiddle("Library")
         // The position is read no longer.
         assertEquals(0, position.subscriptionCount.value)
         picture("offer")
 
         tap("ferry")
         assertEquals(listOf(MALL_BY_FERRY), chosen)
-        assertEquals(1, questions)
+        assertEquals(listOf(WHERE_TO), questions)
     }
 
     @Test
@@ -163,7 +383,8 @@ class SetupScreenTest {
     fun withoutAPositionInTenSecondsItSaysSoAndTriesAgainWithTheSameWords() {
         answers += { MALL }
         showAfter("harbor mall")
-        compose.mainClock.advanceTimeBy(9_700)
+        // The words were said half a second ago.
+        compose.mainClock.advanceTimeBy(9_200)
         assertShown(LOOKING)
 
         compose.mainClock.advanceTimeBy(400)
@@ -178,7 +399,7 @@ class SetupScreenTest {
         assertEquals(listOf("harbor mall" to LIBRARY), asked)
         assertShown("Harbor Mall")
         // The user was asked once.
-        assertEquals(1, questions)
+        assertEquals(1, questions.size)
     }
 
     @Test
@@ -202,38 +423,53 @@ class SetupScreenTest {
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(100)
         assertShown("No position")
-        assertEquals(1, questions)
+        assertEquals(1, questions.size)
 
         tap(TRY_AGAIN)
         fixAt(LIBRARY)
         assertEquals(listOf("harbor mall" to LIBRARY), asked)
-        assertEquals(1, questions)
+        assertEquals(1, questions.size)
     }
 
     @Test
-    fun whenNothingIsHeardItOffersToAskAgain() {
+    fun whenNothingIsHeardItSaysSoOnTheFirstScreen() {
         heard += Heard.NoWords
         heard += Heard.Words("quay")
         show()
+        tap(WHERE_TO)
 
-        assertShown("Nothing heard", ASK_AGAIN)
-        assertNotShown(TRY_AGAIN)
-        assertEquals(1, questions)
+        assertShown(NOT_HEARD, "From", CURRENT_LOCATION, "To", WHERE_TO)
+        assertInTheMiddle("To")
+        assertNotShown(TRY_AGAIN, ASK_AGAIN)
+        assertEquals(1, questions.size)
+        assertEquals(0, position.subscriptionCount.value)
         picture("nothing-heard")
 
-        tap(ASK_AGAIN)
-        assertEquals(2, questions)
+        tap(WHERE_TO)
+        assertEquals(2, questions.size)
         assertShown(LOOKING, "quay")
+        assertNotShown(NOT_HEARD)
     }
 
     @Test
     fun onAWatchWithoutARecognizerItSaysSo() {
         heard += Heard.NoRecognizer
         show()
+        tap(WHERE_TO)
 
         assertShown("No speech input on this watch")
-        assertNotShown(ASK_AGAIN, TRY_AGAIN)
-        assertEquals(1, questions)
+        assertNotShown(ASK_AGAIN, TRY_AGAIN, WHERE_TO, CURRENT_LOCATION)
+        assertEquals(1, questions.size)
+    }
+
+    @Test
+    fun onAWatchWithoutARecognizerItSaysSoAlsoForTheStart() {
+        heard += Heard.NoRecognizer
+        show()
+        tap(CURRENT_LOCATION)
+
+        assertShown("No speech input on this watch")
+        assertNotShown(ASK_AGAIN, TRY_AGAIN, WHERE_TO, CURRENT_LOCATION)
     }
 
     @Test
@@ -242,14 +478,23 @@ class SetupScreenTest {
         heard += Heard.Words("moon")
         heard += Heard.Words("quay")
         show()
+        tap(WHERE_TO)
         fixAt(LIBRARY)
 
         assertShown("Nothing found for", "moon", "there is no way to the destination by public transit", ASK_AGAIN)
+        compose.onAllNodesWithText("from", substring = true).assertCountEquals(0)
+        assertInTheMiddle("there is no way to the destination by public transit")
         assertNotShown(TRY_AGAIN)
         picture("nothing-found")
 
+        // The first screen: the user is asked after a tap on a place.
         tap(ASK_AGAIN)
-        assertEquals(2, questions)
+        assertShown(CURRENT_LOCATION, WHERE_TO)
+        assertNotShown("moon", NOT_HEARD)
+        assertEquals(1, questions.size)
+
+        tap(WHERE_TO)
+        assertEquals(2, questions.size)
         assertShown(LOOKING, "quay")
         assertNotShown("moon")
     }
@@ -276,7 +521,7 @@ class SetupScreenTest {
         fixAt(LIBRARY)
         assertShown("Harbor Mall", "bus", "ferry")
         assertEquals(listOf("harbor mall" to LIBRARY, "harbor mall" to north(LIBRARY, 50.0), "harbor mall" to LIBRARY), asked)
-        assertEquals(1, questions)
+        assertEquals(1, questions.size)
     }
 
     @Test
@@ -286,11 +531,13 @@ class SetupScreenTest {
         heard += Heard.Words("a destination in too many words")
         heard += Heard.Words("harbor mall")
         show()
+        tap(WHERE_TO)
         fixAt(LIBRARY)
         assertShown("No answer from the server")
 
         tap(ASK_AGAIN)
-        assertEquals(2, questions)
+        tap(WHERE_TO)
+        assertEquals(2, questions.size)
         fixAt(LIBRARY)
         assertShown("Harbor Mall", "bus", "ferry")
         assertEquals(listOf("a destination in too many words" to LIBRARY, "harbor mall" to LIBRARY), asked)
@@ -298,13 +545,16 @@ class SetupScreenTest {
 
     @Test
     fun theOfferEndsWithTheServersWarningsAndAButtonToAskAgain() {
-        answers += { MALL.copy(place = FoundPlace("Harbor Mall", ""), targets = listOf(MALL_BY_BUS), warnings = listOf("The timetable of XX ended on 2027-04-03.")) }
+        answers += { MALL.copy(destination = FoundPlace("Harbor Mall", ""), targets = listOf(MALL_BY_BUS), warnings = listOf("The timetable of XX ended on 2027-04-03.")) }
         heard += Heard.Words("harbor mall")
         heard += Heard.Words("quay")
         show()
+        tap(WHERE_TO)
         fixAt(LIBRARY)
         // A place without an address has no empty row.
         assertShown("Harbor Mall", "Library", "bus")
+        assertInTheMiddle("Library")
+        assertNoEmptyRow()
 
         compose.onRoot().performTouchInput { swipeUp() }
         compose.mainClock.advanceTimeBy(2_000)
@@ -312,7 +562,8 @@ class SetupScreenTest {
         picture("offer-end")
 
         tap(ASK_AGAIN)
-        assertEquals(2, questions)
+        tap(WHERE_TO)
+        assertEquals(2, questions.size)
         assertShown(LOOKING, "quay")
         assertEquals(emptyList<Target>(), chosen)
     }

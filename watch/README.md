@@ -157,35 +157,59 @@ Ongoing Activity visible for longer.
 
 ## Setting up a target
 
-The chooser's last button, `New target`, opens the setup.  It asks
-for a destination and offers the targets that lead there from where
-the user is.
+The chooser's last button, `New target`, opens the setup.  It takes a
+start place and a destination and offers the targets that lead from
+the one to the other.
 
-- The setup opens the watch's speech recognizer with the question
-  `Where to?`.  The recognizer is another app's screen.  This app
-  records no sound and has no permission for the microphone.
-- After the recognizer has closed, the app reads the watch's
-  position.  It sends the words and the position to the server's
-  `/v1/setup` call, and the server sends them to its place search and
-  its routing service.  The position is not rounded, as in a walk
-  request.
+- The first screen has two buttons.  The button under `From` holds
+  the start place.  It reads `Current location` until the user names
+  another place: the targets then start at the watch's position.  The
+  button under `To` reads `Where to?`.  Each time the setup is
+  opened, the start place is `Current location` again.
+- A tap on the start place opens the watch's speech recognizer with
+  the question `Where from?`.  The button then shows the words that
+  the user said, and the targets start at the place that they name.
+  The words `current location` give the watch's position back.
+- A tap on `Where to?` opens the recognizer with that question.  The
+  recognizer is another app's screen.  This app records no sound and
+  has no permission for the microphone.
+- After the recognizer has closed with the destination, the app reads
+  the watch's position.  Meanwhile the screen shows the words for the
+  destination, and under them `from` with the words for a start place
+  that the user named.  The app sends the words for the destination,
+  the words for the start place when the user named one, and the
+  position to the server's `/v1/setup` call, and the server sends
+  them to its place search and its routing service.  The position
+  goes along also with a start place that the user named: the server
+  searches for both places near it.  The position is not rounded, as
+  in a walk request.
 - The answer names the place that the server found, with its address,
-  so that the user sees a wrong place before a tap.  Under each stop's
-  name there is a button for each target that leaves from it.  The
-  button shows the kind of transit and the lines.  A tap on it saves
-  the target and opens its dial.  That dial stays as one that the
-  user chose in the chooser.
+  so that the user sees a wrong place before a tap.  With a start
+  place that the user named, it names that place first, under `From`,
+  and the destination under `To`.  Under each stop's name there is a
+  button for each target that leaves from it.  The button shows the
+  kind of transit and the lines.  A tap on it saves the target and
+  opens its dial.  That dial stays as one that the user chose in the
+  chooser.  The chooser lists the new target first, until the app
+  comes back to the screen and has a position: then the nearest
+  target is first again.
 - The server's warnings follow the buttons, such as a timetable that
-  has ended.  The last button, `Ask again`, opens the recognizer
-  again.
+  has ended.  The last button, `Ask again`, goes back to the first
+  screen.  The start place is kept there.
 - A swipe to the right goes back to the chooser and saves nothing.
 - While the setup is in front, the app does not select a target by
   the position.
 
+A target that starts at another place than the watch's position is
+saved like any other, and its dial opens after the tap.  That dial
+has no user's mark while the user is more than 57 minutes from the
+stop.  The app selects the target by the position when the user is
+near its entrance.
+
 The setup says what it cannot go on from:
 
-- `Nothing heard`: the recognizer closed without words.  `Ask again`
-  opens it again.
+- `Nothing heard`, above the two buttons: the recognizer closed
+  without words.  The start place is as it was before.
 - `No speech input on this watch`: the watch has no speech
   recognizer.  The setup has no other input.
 - `No position`: no position under the dial's limits came within 10
@@ -193,12 +217,17 @@ The setup says what it cannot go on from:
   location.  `Try again` reads the position again and keeps the
   words.
 - `Nothing found for` and the words: the server found no place for
-  them, no way there by public transit, or no way that starts at a
-  stop it has a timetable for.  The server's sentence says which.
+  the start place or for the destination, no way by public transit,
+  or no way that starts at a stop it has a timetable for.  The
+  server's sentence says which.  `Ask again` goes back to the first
+  screen.
 - `No answer from the server`: the request failed, or the answer was
   not one the app can use.  The app waits up to 10 seconds for the
   connection and then 25 seconds for the answer.  `Try again` sends
-  the same words again, and `Ask again` opens the recognizer.
+  the same words again, and `Ask again` goes back to the first
+  screen.  A server that does not know the start place answers
+  without one: the app does not use such an answer to a request with
+  a start place.
 
 When Android ends the app while the recognizer is open, the words are
 lost, and the app opens as it does at any start.

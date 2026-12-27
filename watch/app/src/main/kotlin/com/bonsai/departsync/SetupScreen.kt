@@ -46,10 +46,14 @@ sealed interface Heard {
 
 /** What the setup of a target needs from outside the screen. */
 class SetupRequests(
-    /** Asks the user for the destination with the watch's speech recognizer. */
-    val hear: suspend () -> Heard,
-    /** Asks the server for the targets that take a user at `from` to `destination`; see [SetupClient.targets]. */
-    val find: suspend (destination: String, from: Position) -> SetupAnswer,
+    /** Asks the user `question` with the watch's speech recognizer. */
+    val hear: suspend (question: String) -> Heard,
+    /**
+     * Asks the server for the targets that lead to `destination`.  They are
+     * for a user at the place that `origin` names, and without one for a
+     * user at `watchPosition`; see [SetupClient.targets].
+     */
+    val find: suspend (destination: String, origin: String?, watchPosition: Position) -> SetupAnswer,
 )
 
 /**
@@ -61,37 +65,59 @@ const val SETUP_POSITION_WAIT_MILLIS = 10_000L
 
 /** What the setup screen shows. */
 private sealed interface Step {
-    /** The speech recognizer is in front. */
-    data object Asking : Step
+    /**
+     * The setup's first screen: a button with the start place and a button
+     * that asks for the destination.  With [notHeard] it says that the
+     * recognizer gave no words.
+     */
+    data class Places(val notHeard: Boolean = false) : Step
 
-    data object NotHeard : Step
+    /** The speech recognizer is in front and asks [question]. */
+    data class Asking(val question: String) : Step
 
     data object NoRecognizer : Step
 
-    data class Looking(val words: String) : Step
+    /** The server is asked for the targets that lead to [destination], the user's words. */
+    data class Looking(val destination: String) : Step
 
     data class Offer(val found: SetupAnswer.Found) : Step
 
-    data class NothingFound(val words: String, val reason: String) : Step
+    data class NothingFound(val destination: String, val reason: String) : Step
 
-    data class NoPosition(val words: String) : Step
+    data class NoPosition(val destination: String) : Step
 
-    data class NoAnswer(val words: String) : Step
+    data class NoAnswer(val destination: String) : Step
 }
 
-/** One attempt of the setup: the user is asked for the destination, or [words] are looked up again. */
-private data class Attempt(val number: Int, val words: String?)
+/** What the setup does after a tap.  A new [number] makes equal work run again. */
+private sealed interface Work {
+    val number: Int
+
+    /** The user is asked for the start place. */
+    data class AskOrigin(override val number: Int) : Work
+
+    /** The user is asked for the destination, and the server for the targets. */
+    data class AskDestination(override val number: Int) : Work
+
+    /** The server is asked again for the targets that lead to [destination]. */
+    data class LookUp(override val number: Int, val destination: String) : Work
+}
 
 /**
- * The setup of a target.  It asks the user for the destination with
- * [SetupRequests.hear], reads the watch's position from [fixes] and asks the
- * server with [SetupRequests.find].  Then it shows the place that the server
- * found and a button for each target that leads there.  [onChosen] gets the
- * target of the button that the user taps.
+ * The setup of a target.  Its first screen has a button with the start
+ * place and a button that asks for the destination.  The start place is the
+ * watch's position until the user taps its button and names another place.
+ * The user names the places with [SetupRequests.hear].  After the
+ * destination, the setup reads the watch's position from [fixes] and asks
+ * the server with [SetupRequests.find].  Then it shows the places that the
+ * server found and a button for each target that leads to the destination.
+ * [onChosen] gets the target of the button that the user taps.
  *
- * The position is used under the dial's limits for a fix; [clockMillis] is
- * the clock that the fixes carry.  What the screen cannot go on from, it
- * says, with a button that asks the user or the server again.
+ * The server needs the watch's position also with a start place that the
+ * user named: its place searches prefer places near it.  The position is
+ * used under the dial's limits for a fix; [clockMillis] is the clock that
+ * the fixes carry.  What the screen cannot go on from, it says, with a
+ * button that goes back to the first screen or asks the server again.
  *
  * The setup is not bound to the app being on the screen: the recognizer is
  * another app's screen, and the setup goes on behind it.
@@ -103,98 +129,135 @@ fun SetupScreen(
     fixes: Flow<Fix>,
     onChosen: (Target) -> Unit,
 ) {
-    var step by remember { mutableStateOf<Step>(Step.Asking) }
-    var attempt by remember { mutableStateOf(Attempt(0, null)) }
+    var step by remember { mutableStateOf<Step>(Step.Places()) }
+    // What the user called the start place.  Without it the targets start at the watch's position.
+    var origin by remember { mutableStateOf<String?>(null) }
+    var work by remember { mutableStateOf<Work?>(null) }
     // A change of the flow, as when the user gives the permission, does not start the setup again.
     val currentFixes by rememberUpdatedState(fixes)
+    val whereFrom = stringResource(R.string.where_from)
+    val whereTo = stringResource(R.string.where_to)
+    val currentLocation = stringResource(R.string.current_location)
 
-    LaunchedEffect(attempt) {
-        val words = attempt.words ?: run {
-            step = Step.Asking
-            when (val heard = requests.hear()) {
-                is Heard.Words -> heard.text
-                Heard.NoWords -> {
-                    step = Step.NotHeard
-                    return@LaunchedEffect
+    LaunchedEffect(work) {
+        val destination = when (val now = work) {
+            null -> return@LaunchedEffect
+            is Work.AskOrigin -> {
+                step = Step.Asking(whereFrom)
+                step = when (val heard = requests.hear(whereFrom)) {
+                    is Heard.Words -> {
+                        // The words on the button give the watch's position back.  A recognizer can end them with a full stop.
+                        origin = heard.text.takeUnless { it.trim { c -> !c.isLetterOrDigit() }.equals(currentLocation, ignoreCase = true) }
+                        Step.Places()
+                    }
+                    Heard.NoWords -> Step.Places(notHeard = true)
+                    Heard.NoRecognizer -> Step.NoRecognizer
                 }
-                Heard.NoRecognizer -> {
-                    step = Step.NoRecognizer
-                    return@LaunchedEffect
+                return@LaunchedEffect
+            }
+            is Work.AskDestination -> {
+                step = Step.Asking(whereTo)
+                when (val heard = requests.hear(whereTo)) {
+                    is Heard.Words -> heard.text
+                    Heard.NoWords -> {
+                        step = Step.Places(notHeard = true)
+                        return@LaunchedEffect
+                    }
+                    Heard.NoRecognizer -> {
+                        step = Step.NoRecognizer
+                        return@LaunchedEffect
+                    }
                 }
             }
+            is Work.LookUp -> now.destination
         }
-        step = Step.Looking(words)
+        step = Step.Looking(destination)
         val fix = withTimeoutOrNull(SETUP_POSITION_WAIT_MILLIS) { currentFixes.firstUsable(clockMillis) }
         if (fix == null) {
-            step = Step.NoPosition(words)
+            step = Step.NoPosition(destination)
             return@LaunchedEffect
         }
         step = try {
-            when (val answer = requests.find(words, fix.position)) {
+            when (val answer = requests.find(destination, origin, fix.position)) {
                 is SetupAnswer.Found -> Step.Offer(answer)
-                is SetupAnswer.NothingFound -> Step.NothingFound(words, answer.reason)
+                is SetupAnswer.NothingFound -> Step.NothingFound(destination, answer.reason)
             }
         } catch (e: IOException) {
-            noAnswer(words, e)
+            noAnswer(destination, e)
         } catch (e: IllegalArgumentException) {
-            noAnswer(words, e)
+            noAnswer(destination, e)
         }
     }
 
-    val askAgain = { attempt = Attempt(attempt.number + 1, null) }
-    val tryAgain = { words: String -> attempt = Attempt(attempt.number + 1, words) }
+    // The work of the next tap.  Its number is new, so that work equal to the last runs again.
+    val next = (work?.number ?: 0) + 1
+    val backToPlaces = { step = Step.Places() }
+    val tryAgain = { destination: String -> work = Work.LookUp(next, destination) }
+    val originNow = origin
     when (val shown = step) {
-        Step.Asking -> SetupList { title(R.string.where_to) }
-        Step.NotHeard -> SetupList(opensAt = 1) {
-            title(R.string.nothing_heard)
-            button(R.string.ask_again, askAgain)
+        // The list opens with the To label in the middle, between the two buttons.
+        is Step.Places -> SetupList(opensAt = if (shown.notHeard) 3 else 2, reset = shown) {
+            if (shown.notHeard) detail(R.string.nothing_heard)
+            detail(R.string.from_label)
+            button(originNow ?: currentLocation) { work = Work.AskOrigin(next) }
+            detail(R.string.to_label)
+            button(R.string.where_to) { work = Work.AskDestination(next) }
         }
+        is Step.Asking -> SetupList { title(shown.question) }
         Step.NoRecognizer -> SetupList { title(R.string.no_recognizer) }
         is Step.Looking -> SetupList(opensAt = 1) {
             detail(R.string.looking_for)
-            title(shown.words)
+            title(shown.destination)
+            fromPlace(originNow)
         }
-        is Step.NothingFound -> SetupList(opensAt = 2) {
+        // The list opens with the server's sentence in the middle, so that the button below it is on the round screen.
+        is Step.NothingFound -> SetupList(opensAt = if (originNow == null) 2 else 3) {
             detail(R.string.nothing_found)
-            title(shown.words)
+            title(shown.destination)
+            fromPlace(originNow)
             detail(shown.reason)
-            button(R.string.ask_again, askAgain)
+            button(R.string.ask_again, backToPlaces)
         }
         is Step.NoPosition -> SetupList(opensAt = 1) {
             title(R.string.no_position)
             detail(R.string.no_position_detail)
-            button(R.string.try_again) { tryAgain(shown.words) }
+            button(R.string.try_again) { tryAgain(shown.destination) }
         }
         is Step.NoAnswer -> SetupList(opensAt = 1) {
             title(R.string.no_answer)
-            button(R.string.try_again) { tryAgain(shown.words) }
+            button(R.string.try_again) { tryAgain(shown.destination) }
             // The server refuses some words each time, such as words that are too long.
-            button(R.string.ask_again, askAgain)
+            button(R.string.ask_again, backToPlaces)
         }
-        is Step.Offer -> Offer(shown.found, onChosen, askAgain)
+        is Step.Offer -> Offer(shown.found, onChosen, backToPlaces)
     }
 }
 
-private fun noAnswer(words: String, e: Exception): Step {
+private fun noAnswer(destination: String, e: Exception): Step {
     // The cause's text can quote the server's answer, and so a stop: it stays out of the log.
     val cause = if (e is StatusException) "status ${e.status}" else e.javaClass.simpleName
     if (BuildConfig.DEBUG) Log.d(LOG_TAG, "setup: no usable answer: $cause")
-    return Step.NoAnswer(words)
+    return Step.NoAnswer(destination)
 }
 
 /**
- * The server's answer: the place's name and address, so that the user sees
- * a wrong place before a tap, and under each stop's name a button for each
- * target that leaves from it.  The buttons name the kind of transit: the
- * destination is the same on all of them.
+ * The server's answer: the name and the address of each place, so that the
+ * user sees a wrong place before a tap, and under each stop's name a button
+ * for each target that leaves from it.  The buttons name the kind of
+ * transit: the destination is the same on all of them.
  */
 @Composable
-private fun Offer(found: SetupAnswer.Found, onChosen: (Target) -> Unit, onAskAgain: () -> Unit) {
-    val hasAddress = found.place.address.isNotEmpty()
-    // The list opens with the first stop's name in the middle: the place is above it, the first button below.
-    SetupList(opensAt = if (hasAddress) 2 else 1, reset = found) {
-        title(found.place.name)
-        if (hasAddress) detail(found.place.address)
+private fun Offer(found: SetupAnswer.Found, onChosen: (Target) -> Unit, onBackToPlaces: () -> Unit) {
+    val origin = found.origin
+    // Without a start place the list opens with the first stop's name in the middle: the destination is above
+    // it, the first button below.  With one it opens between the two places, and the stops are further down.
+    SetupList(opensAt = if (origin == null) rows(found.destination) else 1 + rows(origin), reset = found) {
+        if (origin != null) {
+            detail(R.string.from_label)
+            place(origin)
+            detail(R.string.to_label)
+        }
+        place(found.destination)
         for (group in groupedByStop(found.targets)) {
             item { BasicText(group.stop, style = STOP_STYLE, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             for (target in group.targets) {
@@ -202,7 +265,7 @@ private fun Offer(found: SetupAnswer.Found, onChosen: (Target) -> Unit, onAskAga
             }
         }
         for (warning in found.warnings) detail(warning)
-        button(R.string.ask_again, onAskAgain)
+        button(R.string.ask_again, onBackToPlaces)
     }
 }
 
@@ -239,7 +302,23 @@ private fun ScalingLazyListScope.detail(text: String) = item { Detail(text) }
 
 private fun ScalingLazyListScope.detail(@StringRes text: Int) = item { Detail(stringResource(text)) }
 
+private fun ScalingLazyListScope.button(word: String, onClick: () -> Unit) = item { WordButton(word, onClick) }
+
 private fun ScalingLazyListScope.button(@StringRes word: Int, onClick: () -> Unit) = item { WordButton(stringResource(word), onClick) }
+
+/** Under the destination's words: the start place that the user named, when there is one. */
+private fun ScalingLazyListScope.fromPlace(origin: String?) {
+    if (origin != null) item { Detail(stringResource(R.string.from_place, origin)) }
+}
+
+/** The name of [place] and under it the address, when it has one. */
+private fun ScalingLazyListScope.place(place: FoundPlace) {
+    title(place.name)
+    if (place.address.isNotEmpty()) detail(place.address)
+}
+
+/** The number of rows that [place] writes. */
+private fun rows(place: FoundPlace) = if (place.address.isEmpty()) 1 else 2
 
 @Composable
 private fun Title(text: String) {

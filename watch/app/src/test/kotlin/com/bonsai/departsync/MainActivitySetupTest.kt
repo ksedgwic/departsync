@@ -62,6 +62,11 @@ class MainActivitySetupTest {
         compose.waitForIdle()
     }
 
+    private fun tap(text: String) {
+        compose.onNodeWithText(text).performClick()
+        compose.waitForIdle()
+    }
+
     /** The recognizer that the activity has started and that has not been taken here before. */
     private fun startedRecognizer(): Intent = shadowOf(compose.activity).nextStartedActivityForResult.intent
 
@@ -76,6 +81,9 @@ class MainActivitySetupTest {
     fun theSetupAsksWithTheSpeechRecognizerAndTheTappedTargetIsTheApps() {
         app.setupAnswer = MALL
         openTheSetup()
+        // The setup opens no recognizer by itself.
+        assertNull(shadowOf(compose.activity).nextStartedActivityForResult)
+        tap("Where to?")
 
         val question = startedRecognizer()
         assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, question.action)
@@ -95,6 +103,7 @@ class MainActivitySetupTest {
         app.position.tryEmit(Fix(LIBRARY, SystemClock.elapsedRealtime(), accuracyMetres = 10f))
         compose.waitForIdle()
         assertEquals(listOf("harbor mall" to LIBRARY), app.setupsAsked)
+        assertEquals(listOf<String?>(null), app.setupOrigins)
 
         compose.onNodeWithText("ferry").performClick()
         compose.waitForIdle()
@@ -107,27 +116,49 @@ class MainActivitySetupTest {
     }
 
     @Test
+    fun theStartPlaceIsAskedWithItsOwnQuestionAndGoesToTheServerWithTheDestination() {
+        app.setupAnswer = MALL_FROM_CITY_HALL
+        openTheSetup()
+        tap("Current location")
+
+        val question = startedRecognizer()
+        assertEquals("Where from?", question.getStringExtra(RecognizerIntent.EXTRA_PROMPT))
+        recognizerGives(question, Activity.RESULT_OK, listOf(" city hall ", "city hull"))
+        compose.onNodeWithText("city hall").assertIsDisplayed()
+        // The start alone asks the server nothing.
+        assertEquals(emptyList<Pair<String, Position>>(), app.setupsAsked)
+
+        tap("Where to?")
+        recognizerGives(startedRecognizer(), Activity.RESULT_OK, listOf("harbor mall"))
+        compose.waitUntil { app.position.subscriptionCount.value == 1 }
+        app.position.tryEmit(Fix(LIBRARY, SystemClock.elapsedRealtime(), accuracyMetres = 10f))
+        compose.waitForIdle()
+        assertEquals(listOf("harbor mall" to LIBRARY), app.setupsAsked)
+        assertEquals(listOf<String?>("city hall"), app.setupOrigins)
+        compose.onNodeWithText("City Hall").assertIsDisplayed()
+    }
+
+    @Test
     fun aRecognizerThatClosesWithoutWordsHeardNothing() {
         openTheSetup()
+        tap("Where to?")
 
         // The user closes the recognizer.  What it heard until then does not count.
         recognizerGives(startedRecognizer(), Activity.RESULT_CANCELED, listOf("harbor"))
         compose.onNodeWithText("Nothing heard").assertIsDisplayed()
 
-        compose.onNodeWithText("Ask again").performClick()
-        compose.waitForIdle()
+        tap("Where to?")
         recognizerGives(startedRecognizer(), Activity.RESULT_CANCELED, null)
         compose.onNodeWithText("Nothing heard").assertIsDisplayed()
 
-        compose.onNodeWithText("Ask again").performClick()
-        compose.waitForIdle()
+        tap("Where to?")
         recognizerGives(startedRecognizer(), Activity.RESULT_OK, emptyList())
         compose.onNodeWithText("Nothing heard").assertIsDisplayed()
 
-        compose.onNodeWithText("Ask again").performClick()
-        compose.waitForIdle()
+        tap("Current location")
         recognizerGives(startedRecognizer(), Activity.RESULT_OK, listOf("  "))
         compose.onNodeWithText("Nothing heard").assertIsDisplayed()
+        compose.onNodeWithText("Current location").assertIsDisplayed()
         assertEquals(emptyList<Pair<String, Position>>(), app.setupsAsked)
     }
 
@@ -136,6 +167,7 @@ class MainActivitySetupTest {
         // From here on the start of an activity that the watch does not have fails, as on a watch.
         shadowOf(app).checkActivities(true)
         openTheSetup()
+        tap("Where to?")
 
         compose.onNodeWithText("No speech input on this watch").assertIsDisplayed()
         assertNull(shadowOf(compose.activity).nextStartedActivityForResult)

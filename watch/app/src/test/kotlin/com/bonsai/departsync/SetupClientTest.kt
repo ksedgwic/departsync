@@ -61,7 +61,7 @@ class SetupClientTest {
 
     private val client = SetupClient("http://127.0.0.1:${server.address.port}")
 
-    private fun ask() = runBlocking { client.targets(from, "jack london square") }
+    private fun ask() = runBlocking { client.targets(from, "jack london square", origin = null) }
 
     @After
     fun stopServer() {
@@ -103,6 +103,35 @@ class SetupClientTest {
     }
 
     @Test
+    fun withAStartPlaceItSendsTheOriginAndReadsThePlaceThatTheServerFound() {
+        body = """{"origin": {"name": "Oakland Main Library", "address": "125 14th St, Oakland",
+            "place": {"latitude": 37.8011, "longitude": -122.2634}},
+            "destination": $PLACE, "targets": [$TARGET], "warnings": []}"""
+
+        val answer = runBlocking { client.targets(from, "jack london square", origin = "main library") } as SetupAnswer.Found
+
+        assertEquals(
+            listOf(
+                "POST /v1/setup application/json " +
+                    """{"from":{"latitude":37.8113,"longitude":-122.2662},"destination":"jack london square","origin":"main library"}""",
+            ),
+            requests,
+        )
+        assertEquals(FoundPlace("Oakland Main Library", "125 14th St, Oakland"), answer.origin)
+        assertEquals(FoundPlace("Jack London Square", "472 Water St, Oakland"), answer.destination)
+    }
+
+    @Test
+    fun anAnswerWithoutTheOriginToARequestWithOneIsNotUsed() {
+        // A server that does not know the field makes the targets from the watch's position.
+        body = """{"destination": $PLACE, "targets": [$TARGET], "warnings": []}"""
+
+        assertThrows(SerializationException::class.java) {
+            runBlocking { client.targets(from, "jack london square", origin = "main library") }
+        }
+    }
+
+    @Test
     fun theTargetsKeepTheServersOrderAndAPlaceNeedsNoAddress() {
         val second = TARGET.replace("50958", "53888").replace("Broadway", "Uptown")
         body = """{"destination": {"name": "Work", "place": {"latitude": 37.7949, "longitude": -122.2764}},
@@ -110,7 +139,7 @@ class SetupClientTest {
 
         val answer = ask() as SetupAnswer.Found
 
-        assertEquals(FoundPlace("Work", ""), answer.place)
+        assertEquals(FoundPlace("Work", ""), answer.destination)
         assertEquals(listOf("53888", "50958"), answer.targets.map { it.stopId })
         assertEquals(emptyList<String>(), answer.warnings)
     }
@@ -120,7 +149,7 @@ class SetupClientTest {
         body = """{"destination": $PLACE, "targets": [$TARGET], "warnings": []}"""
         val withToken = SetupClient("http://127.0.0.1:${server.address.port}", accessToken = "s3cret")
 
-        runBlocking { withToken.targets(from, "work") }
+        runBlocking { withToken.targets(from, "work", origin = null) }
         // The client without a token sends no such header.
         ask()
 
@@ -222,7 +251,7 @@ class SetupClientTest {
         runBlocking {
             val request = launch {
                 try {
-                    client.targets(from, "work")
+                    client.targets(from, "work", origin = null)
                 } catch (e: IOException) {
                     failure = e
                 }

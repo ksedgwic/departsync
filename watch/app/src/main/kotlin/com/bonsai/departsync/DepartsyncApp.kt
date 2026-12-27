@@ -50,6 +50,6 @@ open class DepartsyncApp : Application() {
         serverRequests(BuildConfig.SERVER, BuildConfig.ACCESS_TOKEN, target)
 
     /** Asks the server the app was built for; see [SetupClient.targets]. */
-    open suspend fun targetsTo(destination: String, from: Position): SetupAnswer =
-        SetupClient(BuildConfig.SERVER, BuildConfig.ACCESS_TOKEN).targets(from, destination)
+    open suspend fun targetsTo(destination: String, origin: String?, watchPosition: Position): SetupAnswer =
+        SetupClient(BuildConfig.SERVER, BuildConfig.ACCESS_TOKEN).targets(watchPosition, destination, origin)
 }

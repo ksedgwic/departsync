@@ -9,8 +9,18 @@
     <string name="reading_position">Reading the position</string>
     <!-- The chooser's last button.  It opens the setup of a target. -->
     <string name="new_target">New target</string>
-    <!-- The setup's question for the destination.  The speech recognizer shows it. -->
+    <!-- Above the setup's button for the start place, and above the start place that the server found. -->
+    <string name="from_label">From</string>
+    <!-- On the button for the start place until the user names one: the targets start at the watch's position.  A user who says these words for the start place gets the watch's position back. -->
+    <string name="current_location">Current location</string>
+    <!-- The setup's question for the start place.  The speech recognizer shows it. -->
+    <string name="where_from">Where from?</string>
+    <!-- Above the setup's button for the destination, and above the destination that the server found for a user who named a start place. -->
+    <string name="to_label">To</string>
+    <!-- The setup's button for the destination, and its question.  The speech recognizer shows it. -->
     <string name="where_to">Where to?</string>
+    <!-- Under the destination's words: the start place that the user named. -->
+    <string name="from_place">from %1$s</string>
     <!-- The speech recognizer gave no words. -->
     <string name="nothing_heard">Nothing heard</string>
     <string name="no_recognizer">No speech input on this watch</string>
@@ -21,7 +31,7 @@
     <string name="no_position">No position</string>
     <string name="no_position_detail">The setup needs the precise location.</string>
     <string name="no_answer">No answer from the server</string>
-    <!-- Opens the speech recognizer again. -->
+    <!-- Goes back to the setup's first screen, where the user names the places again. -->
     <string name="ask_again">Ask again</string>
     <!-- Asks the server again with the same words. -->
     <string name="try_again">Try again</string>
