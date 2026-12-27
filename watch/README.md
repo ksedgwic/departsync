@@ -2,11 +2,12 @@
 
 The app for a Wear OS watch, in Kotlin with Jetpack Compose.  A target
 is one stop and the lines that take the user from it to one
-destination.  The app holds a list of targets that is fixed when it is
-built.  It selects a target by the watch's position and shows that
-target's dial.  The departures come from the departsync server.  The
-user's time to the stop comes from the watch's position and from a
-walking route that the server looks up.
+destination.  The app holds a list of targets: those it was built
+with, and those that the user sets up on the watch.  It selects a
+target by the watch's position and shows that target's dial.  The
+departures come from the departsync server.  The user's time to the
+stop comes from the watch's position and from a walking route that
+the server looks up.
 
 ## Selecting a target
 
@@ -21,7 +22,7 @@ minutes.
 - The chooser lists every target under the name of its stop, and the
   stop of the nearest target comes first.  A target's button shows
   the destination and the lines.  A tap on it opens the target's
-  dial.
+  dial.  The last button, `New target`, opens the setup of a target.
 - A swipe to the right on the dial goes to the chooser.  A swipe to
   the right on the chooser leaves the app.
 - The app waits up to 5 seconds for a position and shows a notice
@@ -40,8 +41,8 @@ minutes.
   wait, and what the user chose stays.
 - Without the permission for the precise location the app shows the
   chooser at once.
-- With one target in all, the app shows that target's dial at once
-  and has no chooser.  A swipe to the right then leaves the app.
+- With one target in all, the app shows that target's dial at once.
+  A swipe to the right goes to the chooser, as from any dial.
 
 ## The dial
 
@@ -154,14 +155,64 @@ Ongoing Activity visible for longer.
   when it is opened without it.  Without the permission the dial
   works, and the watch goes back to its face as it does for any app.
 
+## Setting up a target
+
+The chooser's last button, `New target`, opens the setup.  It asks
+for a destination and offers the targets that lead there from where
+the user is.
+
+- The setup opens the watch's speech recognizer with the question
+  `Where to?`.  The recognizer is another app's screen.  This app
+  records no sound and has no permission for the microphone.
+- After the recognizer has closed, the app reads the watch's
+  position.  It sends the words and the position to the server's
+  `/v1/setup` call, and the server sends them to its place search and
+  its routing service.  The position is not rounded, as in a walk
+  request.
+- The answer names the place that the server found, with its address,
+  so that the user sees a wrong place before a tap.  Under each stop's
+  name there is a button for each target that leaves from it.  The
+  button shows the kind of transit and the lines.  A tap on it saves
+  the target and opens its dial.  That dial stays as one that the
+  user chose in the chooser.
+- The server's warnings follow the buttons, such as a timetable that
+  has ended.  The last button, `Ask again`, opens the recognizer
+  again.
+- A swipe to the right goes back to the chooser and saves nothing.
+- While the setup is in front, the app does not select a target by
+  the position.
+
+The setup says what it cannot go on from:
+
+- `Nothing heard`: the recognizer closed without words.  `Ask again`
+  opens it again.
+- `No speech input on this watch`: the watch has no speech
+  recognizer.  The setup has no other input.
+- `No position`: no position under the dial's limits came within 10
+  seconds, or the app does not have the permission for the precise
+  location.  `Try again` reads the position again and keeps the
+  words.
+- `Nothing found for` and the words: the server found no place for
+  them, no way there by public transit, or no way that starts at a
+  stop it has a timetable for.  The server's sentence says which.
+- `No answer from the server`: the request failed, or the answer was
+  not one the app can use.  The app waits up to 10 seconds for the
+  connection and then 25 seconds for the answer.  `Try again` sends
+  the same words again, and `Ask again` opens the recognizer.
+
+When Android ends the app while the recognizer is open, the words are
+lost, and the app opens as it does at any start.
+
 ## The targets
 
-The app has no setup yet, so its targets are fixed when the app is
-built.
+The app's targets are those it was built with and those that the
+user set up on the watch.
 
-Without a targets file the app has the sample targets of `Target.kt`:
-from 19th Street Oakland by BART to Richmond and to SF, and from
-Broadway & 17th St by bus to Jack London Sq.
+### Targets of the build
+
+Without a targets file the app is built with the sample targets of
+`Target.kt`: from 19th Street Oakland by BART to Richmond and to SF,
+and from Broadway & 17th St by bus to Jack London Sq.
 
 To build the app with targets of your own, write them as a list in
 `local-targets.json` in this directory.  `local-targets.example.json`
@@ -189,6 +240,30 @@ Each target has:
 The app does not start with a targets file that it cannot read.
 `./gradlew :app:testDebugUnitTest` reports such a file.
 
+### Targets set up on the watch
+
+The app saves the targets that the user sets up in `targets.json` in
+its own storage on the watch, in the form of a targets file.  Removing
+the app removes them.  The app's files are in no backup of the watch
+and in no transfer to another device, because the targets hold stops
+near the user.
+
+- They come after the build's targets in the list.  The app selects
+  among all of them alike.
+- Two targets with the same agency, stop id and destination are one
+  entry.  A target that is set up takes the place of a saved target
+  that is the same entry, and a build target that is the same entry
+  as a saved one is left out of the list.
+- A long press on a saved target's button in the chooser asks whether
+  to remove it.  `Remove` removes it.  `Keep`, or a swipe to the
+  right, keeps it.  A build target cannot be removed on the watch,
+  and a long press on its button opens the dial as a tap does.
+- A saved file that cannot be read counts as empty, so that the app
+  still starts.  The next target that is set up replaces the file.
+- When the file cannot be written, a new target works until the app
+  is closed and is gone at the next start.  The app gives no notice
+  of it.
+
 ## The server's address and access token
 
 The address is fixed when the app is built, from the Gradle property
@@ -212,8 +287,9 @@ Without the property the app sends none.
   history.
 - The built app holds the token as text.  An app that is built with a
   token is for the builder's own watch, not for giving to others.
-- The app follows no redirect.  The token and a walk request's
-  position go to the server's address and to no other.
+- The app follows no redirect.  The token, a walk request's
+  position, and a setup request's words and position go to the
+  server's address and to no other.
 
 ## Build
 
@@ -242,9 +318,9 @@ Run these in `watch/`:
 
 `DialPictureTest` draws the dial with the app's code and writes the
 pictures to `app/build/outputs/roborazzi/`.  `ChooserTest` writes the
-chooser's pictures there.  Gradle skips a test task
-whose inputs have not changed; `--rerun` makes it run and write the
-pictures again.
+chooser's pictures there, and `SetupScreenTest` those of the setup.
+Gradle skips a test task whose inputs have not changed; `--rerun`
+makes it run and write the pictures again.
 
 ## Code
 
@@ -255,8 +331,10 @@ In `app/src/main/kotlin/com/bonsai/departsync/`:
   code.  Lengths are in units of its own: the screen is 400 units
   across, whatever its size in pixels.
 - `dial/Dial.kt`: draws the shapes with Compose.
-- `Target.kt`: a target, the sample targets, and the reading of a
-  targets file.
+- `Target.kt`: a target, the sample targets, and the reading and
+  writing of a targets file.
+- `SavedTargets.kt`: the file of the targets that the user set up,
+  and the app's list of all targets.
 - `Selection.kt`: which targets are near a position, and what the app
   shows for it.  It has no Android code.
 - `Walk.kt`: the user's time to the stop from a position, and the
@@ -264,10 +342,10 @@ In `app/src/main/kotlin/com/bonsai/departsync/`:
 - `PositionFixes.kt`: reads the watch's position.
 - `Departures.kt`: the server's answer, the loop that asks for it, and
   the dial's content at a given time.
-- `DeparturesClient.kt` and `WalkClient.kt`: the two requests to the
-  server.  `Http.kt` holds what they share.
+- `DeparturesClient.kt`, `WalkClient.kt` and `SetupClient.kt`: the
+  three requests to the server.  `Http.kt` holds what they share.
 - `DepartsyncApp.kt`: the app's object.  It holds the targets, and it
-  makes the dial's requests to the server that the build names.
+  makes the requests to the server that the build names.
 - `DialScreen.kt`: the dial with its loops: one asks for the
   departures, one reads the position, one moves the dial once a
   second.  A fourth part asks for the walking route.  They run only
@@ -275,8 +353,12 @@ In `app/src/main/kotlin/com/bonsai/departsync/`:
 - `DialOngoing.kt`: declares the dial as an Ongoing Activity and ends
   it.
 - `Chooser.kt`: the chooser's list.
+- `SetupScreen.kt`: the setup of a target, and the question before a
+  saved target is removed.
 - `AppScreen.kt`: the app's screen.  It selects by the position and
-  shows the chooser or a target's dial screen.
+  shows the chooser, a target's dial screen, the setup or the
+  question before a removal.
 - `MainActivity.kt`: the app's one activity.  It asks for the
   permissions, shows the app's screen with the app's targets and
-  requests, and keeps the Ongoing Activity while a dial is in front.
+  requests, opens the speech recognizer for the setup, and keeps the
+  Ongoing Activity while a dial is in front.

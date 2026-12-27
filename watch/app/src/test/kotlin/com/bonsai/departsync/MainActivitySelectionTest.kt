@@ -40,7 +40,7 @@ class MainActivitySelectionTest {
     @get:Rule(order = 0)
     val severalTargetsAndThePermissions = object : ExternalResource() {
         override fun before() {
-            app.targets = FOUR_TARGETS
+            app.builtTargets = FOUR_TARGETS
             shadowOf(app).grantPermissions(
                 Manifest.permission.ACCESS_FINE_LOCATION,
                 Manifest.permission.ACCESS_COARSE_LOCATION,

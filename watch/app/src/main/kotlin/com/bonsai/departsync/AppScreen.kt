@@ -37,10 +37,19 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 const val POSITION_WAIT_MILLIS = 5_000L
 
+/** What the app's screen shows in front of the chooser, besides a dial. */
+private sealed interface Aside {
+    /** The setup of a new target. */
+    data object Setup : Aside
+
+    /** The question whether [target] is to be removed. */
+    data class Removing(val target: Target) : Aside
+}
+
 /**
  * The app's screen.  It selects among [targets] by the position from
  * [fixes], and shows the chooser or the dial of the selected target.
- * [targets] holds at least one target.
+ * [targets] hold at least one target.
  *
  * Each time the screen comes to the front, it waits for a position.  The
  * first time it shows nothing but a notice until then, for at most
@@ -48,55 +57,71 @@ const val POSITION_WAIT_MILLIS = 5_000L
  * it keeps what it shows and applies [selectionOnReturn] to the position.
  * With the chooser in front it waits [POSITION_WAIT_MILLIS] for it; with a
  * dial in front, which reads the position anyway, as long as it takes.  A
- * tap or a swipe ends the wait, and what the user chose by it stays.
+ * tap or a swipe ends the wait, and what the user chose by it stays.  With
+ * one target in all there is nothing to select by the position: its dial
+ * is shown.
  *
  * A tap on a chooser button opens that target's dial, and a swipe to the
  * right on the dial goes back to the chooser.  The dial makes its requests
  * with [requestsFor]; [clockMillis] is the dial's clock.  [onDial] is told
  * the target whose dial is shown, and null when no dial is shown.
+ *
+ * The chooser's last button opens the setup of a new target, which makes
+ * its requests with [setup].  The target that the user taps there is saved
+ * in [targets] and its dial is shown.  A long press on the button of a
+ * saved target asks whether to remove it.  A swipe to the right goes from
+ * either back to the chooser.  While one of the two is in front, the screen
+ * does not select by the position.
  */
 @Composable
 fun AppScreen(
-    targets: List<Target>,
+    targets: TargetList,
     requestsFor: (Target) -> DialRequests,
+    setup: SetupRequests,
     clockMillis: () -> Long,
     fixes: Flow<Fix>,
     onDial: (Target?) -> Unit,
 ) {
-    val hasChoice = targets.size > 1
-    // With one target there is nothing to select, and the dial needs no position to open.
-    var selection by remember { mutableStateOf(if (hasChoice) null else selectionAt(targets, null)) }
+    // With one target the dial needs no position to open.
+    var selection by remember { mutableStateOf(targets.all.singleOrNull()?.let { selectionAt(listOf(it), null) }) }
+    var aside by remember { mutableStateOf<Aside?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner, fixes) {
         // When the app last left the screen, by the dial's clock.
         var leftAtMillis = clockMillis()
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            if (!hasChoice) return@repeatOnLifecycle
             try {
                 val before = selection
-                val awayMillis = clockMillis() - leftAtMillis
-                // The wait ends when the user taps or swipes: what the user chose stays, whatever the position.
-                val fix = channelFlow {
-                    launch {
-                        send(
-                            if (before?.dial != null) {
-                                fixes.firstUsable(clockMillis)
+                when {
+                    // The speech recognizer takes the app off the screen and brings it back.
+                    aside != null -> {}
+                    targets.all.size == 1 -> if (before?.dial == null) selection = selectionAt(targets.all, null)
+                    else -> {
+                        val awayMillis = clockMillis() - leftAtMillis
+                        // The wait ends when the user taps or swipes: what the user chose stays, whatever the position.
+                        val fix = channelFlow {
+                            launch {
+                                send(
+                                    if (before?.dial != null) {
+                                        fixes.firstUsable(clockMillis)
+                                    } else {
+                                        withTimeoutOrNull(POSITION_WAIT_MILLIS) { fixes.firstUsable(clockMillis) }
+                                    },
+                                )
+                            }
+                            launch {
+                                snapshotFlow { selection != before || aside != null }.first { it }
+                                send(null)
+                            }
+                        }.first()
+                        if (selection == before && aside == null) {
+                            selection = if (before == null) {
+                                selectionAt(targets.all, fix?.position)
                             } else {
-                                withTimeoutOrNull(POSITION_WAIT_MILLIS) { fixes.firstUsable(clockMillis) }
-                            },
-                        )
-                    }
-                    launch {
-                        snapshotFlow { selection }.first { it != before }
-                        send(null)
-                    }
-                }.first()
-                if (selection == before) {
-                    selection = if (before == null) {
-                        selectionAt(targets, fix?.position)
-                    } else {
-                        selectionOnReturn(targets, before, fix?.position, awayMillis)
+                                selectionOnReturn(targets.all, before, fix?.position, awayMillis)
+                            }
+                        }
                     }
                 }
                 awaitCancellation()
@@ -115,21 +140,62 @@ fun AppScreen(
         Notice(stringResource(R.string.reading_position))
         return
     }
-    // One list for the chooser in front and the chooser behind the dial, so
-    // that a swipe from the dial comes back to where the list was.
+    // One list for the chooser in front and the chooser behind another
+    // screen, so that a swipe from there comes back to where the list was.
     val list = rememberChooserList(shown.targets)
+    val chooser: @Composable (inFront: Boolean) -> Unit = { inFront ->
+        if (inFront) {
+            Chooser(
+                shown.targets,
+                list,
+                onChoose = { selection = shown.chosen(it) },
+                onNew = { aside = Aside.Setup },
+                canRemove = targets::isSaved,
+                onRemove = { aside = Aside.Removing(it) },
+            )
+        } else {
+            Chooser(shown.targets, list, onChoose = {}, onNew = {}, canRemove = { false }, onRemove = {})
+        }
+    }
     val dial = shown.dial
-    if (dial == null) {
-        Chooser(shown.targets, list, onChoose = { selection = shown.chosen(it) })
-    } else {
-        val requests = remember(dial) { requestsFor(dial) }
-        key(dial) {
-            // Without a choice the swipe is the system's, and it leaves the app.
-            BasicSwipeToDismissBox(onDismissed = { selection = shown.inChooser() }, userSwipeEnabled = hasChoice) { behind ->
-                if (behind) {
-                    Chooser(shown.targets, list, onChoose = {})
-                } else {
-                    DialScreen(dial, requests.fetch, requests.route, clockMillis, fixes)
+    when (val front = aside) {
+        Aside.Setup -> BasicSwipeToDismissBox(onDismissed = { aside = null }) { behind ->
+            if (behind) {
+                chooser(false)
+            } else {
+                SetupScreen(setup, clockMillis, fixes, onChosen = {
+                    targets.save(it)
+                    selection = shown.withNew(it, targets.all)
+                    aside = null
+                })
+            }
+        }
+        is Aside.Removing -> BasicSwipeToDismissBox(onDismissed = { aside = null }) { behind ->
+            if (behind) {
+                chooser(false)
+            } else {
+                RemoveQuestion(
+                    front.target,
+                    onRemove = {
+                        targets.remove(front.target)
+                        selection = shown.without(targets.all)
+                        aside = null
+                    },
+                    onKeep = { aside = null },
+                )
+            }
+        }
+        null -> if (dial == null) {
+            chooser(true)
+        } else {
+            val requests = remember(dial) { requestsFor(dial) }
+            key(dial) {
+                BasicSwipeToDismissBox(onDismissed = { selection = shown.inChooser() }) { behind ->
+                    if (behind) {
+                        chooser(false)
+                    } else {
+                        DialScreen(dial, requests.fetch, requests.route, clockMillis, fixes)
+                    }
                 }
             }
         }
@@ -141,7 +207,7 @@ fun AppScreen(
  * with an accuracy radius within the limit that the dial has for its fixes.
  * Null when the flow ends without one.
  */
-private suspend fun Flow<Fix>.firstUsable(clockMillis: () -> Long): Fix? =
+internal suspend fun Flow<Fix>.firstUsable(clockMillis: () -> Long): Fix? =
     firstOrNull { it.accuracyMetres <= MAX_FIX_ACCURACY_METRES && clockMillis() - it.clockMillis <= FIX_OLD_AFTER_MILLIS }
 
 @Composable

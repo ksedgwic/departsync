@@ -1,0 +1,244 @@
+package com.bonsai.departsync
+
+import com.bonsai.departsync.dial.Line
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.SerializationException
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+private const val TARGET = """{
+    "stop": ["Broadway", "& 17th St"], "via": "bus", "destination": "Jack London Square",
+    "agency": "AC", "stopId": "50958",
+    "lines": {"12": {"colour": "#87d2df", "name": "12"}, "Blue Line": {"colour": "#0000ff"}},
+    "entrance": {"latitude": 37.806323, "longitude": -122.270078}, "secondsToPlatform": 0
+}"""
+
+private const val PLACE = """{"name": "Jack London Square", "address": "472 Water St, Oakland",
+    "place": {"latitude": 37.7949, "longitude": -122.2764}}"""
+
+/** The client against a stand-in for the server on this machine. */
+class SetupClientTest {
+    private val from = Position(37.8113, -122.2662)
+
+    private val requests = CopyOnWriteArrayList<String>()
+    private val authorizations = CopyOnWriteArrayList<String?>()
+    private var status = 200
+    private var body = ""
+    private var location: String? = null
+    private var holdMillis = 0L
+    private val release = CountDownLatch(1)
+
+    private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
+        createContext("/") { exchange ->
+            authorizations += exchange.requestHeaders.getFirst("Authorization")
+            val sent = exchange.requestBody.readBytes().decodeToString()
+            requests += "${exchange.requestMethod} ${exchange.requestURI} ${exchange.requestHeaders.getFirst("Content-Type")} $sent"
+            release.await(holdMillis, TimeUnit.MILLISECONDS)
+            val bytes = body.toByteArray()
+            // A redirect leads to "/elsewhere", which answers with the body.
+            val elsewhere = exchange.requestURI.path == "/elsewhere"
+            if (!elsewhere) location?.let { exchange.responseHeaders.add("Location", it) }
+            // An answer without a body has the length -1 for this server.
+            exchange.sendResponseHeaders(if (elsewhere) 200 else status, if (bytes.isEmpty()) -1 else bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        start()
+    }
+
+    private val client = SetupClient("http://127.0.0.1:${server.address.port}")
+
+    private fun ask() = runBlocking { client.targets(from, "jack london square") }
+
+    @After
+    fun stopServer() {
+        release.countDown()
+        server.stop(0)
+    }
+
+    @Test
+    fun itSendsThePositionAndTheDestinationInTheBodyAndReadsThePlaceAndTheTargets() {
+        body = """{"destination": $PLACE, "targets": [$TARGET], "warnings": ["The timetable of AC ended on 2027-04-03."]}"""
+
+        val answer = ask()
+
+        assertEquals(
+            listOf(
+                "POST /v1/setup application/json " +
+                    """{"from":{"latitude":37.8113,"longitude":-122.2662},"destination":"jack london square"}""",
+            ),
+            requests,
+        )
+        val target = Target(
+            stop = listOf("Broadway", "& 17th St"),
+            via = "bus",
+            destination = "Jack London Square",
+            agency = "AC",
+            stopId = "50958",
+            lines = mapOf("12" to Line(0xFF87D2DF, "12"), "Blue Line" to Line(0xFF0000FF)),
+            entrance = Position(37.806323, -122.270078),
+            secondsToPlatform = 0,
+        )
+        assertEquals(
+            SetupAnswer.Found(
+                FoundPlace("Jack London Square", "472 Water St, Oakland"),
+                listOf(target),
+                listOf("The timetable of AC ended on 2027-04-03."),
+            ),
+            answer,
+        )
+    }
+
+    @Test
+    fun theTargetsKeepTheServersOrderAndAPlaceNeedsNoAddress() {
+        val second = TARGET.replace("50958", "53888").replace("Broadway", "Uptown")
+        body = """{"destination": {"name": "Work", "place": {"latitude": 37.7949, "longitude": -122.2764}},
+            "targets": [$second, $TARGET], "warnings": [], "added later": 1}"""
+
+        val answer = ask() as SetupAnswer.Found
+
+        assertEquals(FoundPlace("Work", ""), answer.place)
+        assertEquals(listOf("53888", "50958"), answer.targets.map { it.stopId })
+        assertEquals(emptyList<String>(), answer.warnings)
+    }
+
+    @Test
+    fun aClientWithAnAccessTokenSendsItWithEachRequest() {
+        body = """{"destination": $PLACE, "targets": [$TARGET], "warnings": []}"""
+        val withToken = SetupClient("http://127.0.0.1:${server.address.port}", accessToken = "s3cret")
+
+        runBlocking { withToken.targets(from, "work") }
+        // The client without a token sends no such header.
+        ask()
+
+        assertEquals(listOf("Bearer s3cret", null), authorizations)
+    }
+
+    @Test
+    fun theStatus404WithTheServersSentenceSaysThatNothingWasFound() {
+        status = 404
+        body = """{"error": "no place was found for the destination"}"""
+
+        assertEquals(SetupAnswer.NothingFound("no place was found for the destination"), ask())
+    }
+
+    @Test
+    fun ofALongErrorOnlyTheStartIsRead() {
+        status = 404
+        // The server's sentences are short.  This one would be read whole without the limit.
+        body = """{"error": "${"no place ".repeat(400)}"}"""
+
+        assertThrows(SerializationException::class.java) { ask() }
+    }
+
+    @Test
+    fun theStatus404WithoutTheServersSentenceIsAnError() {
+        // A server that does not have the call answers so, and so can a web server on the way.
+        status = 404
+        body = ""
+        assertThrows(SerializationException::class.java) { ask() }
+        body = "<html>404 Not Found</html>"
+        assertThrows(SerializationException::class.java) { ask() }
+        body = """{"message": "not found"}"""
+        assertThrows(SerializationException::class.java) { ask() }
+    }
+
+    @Test
+    fun aStatusOtherThan200And404IsAnError() {
+        body = """{"error": "this server has fetched no timetable yet"}"""
+        for (other in listOf(400, 401, 502, 503)) {
+            status = other
+            assertThrows("$other", IOException::class.java) { ask() }
+        }
+        // Also a status that is not an error for HTTP, with a body in the right form.
+        status = 203
+        body = """{"destination": $PLACE, "targets": [$TARGET], "warnings": []}"""
+        assertThrows(IOException::class.java) { ask() }
+    }
+
+    @Test
+    fun aRedirectIsAnErrorAndIsNotFollowed() {
+        status = 302
+        location = "/elsewhere"
+        body = """{"destination": $PLACE, "targets": [$TARGET], "warnings": []}"""
+
+        assertThrows(IOException::class.java) { ask() }
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun anAnswerInAnotherFormIsAnError() {
+        for (other in listOf(
+            "not JSON",
+            """{"targets": [$TARGET], "warnings": []}""",
+            """{"destination": $PLACE, "warnings": []}""",
+            """{"destination": $PLACE, "targets": [{"stop": ["Broadway"]}], "warnings": []}""",
+            """{"destination": "Jack London Square", "targets": [$TARGET], "warnings": []}""",
+        )) {
+            body = other
+            assertThrows(other, SerializationException::class.java) { ask() }
+        }
+    }
+
+    @Test
+    fun anAnswerWithoutATargetIsAnError() {
+        // The server answers with 404 when it has no target to give.
+        body = """{"destination": $PLACE, "targets": [], "warnings": []}"""
+        assertThrows(IllegalArgumentException::class.java) { ask() }
+    }
+
+    @Test
+    fun anAnswerWithATargetThatTheAppCannotShowIsAnError() {
+        for ((old, new) in listOf(
+            "#87d2df" to "light blue",
+            """["Broadway", "& 17th St"]""" to """["Broadway", "&", "17th St"]""",
+            "\"secondsToPlatform\": 0" to "\"secondsToPlatform\": -1",
+        )) {
+            assertTrue(old, TARGET.contains(old))
+            body = """{"destination": $PLACE, "targets": [$TARGET, ${TARGET.replace(old, new)}], "warnings": []}"""
+            assertThrows(new, IllegalArgumentException::class.java) { ask() }
+        }
+    }
+
+    @Test
+    fun aCancelledRequestEndsAtOnce() {
+        // The stand-in holds its answer back for longer than the test waits.
+        holdMillis = 20_000
+        val started = System.nanoTime()
+        var failure: Exception? = null
+        runBlocking {
+            val request = launch {
+                try {
+                    client.targets(from, "work")
+                } catch (e: IOException) {
+                    failure = e
+                }
+            }
+            while (requests.isEmpty()) delay(10)
+            request.cancelAndJoin()
+        }
+        val millis = (System.nanoTime() - started) / 1_000_000
+        assertTrue("the request ended after $millis ms", millis < 5_000)
+        // It ended as cancelled, not as failed.
+        assertNull(failure)
+    }
+
+    @Test
+    fun aServerThatIsNotThereIsAnError() {
+        server.stop(0)
+        assertThrows(IOException::class.java) { ask() }
+    }
+}

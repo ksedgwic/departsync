@@ -190,6 +190,46 @@ class SelectionTest {
     }
 
     @Test
+    fun aTargetThatTheUserSetUpIsShownAsChosenAndComesFirstInTheChooser() {
+        val pier = targetTo("Pier", "Cafe", north(MARKET, 200.0))
+        // At the market the chooser has the market's targets first.
+        val chooser = selectionAt(FOUR_TARGETS, MARKET)
+        assertEquals(listOf(TO_HILLS, TO_LAKE, TO_HARBOR, TO_DEPOT), chooser.targets)
+
+        val added = chooser.withNew(pier, FOUR_TARGETS + pier)
+
+        assertEquals(pier, added.dial)
+        assertTrue(added.byHand)
+        assertEquals(listOf(pier, TO_HILLS, TO_LAKE, TO_HARBOR, TO_DEPOT), added.targets)
+    }
+
+    @Test
+    fun aTargetSetUpInThePlaceOfAnotherLeavesTheOtherOut() {
+        val lakeAgain = TO_LAKE.copy(via = "tram")
+        val chooser = selectionAt(FOUR_TARGETS, MARKET)
+
+        val added = chooser.withNew(lakeAgain, listOf(TO_HARBOR, TO_HILLS, TO_DEPOT, lakeAgain))
+
+        assertEquals(lakeAgain, added.dial)
+        assertEquals(listOf(lakeAgain, TO_HILLS, TO_HARBOR, TO_DEPOT), added.targets)
+    }
+
+    @Test
+    fun afterATargetIsRemovedTheChooserIsShownWithTheOthersInTheirOrder() {
+        val chooser = selectionAt(FOUR_TARGETS, MARKET)
+
+        val left = chooser.without(listOf(TO_HARBOR, TO_HILLS, TO_DEPOT))
+
+        assertNull(left.dial)
+        assertFalse(left.byHand)
+        assertEquals(listOf(TO_HILLS, TO_HARBOR, TO_DEPOT), left.targets)
+        // A build target that comes back in the place of the removed one is listed last.
+        assertEquals(listOf(TO_HILLS, TO_HARBOR, TO_DEPOT, TO_LAKE), left.without(FOUR_TARGETS).targets)
+        // From a dial it goes to the chooser as well.
+        assertNull(chooser.chosen(TO_LAKE).without(listOf(TO_HARBOR, TO_HILLS, TO_DEPOT)).dial)
+    }
+
+    @Test
     fun withoutAPositionTheSelectionStays() {
         val shownOnes = listOf(
             selectionAt(FOUR_TARGETS, LIBRARY),

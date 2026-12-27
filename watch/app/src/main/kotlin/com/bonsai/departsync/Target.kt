@@ -3,6 +3,7 @@ package com.bonsai.departsync
 import com.bonsai.departsync.dial.Line
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.util.Locale
 
 /**
  * A target: one stop and the lines that take the user from it to one
@@ -27,7 +28,15 @@ data class Target(
     val entrance: Position,
     /** The seconds from the entrance to the platform.  0 at a stop on the street. */
     val secondsToPlatform: Int,
-)
+) {
+    /**
+     * This target and [other] are one entry of the app's list: they leave
+     * from the same stop for a destination of the same name.  Their lines
+     * can differ.
+     */
+    fun isSameEntryAs(other: Target): Boolean =
+        agency == other.agency && stopId == other.stopId && destination == other.destination
+}
 
 // Entrance B4 of 19th Street station, on 20th Street east of Broadway.
 private val ENTRANCE_19TH_STREET = Position(37.808983, -122.267860)
@@ -38,8 +47,8 @@ private const val BART_ORANGE = 0xFFF29130
 private const val BART_YELLOW = 0xFFF2F230
 
 /**
- * The sample targets.  The app has them unless the build had a targets
- * file.  They are written here by hand because the app has no setup yet.
+ * The sample targets.  The app is built with them unless the build had a
+ * targets file.
  */
 val SAMPLE_TARGETS = listOf(
     Target(
@@ -79,9 +88,12 @@ val SAMPLE_TARGETS = listOf(
     ),
 )
 
-/** A target as a targets file holds it.  `local-targets.example.json` shows the form. */
+/**
+ * A target as a targets file holds it, and as the server's setup call
+ * returns it.  `local-targets.example.json` shows the form.
+ */
 @Serializable
-private data class TargetFile(
+internal data class TargetFile(
     val stop: List<String>,
     val via: String,
     val destination: String,
@@ -94,10 +106,10 @@ private data class TargetFile(
 
 /** A line's colour as `#rrggbb`, and the name to write in its box. */
 @Serializable
-private data class LineFile(val colour: String, val name: String = "")
+internal data class LineFile(val colour: String, val name: String = "")
 
 @Serializable
-private data class PositionFile(val latitude: Double, val longitude: Double)
+internal data class PositionFile(val latitude: Double, val longitude: Double)
 
 private val COLOUR = Regex("#[0-9a-fA-F]{6}")
 
@@ -111,22 +123,47 @@ fun targetsFromJson(json: String): List<Target>? {
     if (json.isBlank()) return null
     val files = Json.decodeFromString<List<TargetFile>>(json)
     require(files.isNotEmpty()) { "at least one target" }
-    return files.map { file ->
-        require(file.stop.size in 1..2) { "stop: one or two rows, not ${file.stop.size}" }
-        require(file.lines.isNotEmpty()) { "lines: at least one line" }
-        require(file.secondsToPlatform >= 0) { "secondsToPlatform: ${file.secondsToPlatform} is below 0" }
-        Target(
-            stop = file.stop,
-            via = file.via,
-            destination = file.destination,
-            agency = file.agency,
-            stopId = file.stopId,
-            lines = file.lines.mapValues { (id, line) ->
-                require(COLOUR.matches(line.colour)) { "lines: the colour \"${line.colour}\" of $id is not of the form #rrggbb" }
-                Line(0xFF000000 or line.colour.drop(1).toLong(16), line.name)
-            },
-            entrance = Position(file.entrance.latitude, file.entrance.longitude),
-            secondsToPlatform = file.secondsToPlatform,
-        )
-    }
+    return files.map { it.toTarget() }
 }
+
+/**
+ * The target that this entry of a targets file describes.
+ *
+ * @throws IllegalArgumentException when the entry is not a target that the
+ * app can show.
+ */
+internal fun TargetFile.toTarget(): Target {
+    require(stop.size in 1..2) { "stop: one or two rows, not ${stop.size}" }
+    require(lines.isNotEmpty()) { "lines: at least one line" }
+    require(secondsToPlatform >= 0) { "secondsToPlatform: $secondsToPlatform is below 0" }
+    return Target(
+        stop = stop,
+        via = via,
+        destination = destination,
+        agency = agency,
+        stopId = stopId,
+        lines = lines.mapValues { (id, line) ->
+            require(COLOUR.matches(line.colour)) { "lines: the colour \"${line.colour}\" of $id is not of the form #rrggbb" }
+            Line(0xFF000000 or line.colour.drop(1).toLong(16), line.name)
+        },
+        entrance = Position(entrance.latitude, entrance.longitude),
+        secondsToPlatform = secondsToPlatform,
+    )
+}
+
+/** The text of a targets file that holds [targets].  [targetsFromJson] reads it back. */
+fun targetsToJson(targets: List<Target>): String = Json.encodeToString(
+    targets.map { target ->
+        TargetFile(
+            stop = target.stop,
+            via = target.via,
+            destination = target.destination,
+            agency = target.agency,
+            stopId = target.stopId,
+            // The file has no place for a colour's opacity; the app's lines are all opaque.
+            lines = target.lines.mapValues { (_, line) -> LineFile(String.format(Locale.ROOT, "#%06x", line.colour and 0xFFFFFF), line.name) },
+            entrance = PositionFile(target.entrance.latitude, target.entrance.longitude),
+            secondsToPlatform = target.secondsToPlatform,
+        )
+    },
+)

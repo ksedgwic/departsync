@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    From Android 12 on, allowBackup="false" in the manifest still allows a
+    transfer to another device.  These rules leave the app's files out of
+    both.  The app keeps the targets set up on the watch there.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="." />
+    </device-transfer>
+</data-extraction-rules>

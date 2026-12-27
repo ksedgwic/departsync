@@ -2,9 +2,11 @@ package com.bonsai.departsync
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
@@ -30,12 +32,17 @@ class ChooserTest {
     val compose = createComposeRule()
 
     private val chosen = mutableListOf<Target>()
+    private val removed = mutableListOf<Target>()
+    private var news = 0
+
+    /** The targets that the user set up on the watch. */
+    private var saved = emptyList<Target>()
 
     private lateinit var list: ScalingLazyListState
 
     private fun show(targets: List<Target>) = compose.setContent {
         list = rememberChooserList(targets)
-        Chooser(targets, list, onChoose = { chosen += it })
+        Chooser(targets, list, onChoose = { chosen += it }, onNew = { news++ }, canRemove = { it in saved }, onRemove = { removed += it })
     }
 
     @Test
@@ -78,6 +85,32 @@ class ChooserTest {
         for (text in listOf("Broadway & 17th St", "Jack London Sq", "12", "72", "72M")) {
             compose.onNodeWithText(text).assertIsDisplayed()
         }
+    }
+
+    @Test
+    fun theLastButtonIsForANewTarget() {
+        show(listOf(TO_HARBOR))
+
+        compose.onNodeWithText("New target").assertIsDisplayed().performClick()
+        assertEquals(1, news)
+        assertEquals(emptyList<Target>(), chosen)
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/chooser-new-target.png")
+    }
+
+    @Test
+    fun aLongPressOnASavedTargetAsksToRemoveItAndOnAnotherItIsATap() {
+        saved = listOf(TO_LAKE)
+        show(listOf(TO_HILLS, TO_LAKE))
+
+        compose.onNodeWithText("Lake").performTouchInput { longClick() }
+        assertEquals(listOf(TO_LAKE), removed)
+        // It does not open the dial as well.
+        assertEquals(emptyList<Target>(), chosen)
+
+        // A button that has nothing for a long press takes it as a tap, as any button does.
+        compose.onNodeWithText("Hills").performTouchInput { longClick() }
+        assertEquals(listOf(TO_LAKE), removed)
+        assertEquals(listOf(TO_HILLS), chosen)
     }
 
     @Test

@@ -32,6 +32,20 @@ data class Selection(
 
     /** The user has gone from the dial to the chooser. */
     fun inChooser() = copy(dial = null, byHand = false)
+
+    /**
+     * The user has set up [target], and the app's targets are now [all].
+     * The dial of [target] is shown as one that the user chose.  The
+     * chooser lists it first: the user is near its stop.
+     */
+    fun withNew(target: Target, all: List<Target>) =
+        Selection(listOf(target) + inTheOrderShown(all - target), dial = target, byHand = true)
+
+    /** The user has removed a target, and the app's targets are now [all].  The chooser is shown. */
+    fun without(all: List<Target>) = Selection(inTheOrderShown(all), dial = null)
+
+    /** [all] in the order of [targets]; a target that [targets] do not hold comes after them. */
+    private fun inTheOrderShown(all: List<Target>): List<Target> = targets.filter { it in all } + all.filter { it !in targets }
 }
 
 /**

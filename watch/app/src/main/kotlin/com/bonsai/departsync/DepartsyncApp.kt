@@ -2,6 +2,7 @@ package com.bonsai.departsync
 
 import android.app.Application
 import kotlinx.coroutines.flow.Flow
+import java.io.File
 
 /** The two requests the dial makes for its target. */
 class DialRequests(
@@ -22,17 +23,24 @@ fun serverRequests(server: String, accessToken: String, target: Target): DialReq
     )
 }
 
+/** The file in the app's own storage that keeps the targets set up on the watch. */
+internal const val SAVED_TARGETS_FILE = "targets.json"
+
 /**
- * The app.  The activity takes the targets, the position and the dial's
- * requests from it, so that the unit tests can run the activity in an app
- * with targets of their own, whose requests are not sent.
+ * The app.  The activity takes the targets, the position and the requests
+ * to the server from it, so that the unit tests can run the activity in an
+ * app with targets of their own, whose requests are not sent.
  */
 open class DepartsyncApp : Application() {
     /**
-     * The targets of the build's targets file, or the sample targets.  The
-     * app does not start with a targets file that it cannot read.
+     * The targets that the app was built with: those of the build's targets
+     * file, or the sample targets.  The app does not start with a targets
+     * file that it cannot read.
      */
-    open val targets: List<Target> by lazy { targetsFromJson(BuildConfig.LOCAL_TARGETS) ?: SAMPLE_TARGETS }
+    open val builtTargets: List<Target> by lazy { targetsFromJson(BuildConfig.LOCAL_TARGETS) ?: SAMPLE_TARGETS }
+
+    /** The app's targets: those of the build, and those that the user set up on the watch. */
+    val targets: TargetList by lazy { TargetList(builtTargets, SavedTargets(File(filesDir, SAVED_TARGETS_FILE))) }
 
     /** The watch's position; see [positionFixes]. */
     open fun fixes(): Flow<Fix> = positionFixes(this)
@@ -40,4 +48,8 @@ open class DepartsyncApp : Application() {
     /** The requests for [target] to the server the app was built for. */
     open fun requestsFor(target: Target): DialRequests =
         serverRequests(BuildConfig.SERVER, BuildConfig.ACCESS_TOKEN, target)
+
+    /** Asks the server the app was built for; see [SetupClient.targets]. */
+    open suspend fun targetsTo(destination: String, from: Position): SetupAnswer =
+        SetupClient(BuildConfig.SERVER, BuildConfig.ACCESS_TOKEN).targets(from, destination)
 }

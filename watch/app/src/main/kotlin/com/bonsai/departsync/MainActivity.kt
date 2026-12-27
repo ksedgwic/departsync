@@ -1,9 +1,12 @@
 package com.bonsai.departsync
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.SystemClock
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.emptyFlow
 
 /** Android wants the approximate location asked for together with the precise one. */
@@ -42,10 +46,25 @@ class MainActivity : ComponentActivity() {
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) declareOngoing()
     }
 
+    /** Takes what the speech recognizer gives, while the recognizer is open. */
+    private var hearing: CompletableDeferred<Heard>? = null
+
+    private val recognizeSpeech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val words = result.data
+            ?.takeIf { result.resultCode == RESULT_OK }
+            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()
+            ?.trim()
+        // An activity that the system made anew while the recognizer was open has no one waiting.
+        hearing?.complete(if (words.isNullOrEmpty()) Heard.NoWords else Heard.Words(words))
+        hearing = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as DepartsyncApp
         val targets = app.targets
+        val setup = SetupRequests(hear = { hear(getString(R.string.where_to)) }, find = app::targetsTo)
 
         mayReadPosition = hasPrecisePosition()
         asking = savedInstanceState?.getBoolean(ASKING) ?: false
@@ -60,7 +79,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val fixes = remember(mayReadPosition) { if (mayReadPosition) app.fixes() else emptyFlow() }
-            AppScreen(targets, app::requestsFor, SystemClock::elapsedRealtime, fixes, ::showsDial)
+            AppScreen(targets, app::requestsFor, setup, SystemClock::elapsedRealtime, fixes, ::showsDial)
         }
     }
 
@@ -83,6 +102,28 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(ASKING, asking)
+    }
+
+    /**
+     * Opens the system's speech recognizer, which asks [question], and gives
+     * what the user said.  The recognizer is another app's screen; this
+     * app records no sound.
+     */
+    private suspend fun hear(question: String): Heard {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, question)
+        val answer = CompletableDeferred<Heard>()
+        // An earlier question that got no answer has none now.
+        hearing?.complete(Heard.NoWords)
+        hearing = answer
+        try {
+            recognizeSpeech.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            hearing = null
+            return Heard.NoRecognizer
+        }
+        return answer.await()
     }
 
     /** The app's screen now shows the dial of [target], or no dial when it is null. */

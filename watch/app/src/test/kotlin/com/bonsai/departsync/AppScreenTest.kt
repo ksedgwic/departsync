@@ -1,5 +1,6 @@
 package com.bonsai.departsync
 
+import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -7,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -17,6 +19,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -29,8 +32,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
 private const val NOTICE = "Reading the position"
+private const val NEW_TARGET = "New target"
+private const val QUESTION = "Where to?"
+private const val REMOVE_QUESTION = "Remove this target?"
 
 /** The app's screen on a round screen of 192 dp: what it selects, and what a tap and a swipe do. */
 @RunWith(RobolectricTestRunner::class)
@@ -52,6 +59,25 @@ class AppScreenTest {
     private val requested = mutableListOf<Target>()
     private val dials = mutableListOf<Target?>()
 
+    /** Where the app keeps the targets that the user sets up. */
+    private val store = SavedTargets(File(ApplicationProvider.getApplicationContext<Application>().filesDir, "targets.json"))
+    private lateinit var targets: TargetList
+
+    /** What the speech recognizer gives to each question in turn.  Without an answer left it stays open. */
+    private val heard = ArrayDeque<Heard>()
+
+    /** The setup requests that the screen has made, and the answer to them.  Without one they do not end. */
+    private val asked = mutableListOf<Pair<String, Position>>()
+    private var found: SetupAnswer? = null
+
+    private val setup = SetupRequests(
+        hear = { heard.removeFirstOrNull() ?: awaitCancellation() },
+        find = { destination, from ->
+            asked += destination to from
+            found ?: awaitCancellation()
+        },
+    )
+
     /** Says whether the app is on the screen: started, or only created. */
     private val screen = object : LifecycleOwner {
         val registry = LifecycleRegistry(this)
@@ -63,7 +89,8 @@ class AppScreenTest {
         compose.mainClock.advanceTimeBy(100)
     }
 
-    private fun show(targets: List<Target>) {
+    private fun show(built: List<Target>) {
+        targets = TargetList(built, store)
         compose.mainClock.autoAdvance = false
         compose.runOnUiThread { screen.registry.currentState = Lifecycle.State.STARTED }
         compose.setContent {
@@ -74,6 +101,7 @@ class AppScreenTest {
                         requested += it
                         DialRequests(fetch = { awaitCancellation() }, route = { awaitCancellation() })
                     },
+                    setup = setup,
                     clockMillis = { compose.mainClock.currentTime },
                     fixes = fixes,
                     onDial = { dials += it },
@@ -97,6 +125,20 @@ class AppScreenTest {
     private fun swipeToTheRight() {
         compose.onRoot().performTouchInput { swipeRight() }
         compose.mainClock.advanceTimeBy(2_000)
+    }
+
+    private fun longPress(text: String) {
+        compose.onNodeWithText(text).performTouchInput { longClick() }
+        compose.mainClock.advanceTimeBy(500)
+    }
+
+    /** The user scrolls to the end of the chooser and taps its last button. */
+    private fun openTheSetup() {
+        repeat(2) {
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.mainClock.advanceTimeBy(2_000)
+        }
+        tap(NEW_TARGET)
     }
 
     private fun assertShown(vararg texts: String) = texts.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
@@ -208,7 +250,7 @@ class AppScreenTest {
     }
 
     @Test
-    fun withOneTargetInAllItsDialOpensAtOnceAndASwipeChangesNothing() {
+    fun withOneTargetInAllItsDialOpensAtOnceAndASwipeGoesToTheChooser() {
         show(listOf(TO_HARBOR))
 
         assertEquals(listOf(TO_HARBOR), requested)
@@ -217,9 +259,17 @@ class AppScreenTest {
         // Only the dial reads the position.
         assertEquals(1, position.subscriptionCount.value)
 
+        // The chooser is the way to the setup of a second target.
         swipeToTheRight()
+        assertNull(dials.last())
+        assertShown("Library", "Harbor", NEW_TARGET)
+        assertEquals(0, position.subscriptionCount.value)
+
+        // Back on the screen the one target's dial opens again, with no position to wait for.
+        onScreen(false)
+        onScreen(true)
         assertEquals(TO_HARBOR, dials.last())
-        assertNotShown("Library")
+        assertEquals(listOf(TO_HARBOR, TO_HARBOR), requested)
     }
 
     @Test
@@ -431,5 +481,159 @@ class AppScreenTest {
         fixAt(MARKET)
         assertShown("Market", "Hills", "Lake")
         assertNotShown("Pool")
+    }
+
+    @Test
+    fun theChoosersLastButtonOpensTheSetupAndASwipeGoesBack() {
+        show(FOUR_TARGETS)
+        fixAt(MARKET)
+
+        openTheSetup()
+        assertShown(QUESTION)
+        assertNotShown(NEW_TARGET, "Market")
+        assertNull(dials.last())
+
+        swipeToTheRight()
+        assertNotShown(QUESTION)
+        assertShown(NEW_TARGET, "Depot")
+        assertEquals(FOUR_TARGETS, targets.all)
+        assertEquals(emptyList<Pair<String, Position>>(), asked)
+    }
+
+    @Test
+    fun theTargetTappedInTheSetupIsSavedAndItsDialOpens() {
+        heard += Heard.Words("harbor mall")
+        found = MALL
+        show(FOUR_TARGETS)
+        fixAt(MARKET)
+
+        openTheSetup()
+        fixAt(north(LIBRARY, 100.0))
+        assertEquals(listOf("harbor mall" to north(LIBRARY, 100.0)), asked)
+        assertShown("Harbor Mall", "Quay", "ferry")
+        assertEquals(emptyList<Target>(), store.read())
+
+        tap("ferry")
+        assertEquals(MALL_BY_FERRY, dials.last())
+        assertEquals(listOf(MALL_BY_FERRY), requested)
+        assertEquals(FOUR_TARGETS + MALL_BY_FERRY, targets.all)
+        assertEquals(listOf(MALL_BY_FERRY), store.read())
+
+        // The chooser lists the new target first, and the others in the order they had.
+        swipeToTheRight()
+        assertShown("Quay", "Harbor Mall", "Market", "Hills")
+    }
+
+    @Test
+    fun whileTheSetupIsInFrontItDoesNotSelectByThePosition() {
+        show(FOUR_TARGETS)
+        fixAt(MARKET)
+        openTheSetup()
+
+        // The recognizer takes the app off the screen and brings it back.
+        onScreen(false)
+        onScreen(true)
+        assertEquals(0, position.subscriptionCount.value)
+        // At the library the dial to the harbor would open by itself.
+        fixAt(LIBRARY)
+        assertShown(QUESTION)
+        assertNull(dials.last())
+        assertEquals(emptyList<Target>(), requested)
+    }
+
+    @Test
+    fun openingTheSetupEndsTheWaitForThePosition() {
+        show(listOf(TO_HILLS, TO_LAKE))
+        fixAt(MARKET)
+        onScreen(false)
+        onScreen(true)
+        assertEquals(1, position.subscriptionCount.value)
+
+        // The tap comes within the five seconds of the wait.
+        compose.onRoot().performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(1_000)
+        tap(NEW_TARGET)
+        assertShown(QUESTION)
+        assertEquals(0, position.subscriptionCount.value)
+    }
+
+    @Test
+    fun aLongPressOnABuildTargetOpensItsDial() {
+        store.write(listOf(MALL_BY_FERRY))
+        fixes = emptyFlow()
+        show(listOf(TO_HARBOR))
+
+        longPress("Harbor")
+        assertNotShown(REMOVE_QUESTION)
+        assertEquals(TO_HARBOR, dials.last())
+        assertEquals(listOf(TO_HARBOR, MALL_BY_FERRY), targets.all)
+    }
+
+    @Test
+    fun afterASecondTargetIsSetUpItSelectsByThePosition() {
+        val fromThePool = targetTo("Harbor Mall", "Pool", POOL)
+        heard += Heard.Words("harbor mall")
+        found = MALL.copy(targets = listOf(fromThePool))
+        show(listOf(TO_HARBOR))
+        swipeToTheRight()
+        tap(NEW_TARGET)
+        fixAt(POOL)
+        tap("bus")
+        assertEquals(fromThePool, dials.last())
+
+        // Ten minutes after the user chose it, the dial gives way: at the library the dial to the harbor opens.
+        onScreen(false)
+        compose.mainClock.advanceTimeBy(11 * 60_000L)
+        onScreen(true)
+        fixAt(LIBRARY)
+        assertEquals(TO_HARBOR, dials.last())
+    }
+
+    @Test
+    fun aSavedTargetIsSelectedLikeATargetOfTheBuild() {
+        val fromThePool = targetTo("Harbor Mall", "Pool", POOL)
+        store.write(listOf(fromThePool))
+        show(listOf(TO_HARBOR))
+        assertShown(NOTICE)
+
+        fixAt(POOL)
+        assertEquals(fromThePool, dials.last())
+        assertEquals(listOf(fromThePool), requested)
+    }
+
+    @Test
+    fun aLongPressOnASavedTargetAsksBeforeItIsRemoved() {
+        store.write(listOf(MALL_BY_FERRY))
+        fixes = emptyFlow()
+        show(listOf(TO_HARBOR))
+        assertShown("Harbor", "Harbor Mall")
+
+        longPress("Harbor Mall")
+        assertShown(REMOVE_QUESTION, "Harbor Mall", "Quay")
+        assertNotShown("Harbor")
+        assertNull(dials.last())
+        tap("Keep")
+        assertNotShown(REMOVE_QUESTION)
+        assertShown("Harbor", "Harbor Mall")
+
+        // A swipe to the right keeps the target as well.
+        longPress("Harbor Mall")
+        swipeToTheRight()
+        assertNotShown(REMOVE_QUESTION)
+        assertEquals(listOf(TO_HARBOR, MALL_BY_FERRY), targets.all)
+        assertEquals(listOf(MALL_BY_FERRY), store.read())
+
+        longPress("Harbor Mall")
+        tap("Remove")
+        assertNotShown(REMOVE_QUESTION, "Harbor Mall", "Quay")
+        assertShown("Harbor", NEW_TARGET)
+        assertEquals(listOf(TO_HARBOR), targets.all)
+        assertEquals(emptyList<Target>(), store.read())
+        assertEquals(emptyList<Target>(), requested)
+
+        // With one target left, its dial opens when the app comes back to the screen.
+        onScreen(false)
+        onScreen(true)
+        assertEquals(TO_HARBOR, dials.last())
     }
 }

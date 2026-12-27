@@ -7,4 +7,26 @@
     <string name="to_destination">to %1$s</string>
     <!-- Shown while the app waits for the watch's position to select the place. -->
     <string name="reading_position">Reading the position</string>
+    <!-- The chooser's last button.  It opens the setup of a target. -->
+    <string name="new_target">New target</string>
+    <!-- The setup's question for the destination.  The speech recognizer shows it. -->
+    <string name="where_to">Where to?</string>
+    <!-- The speech recognizer gave no words. -->
+    <string name="nothing_heard">Nothing heard</string>
+    <string name="no_recognizer">No speech input on this watch</string>
+    <!-- Above the words that the user said, while the server is asked. -->
+    <string name="looking_for">Looking for</string>
+    <!-- Above the words that the user said, when the server found no place or no way there. -->
+    <string name="nothing_found">Nothing found for</string>
+    <string name="no_position">No position</string>
+    <string name="no_position_detail">The setup needs the precise location.</string>
+    <string name="no_answer">No answer from the server</string>
+    <!-- Opens the speech recognizer again. -->
+    <string name="ask_again">Ask again</string>
+    <!-- Asks the server again with the same words. -->
+    <string name="try_again">Try again</string>
+    <!-- Above the destination and the stop of a target that the user pressed long in the chooser. -->
+    <string name="remove_question">Remove this target?</string>
+    <string name="remove">Remove</string>
+    <string name="keep">Keep</string>
 </resources>

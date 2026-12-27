@@ -1,0 +1,96 @@
+package com.bonsai.departsync
+
+import android.util.AtomicFile
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.io.File
+import java.io.IOException
+
+/**
+ * The targets that the user set up on the watch, kept in [file] in the form
+ * of a targets file.
+ */
+class SavedTargets(file: File) {
+    // A write replaces the file in one step, so a write that is cut short leaves the old list.
+    private val file = AtomicFile(file)
+
+    /**
+     * The saved targets; none without the file.  A file that cannot be read
+     * counts as none, so that the app still starts; the next write replaces
+     * it.
+     */
+    fun read(): List<Target> = try {
+        if (file.baseFile.exists()) targetsFromJson(file.readFully().decodeToString()).orEmpty() else emptyList()
+    } catch (e: IOException) {
+        unreadable(e)
+    } catch (e: IllegalArgumentException) {
+        unreadable(e)
+    }
+
+    private fun unreadable(e: Exception): List<Target> {
+        // The cause's text can quote the file, and so a stop: it stays out of the log.
+        Log.w(LOG_TAG, "the saved targets cannot be read: ${e.javaClass.simpleName}")
+        return emptyList()
+    }
+
+    /**
+     * Replaces the saved targets by [targets].  Throws an IOException when
+     * the new file cannot be made or written.  Android's AtomicFile reports
+     * no failure of the last step, which puts the new file in the place of
+     * the old one; the old list then stays.
+     */
+    fun write(targets: List<Target>) {
+        if (targets.isEmpty()) {
+            file.delete()
+            return
+        }
+        val stream = file.startWrite()
+        try {
+            stream.write(targetsToJson(targets).toByteArray())
+            file.finishWrite(stream)
+        } catch (e: IOException) {
+            file.failWrite(stream)
+            throw e
+        }
+    }
+}
+
+/**
+ * The app's targets: [built], which the app was built with, and then those
+ * that the user set up on the watch, which [store] keeps.  The app's screen
+ * follows a change of the list.
+ */
+class TargetList(private val built: List<Target>, private val store: SavedTargets) {
+    private var saved by mutableStateOf(store.read())
+
+    /**
+     * All targets.  A saved target takes the place of a build target that is
+     * the same entry, so that a stop does not list one destination twice.
+     */
+    val all: List<Target>
+        get() = built.filter { one -> saved.none { it.isSameEntryAs(one) } } + saved
+
+    /** The user set up [target] on the watch, so the user can remove it there. */
+    fun isSaved(target: Target): Boolean = target in saved
+
+    /** Saves [target].  It takes the place of a saved target that is the same entry. */
+    fun save(target: Target) = replaceSaved(saved.filterNot { it.isSameEntryAs(target) } + target)
+
+    /** Removes the saved target [target]. */
+    fun remove(target: Target) = replaceSaved(saved - target)
+
+    /**
+     * When the file cannot be written, the change holds until the app is
+     * closed: the user goes on with the list as the screen shows it.
+     */
+    private fun replaceSaved(targets: List<Target>) {
+        saved = targets
+        try {
+            store.write(targets)
+        } catch (e: IOException) {
+            Log.w(LOG_TAG, "the saved targets cannot be written", e)
+        }
+    }
+}

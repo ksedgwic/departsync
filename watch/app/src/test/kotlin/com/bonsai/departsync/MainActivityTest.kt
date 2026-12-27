@@ -143,7 +143,7 @@ class MainActivityTest {
 
     @Test
     fun withSeveralTargetsItOpensNoDialByItselfAndIsNoOngoingActivity() {
-        app.targets = FOUR_TARGETS
+        app.builtTargets = FOUR_TARGETS
         shadowOf(app).grantPermissions(PRECISE, APPROXIMATE, NOTIFICATIONS)
         val controller = start()
 

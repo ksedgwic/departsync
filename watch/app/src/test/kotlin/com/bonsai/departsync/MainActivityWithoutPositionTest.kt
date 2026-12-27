@@ -26,7 +26,7 @@ class MainActivityWithoutPositionTest {
     @get:Rule(order = 0)
     val severalTargetsAndOnlyTheApproximateLocation = object : ExternalResource() {
         override fun before() {
-            app.targets = FOUR_TARGETS
+            app.builtTargets = FOUR_TARGETS
             shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
     }

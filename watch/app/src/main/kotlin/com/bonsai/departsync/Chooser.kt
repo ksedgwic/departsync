@@ -1,7 +1,7 @@
 package com.bonsai.departsync
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -33,10 +34,10 @@ import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import com.bonsai.departsync.dial.Line
 
 private val BUTTON_GREY = Color(0xFF2B2B2B)
-private val WORD_GREY = Color(0xFFBDBDBD)
+internal val WORD_GREY = Color(0xFFBDBDBD)
 
-private val STOP_STYLE = TextStyle(color = WORD_GREY, fontSize = 12.sp)
-private val DESTINATION_STYLE = TextStyle(color = Color.White, fontSize = 15.sp)
+internal val STOP_STYLE = TextStyle(color = WORD_GREY, fontSize = 12.sp)
+internal val DESTINATION_STYLE = TextStyle(color = Color.White, fontSize = 15.sp)
 private val LINE_NAME_STYLE = TextStyle(color = Color.Black, fontSize = 9.sp, fontWeight = FontWeight.Bold)
 
 /** The targets of one stop, as the chooser lists them under the stop's name. */
@@ -67,10 +68,20 @@ fun rememberChooserList(targets: List<Target>): ScalingLazyListState = key(targe
  * The chooser: each stop's name, and under it a button for each of its
  * targets with the destination and the lines.  The stops are in the order of
  * [targets].  [onChoose] gets the target of the button that the user taps.
- * [list] is from [rememberChooserList].
+ * A long press on the button of a target that [canRemove] accepts gives the
+ * target to [onRemove].  The last button is for a new target, and a tap on
+ * it calls [onNew].  [list] is from [rememberChooserList].
  */
 @Composable
-fun Chooser(targets: List<Target>, list: ScalingLazyListState, onChoose: (Target) -> Unit, modifier: Modifier = Modifier) {
+fun Chooser(
+    targets: List<Target>,
+    list: ScalingLazyListState,
+    onChoose: (Target) -> Unit,
+    onNew: () -> Unit,
+    canRemove: (Target) -> Boolean,
+    onRemove: (Target) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     ScalingLazyColumn(
         modifier = modifier.fillMaxSize().background(Color.Black),
         state = list,
@@ -82,29 +93,55 @@ fun Chooser(targets: List<Target>, list: ScalingLazyListState, onChoose: (Target
         for (group in groupedByStop(targets)) {
             item { BasicText(group.stop, style = STOP_STYLE, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             for (target in group.targets) {
-                item { TargetButton(target) { onChoose(target) } }
+                item {
+                    TargetButton(
+                        target.destination,
+                        target.lines.values,
+                        onClick = { onChoose(target) },
+                        onLongClick = if (canRemove(target)) ({ onRemove(target) }) else null,
+                    )
+                }
             }
         }
+        item { WordButton(stringResource(R.string.new_target), onNew) }
     }
 }
 
+/** A button for a target: [word] and under it [lines].  The chooser writes the target's destination as the word. */
 @Composable
-private fun TargetButton(target: Target, onClick: () -> Unit) {
+internal fun TargetButton(word: String, lines: Collection<Line>, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 42.dp)
             .clip(CircleShape)
             .background(BUTTON_GREY)
-            .clickable(role = Role.Button, onClick = onClick)
+            .combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BasicText(target.destination, style = DESTINATION_STYLE, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BasicText(word, style = DESTINATION_STYLE, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (line in target.lines.values) LineBadge(line)
+            for (line in lines) LineBadge(line)
         }
+    }
+}
+
+/** A button with [word] alone, for what is not a target. */
+@Composable
+internal fun WordButton(word: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 36.dp)
+            .clip(CircleShape)
+            .background(BUTTON_GREY)
+            .combinedClickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(word, style = STOP_STYLE.copy(fontSize = 14.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
