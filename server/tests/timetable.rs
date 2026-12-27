@@ -285,6 +285,98 @@ fn the_nearest_of_several_stops_of_a_line_is_taken() {
 }
 
 #[test]
+fn the_lines_from_a_stop_are_those_that_go_on_to_one_of_the_places() {
+    let timetable = read(&ac_transit());
+    let lines_from = |stop: &str, ends: &[Place]| -> Vec<String> {
+        let lines = timetable.lines_from(stop, ends);
+        lines.iter().map(|line| line.id.clone()).collect()
+    };
+    let broadway_at_3rd = place(37.796891, -122.275956);
+
+    // Line 12 toward the south calls at 19th Street, at 17th Street and
+    // then at Broadway & 3rd St.  Line 72 joins it at 17th Street.
+    assert_eq!(lines_from("54700", &[broadway_at_3rd]), ["12"]);
+    assert_eq!(lines_from("50958", &[broadway_at_3rd]), ["12", "72"]);
+    // Only line 12 goes on to Alice St & 2nd St.
+    assert_eq!(lines_from("50958", &[alice_at_2nd()]), ["12"]);
+    // Toward the north both lines call at stop 53335 after Broadway & 3rd
+    // St, not before it.  Line 12 goes on to Grand Av & Webster St.
+    assert!(lines_from("53335", &[broadway_at_3rd]).is_empty());
+    assert_eq!(
+        lines_from("53335", &[broadway_at_3rd, grand_at_webster()]),
+        ["12"]
+    );
+    // A stop is not after itself, and the last stop of a trip toward the
+    // south has none after it.
+    assert!(lines_from("50958", &[broadway_at_17th()]).is_empty());
+    assert!(lines_from("50292", &[alice_at_2nd()]).is_empty());
+    // A stop that the timetable does not have, and no place at all.
+    assert!(lines_from("1", &[broadway_at_3rd]).is_empty());
+    assert!(lines_from("50958", &[]).is_empty());
+}
+
+#[test]
+fn a_call_at_which_riders_cannot_get_on_or_off_is_no_start_and_no_end_of_a_ride() {
+    // Line 72 toward the south takes no riders on at Broadway & 17th St
+    // and at its last stop, and it sets none down at its first stop and at
+    // Broadway & 12th St.  At Broadway & 3rd St both are to be arranged.
+    // The first rows of line 12 leave the two columns empty.
+    let files = ac_transit().with(
+        "stop_times.txt",
+        "trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type\n\
+         12-south,09:00:00,09:00:00,53353,10,,\n\
+         12-south,09:01:00,09:01:00,54700,20,,\n\
+         12-south,09:02:00,09:02:00,50958,30,0,0\n\
+         12-south,09:04:00,09:04:00,55222,40,0,0\n\
+         12-south,09:08:00,09:08:00,57080,50,0,0\n\
+         12-south,09:12:00,09:12:00,50292,60,0,0\n\
+         72-south,09:00:00,09:00:00,59567,1,0,1\n\
+         72-south,09:03:00,09:03:00,50958,2,1,0\n\
+         72-south,09:05:00,09:05:00,55222,3,0,1\n\
+         72-south,09:09:00,09:09:00,57080,4,2,3\n\
+         72-south,09:11:00,09:11:00,51632,5,1,0\n",
+    );
+    let timetable = read(&files);
+    let lines_from = |stop: &str, end: Place| -> Vec<String> {
+        let lines = timetable.lines_from(stop, &[end]);
+        lines.iter().map(|line| line.id.clone()).collect()
+    };
+    let first_of_72 = place(37.81001, -122.272771);
+    let broadway_at_12th = place(37.802652, -122.2724);
+    let broadway_at_3rd = place(37.796891, -122.275956);
+
+    // No rider gets on line 72 at Broadway & 17th St.
+    assert_eq!(lines_from("50958", broadway_at_3rd), ["12"]);
+    assert_eq!(
+        boarding_stop(&timetable, "72", broadway_at_17th(), broadway_at_3rd),
+        None
+    );
+    // No rider gets off it at Broadway & 12th St.
+    assert!(lines_from("59567", broadway_at_12th).is_empty());
+    assert_eq!(
+        boarding_stop(&timetable, "72", first_of_72, broadway_at_12th),
+        None
+    );
+    // A call that is to be arranged is a call.  Of the stops of line 72
+    // this place is within reach of Broadway & 3rd St alone.
+    let east_of_3rd = place(37.796891, -122.2735);
+    assert!(metres_between(east_of_3rd, washington_at_2nd()) > 300.0);
+    assert_eq!(lines_from("59567", east_of_3rd), ["72"]);
+    assert_eq!(lines_from("55222", broadway_at_3rd), ["12", "72"]);
+    assert_eq!(lines_from("57080", washington_at_2nd()), ["72"]);
+    assert_eq!(
+        boarding_stop(&timetable, "72", first_of_72, broadway_at_3rd).as_deref(),
+        Some("59567")
+    );
+    // So is a call without a value.
+    assert_eq!(lines_from("54700", broadway_at_3rd), ["12"]);
+    assert_eq!(
+        boarding_stop(&timetable, "12", broadway_at_17th(), broadway_at_3rd).as_deref(),
+        Some("50958")
+    );
+}
+
+#[test]
 fn a_place_far_from_every_stop_of_the_line_has_no_stop() {
     let timetable = read(&ac_transit());
 

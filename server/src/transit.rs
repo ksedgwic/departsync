@@ -44,6 +44,10 @@ pub struct Ride {
     /// The station's entrance, when the walk to the stop ends with a way
     /// through a station.
     pub entrance: Option<Entrance>,
+    /// The time on foot at the end of the way, from its last stop to the
+    /// destination.  `None` when the service gives a step there without a
+    /// time that can be read.
+    pub seconds_from_last_stop: Option<u32>,
 }
 
 /// Where the walk on the street ends at a station.
@@ -231,7 +235,20 @@ fn seconds(duration: &str) -> Option<u32> {
 fn first_ride(route: Route) -> Result<Option<Ride>, TransitError> {
     // The step before the ride, when it is a walk.
     let mut walk_before: Option<Step> = None;
+    let mut first: Option<Ride> = None;
     for step in route.legs.into_iter().flat_map(|leg| leg.steps) {
+        if let Some(ride) = &mut first {
+            // A later ride begins the count again: the walk to it is a
+            // change, not the end of the way.
+            ride.seconds_from_last_stop = if step.transit_details.is_some() {
+                Some(0)
+            } else {
+                ride.seconds_from_last_stop
+                    .zip(seconds(&step.static_duration))
+                    .map(|(sum, step)| sum.saturating_add(step))
+            };
+            continue;
+        }
         let Some(details) = step.transit_details else {
             walk_before = (step.travel_mode == "WALK").then_some(step);
             continue;
@@ -247,7 +264,7 @@ fn first_ride(route: Route) -> Result<Option<Ride>, TransitError> {
         // "Take entrance B4".  It begins at the entrance and takes the time
         // to the platform.  The walk to a stop on the street has no such
         // step; it can name a street with the word in it.
-        let entrance = walk_before.and_then(|walk| {
+        let entrance = walk_before.take().and_then(|walk| {
             let instruction = walk.navigation_instruction?.instructions;
             let place = walk.start_location?.lat_lng;
             let instruction = instruction.trim_start().to_ascii_lowercase();
@@ -262,7 +279,7 @@ fn first_ride(route: Route) -> Result<Option<Ride>, TransitError> {
             })
         });
         let line = details.transit_line;
-        return Ok(Some(Ride {
+        first = Some(Ride {
             agency: line
                 .agencies
                 .into_iter()
@@ -279,9 +296,10 @@ fn first_ride(route: Route) -> Result<Option<Ride>, TransitError> {
             from,
             to,
             entrance,
-        }));
+            seconds_from_last_stop: Some(0),
+        });
     }
-    Ok(None)
+    Ok(first)
 }
 
 impl TransitSource {

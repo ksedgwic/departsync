@@ -57,6 +57,27 @@ const ENTRANCE_AS_GIVEN: (f64, f64) = (37.808983, -122.26785999999998);
 /// The stop of the lines 12 and 72 toward the south at Broadway & 17th St.
 const STOP_50958: (f64, f64) = (37.806323, -122.270078);
 
+/// The stop before it on line 12, at Broadway & 19th St.  Line 72 does not
+/// call there.
+const STOP_54700: (f64, f64) = (37.807922, -122.269089);
+
+/// The first stop of line 72 toward the south, at Thomas L Berkley Way & San
+/// Pablo Av.  Line 12 does not call there.
+const STOP_59567: (f64, f64) = (37.81001, -122.272771);
+
+/// The stop of both lines toward the north at Broadway & 17th St, across
+/// the street from stop 50958.
+const STOP_53335: (f64, f64) = (37.806506, -122.26971);
+
+/// The stops of both lines toward the south at Broadway & 12th St and at
+/// Broadway & 3rd St.
+const STOP_55222: (f64, f64) = (37.802652, -122.2724);
+const STOP_57080: (f64, f64) = (37.796891, -122.275956);
+
+/// The last stop of line 12 toward the south, at Alice St & 2nd St.  Line 72
+/// does not come near it.
+const STOP_50292: (f64, f64) = (37.79442, -122.271546);
+
 /// The request bodies that reached a stand-in.
 type Asked = Arc<Mutex<Vec<Value>>>;
 
@@ -261,6 +282,21 @@ fn ways_to_richmond() -> Value {
     ]})
 }
 
+/// Two ways by bus from Broadway & 17th St: line 12 to Alice St & 2nd St
+/// with a walk of 110 seconds at the end, and line 72 to Broadway & 12th St
+/// with the steps `after` at the end.
+fn two_bus_ways(after: &[Value]) -> Value {
+    let mut second = vec![bus_ride("72", None, STOP_50958, STOP_55222)];
+    second.extend_from_slice(after);
+    json!({"routes": [
+        route(&[
+            bus_ride("12", None, STOP_50958, STOP_50292),
+            walk_step("Walk to the destination", "110s", STOP_50292),
+        ]),
+        route(&second),
+    ]})
+}
+
 /// Stands in for the routing service.  It refuses a request without the
 /// key or without the field mask.  The destination chooses the answer: the
 /// place of Jack London Square and the place of Richmond have the ways
@@ -273,7 +309,20 @@ fn ways_to_richmond() -> Value {
 /// line that has only a long name, 12 two lines with colours that are no
 /// colours, 13 a walk along a street with `Entrance` in its name, 14 an
 /// entrance that is more than an hour from the platform, 15 one that is an
-/// hour from it.
+/// hour from it, 16 line 12 from Broadway & 17th St to its last stop and
+/// line 72 from its first stop to Broadway & 3rd St, 17 line 12 toward the
+/// north and line 72 toward the south from the two sides of Broadway at
+/// 17th St.  18 to 23 are the two bus ways above, with this at the end of
+/// the way on line 72: 18 a walk of 531 seconds, 19 one of 530 seconds, 20
+/// two walks of 531 seconds together, 21 a walk whose time cannot be read,
+/// 22 a walk of 900 seconds to line 12 and one of 110 seconds after it.  23
+/// has walks of 600 and 1000 seconds after the two lines, and a third way
+/// of an agency without a timetable that ends at the destination.  24 is
+/// one way, on line 72 from Broadway & 17th St to Broadway & 3rd St.  25
+/// has line 12 from Broadway & 19th St with a walk of 500 seconds at the
+/// end, and line 72 from its first stop with a walk whose time cannot be
+/// read.  26 is the two bus ways with this after line 72: a walk whose time
+/// cannot be read, line 12 and a walk of 531 seconds.
 async fn routing_service(
     State(asked): State<Asked>,
     headers: HeaderMap,
@@ -342,6 +391,60 @@ async fn routing_service(
         Some(15.0) => one_way(&[
             walk_step("Take entrance B4", "3600s", ENTRANCE),
             to_richmond("Orange-N"),
+        ]),
+        Some(16.0) => json!({"routes": [
+            route(&[bus_ride("12", None, STOP_50958, STOP_50292)]),
+            route(&[bus_ride("72", None, STOP_59567, STOP_57080)]),
+        ]}),
+        Some(17.0) => json!({"routes": [
+            route(&[bus_ride("12", None, STOP_53335, (37.811111, -122.265079))]),
+            route(&[bus_ride("72", None, STOP_50958, STOP_57080)]),
+        ]}),
+        Some(18.0) => two_bus_ways(&[walk_step("Walk to the destination", "531s", STOP_55222)]),
+        Some(19.0) => two_bus_ways(&[walk_step("Walk to the destination", "530s", STOP_55222)]),
+        Some(20.0) => two_bus_ways(&[
+            walk_step("Walk south on Broadway", "300s", STOP_55222),
+            walk_step("Turn right to the destination", "231s", STOP_57080),
+        ]),
+        Some(21.0) => two_bus_ways(&[walk_step("Walk to the destination", "soon", STOP_55222)]),
+        Some(22.0) => two_bus_ways(&[
+            walk_step("Walk to Broadway & 12th St", "900s", STOP_55222),
+            bus_ride("12", None, STOP_55222, STOP_50292),
+            walk_step("Walk to the destination", "110s", STOP_50292),
+        ]),
+        Some(23.0) => json!({"routes": [
+            route(&[
+                bus_ride("12", None, STOP_50958, STOP_50292),
+                walk_step("Walk to the destination", "600s", STOP_50292),
+            ]),
+            route(&[
+                bus_ride("72", None, STOP_50958, STOP_55222),
+                walk_step("Walk to the destination", "1000s", STOP_55222),
+            ]),
+            route(&[ride_step(
+                "A Shuttle Company",
+                "Shuttle",
+                None,
+                "BUS",
+                STOP_50958,
+                JACK_LONDON,
+            )]),
+        ]}),
+        Some(24.0) => one_way(&[bus_ride("72", Some("#249870"), STOP_50958, STOP_57080)]),
+        Some(25.0) => json!({"routes": [
+            route(&[
+                bus_ride("12", None, STOP_54700, STOP_50292),
+                walk_step("Walk to the destination", "500s", STOP_50292),
+            ]),
+            route(&[
+                bus_ride("72", None, STOP_59567, STOP_55222),
+                walk_step("Walk to the destination", "soon", STOP_55222),
+            ]),
+        ]}),
+        Some(26.0) => two_bus_ways(&[
+            walk_step("Walk to Broadway & 12th St", "soon", STOP_55222),
+            bus_ride("12", None, STOP_55222, STOP_50292),
+            walk_step("Walk to the destination", "531s", STOP_50292),
         ]),
         Some(latitude) if latitude == RICHMOND.0 => ways_to_richmond(),
         _ => ways_to_jack_london(),
@@ -550,7 +653,13 @@ async fn makes_a_target_for_each_stop_that_a_way_starts_at() {
                     "destination": "Jack London Square",
                     "agency": "BA",
                     "stopId": "900202",
-                    "lines": {"Orange-S": {"colour": "#ff9933"}},
+                    // Each train toward the south goes on from the platform
+                    // to 12th Street.
+                    "lines": {
+                        "Orange-S": {"colour": "#ff9933"},
+                        "Red-S": {"colour": "#ff0000"},
+                        "Yellow-S": {"colour": "#ffff33"},
+                    },
                     "entrance": {"latitude": ENTRANCE.0, "longitude": ENTRANCE.1},
                     "secondsToPlatform": 130,
                 },
@@ -618,6 +727,149 @@ async fn lines_from_one_platform_are_one_target_with_the_first_entrance() {
     assert_eq!(text.matches("\"Orange-N\":").count(), 1, "{text}");
     // The entrance has six decimals.
     assert!(text.contains("\"longitude\":-122.26786}"), "{text}");
+}
+
+/// The line ids of the answer's target number `target`, sorted.  A JSON
+/// value does not keep the order of the lines.
+fn line_ids(answer: &Value, target: usize) -> Vec<&str> {
+    let lines = answer["targets"][target]["lines"].as_object().unwrap();
+    let mut ids: Vec<&str> = lines.keys().map(String::as_str).collect();
+    ids.sort_unstable();
+    ids
+}
+
+#[tokio::test]
+async fn a_target_holds_the_lines_of_the_timetable_that_go_on_to_the_end_of_a_ride() {
+    let started = start().await;
+    let (status, text) = post_text(started.server, request_to(24.0).to_string()).await;
+    let answer: Value = serde_json::from_str(&text).unwrap();
+
+    // The routing service names line 72 alone.  Line 12 calls at the stop
+    // as well and goes on to Broadway & 3rd St, where the ride ends.  Its
+    // colour is the timetable's.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        answer["targets"],
+        json!([{
+            "stop": ["Broadway", "& 17th St"],
+            "via": "bus",
+            "destination": "Work",
+            "agency": "AC",
+            "stopId": "50958",
+            "lines": {
+                "72": {"colour": "#249870", "name": "72"},
+                "12": {"colour": "#2b589c", "name": "12"},
+            },
+            "entrance": {"latitude": STOP_50958.0, "longitude": STOP_50958.1},
+            "secondsToPlatform": 0,
+        }])
+    );
+    // The line of the ride comes first.
+    let line_72 = text.find("\"72\":").unwrap();
+    let line_12 = text.find("\"12\":").unwrap();
+    assert!(line_72 < line_12, "{text}");
+}
+
+#[tokio::test]
+async fn a_line_of_the_ways_is_kept_at_each_stop_from_which_it_goes_on() {
+    let started = start().await;
+    let (status, text) = post_text(started.server, request_to(16.0).to_string()).await;
+    let answer: Value = serde_json::from_str(&text).unwrap();
+
+    // The routing service starts line 72 at its first stop.  The line
+    // calls at 17th Street as well, where the ride on line 12 starts.  It
+    // does not go on to the place where that ride ends, and it is kept
+    // there for the end of its own ride.  Line 12 does not call at the
+    // first stop of line 72.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"].as_array().unwrap().len(), 2, "{answer}");
+    assert_eq!(answer["targets"][0]["stopId"], "50958");
+    assert_eq!(line_ids(&answer, 0), ["12", "72"]);
+    assert_eq!(answer["targets"][1]["stopId"], "59567");
+    assert_eq!(line_ids(&answer, 1), ["72"]);
+}
+
+#[tokio::test]
+async fn a_line_is_not_kept_at_a_stop_that_it_calls_at_after_the_end_of_the_ride() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_to(17.0)).await;
+
+    // Line 12 starts toward the north and line 72 toward the south, on the
+    // two sides of Broadway.  Toward the south line 12 goes on to Broadway &
+    // 3rd St, where the ride on line 72 ends.  Toward the north line 72
+    // calls at stop 53335 after Broadway & 3rd St, not before it.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"].as_array().unwrap().len(), 2, "{answer}");
+    assert_eq!(answer["targets"][0]["stopId"], "53335");
+    assert_eq!(line_ids(&answer, 0), ["12"]);
+    assert_eq!(answer["targets"][1]["stopId"], "50958");
+    assert_eq!(line_ids(&answer, 1), ["12", "72"]);
+}
+
+#[tokio::test]
+async fn a_line_whose_way_ends_with_a_much_longer_walk_is_left_out() {
+    let started = start().await;
+
+    // The way on line 12 ends with a walk of 110 seconds.  The way on line
+    // 72 may end with one of 420 seconds more.  Two steps on foot count
+    // together.  Line 72 does not go on to the end of the ride on line 12,
+    // so the timetable does not bring it back.
+    for (to, lines) in [
+        (18.0, vec!["12"]),
+        (19.0, vec!["12", "72"]),
+        (20.0, vec!["12"]),
+    ] {
+        let (status, answer) = post_setup(started.server, request_to(to)).await;
+        assert_eq!(status, StatusCode::OK, "{to}");
+        assert_eq!(answer["targets"].as_array().unwrap().len(), 1, "{to}");
+        assert_eq!(line_ids(&answer, 0), lines, "{to}");
+    }
+}
+
+#[tokio::test]
+async fn a_walk_of_unknown_length_leaves_no_line_out() {
+    let started = start().await;
+
+    let (status, answer) = post_setup(started.server, request_to(21.0)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(line_ids(&answer, 0), ["12", "72"]);
+
+    // An unknown walk is not a walk of no time: the way that ends with a
+    // walk of 500 seconds keeps its target.
+    let (status, answer) = post_setup(started.server, request_to(25.0)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"].as_array().unwrap().len(), 2, "{answer}");
+    assert_eq!(answer["targets"][0]["stopId"], "54700");
+    assert_eq!(answer["targets"][1]["stopId"], "59567");
+}
+
+#[tokio::test]
+async fn the_walk_to_a_change_is_not_the_walk_at_the_end() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_to(22.0)).await;
+
+    // The way that starts on line 72 has a walk of 900 seconds to its
+    // second ride, and it ends with one of 110 seconds.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(line_ids(&answer, 0), ["12", "72"]);
+
+    // The second ride begins the count also after a walk whose time cannot
+    // be read: the walk of 531 seconds at the end is known, and it is too
+    // long.
+    let (status, answer) = post_setup(started.server, request_to(26.0)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(line_ids(&answer, 0), ["12"]);
+}
+
+#[tokio::test]
+async fn the_shortest_walk_is_that_of_a_way_with_a_timetable() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_to(23.0)).await;
+
+    // The way without a timetable ends at the destination.  The walks of
+    // 600 and 1000 seconds are compared with each other, not with it.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(line_ids(&answer, 0), ["12", "72"]);
 }
 
 #[tokio::test]
@@ -781,9 +1033,13 @@ async fn a_line_without_a_short_name_is_looked_up_by_its_long_name() {
 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(answer["targets"][0]["stopId"], "900201");
+    // The Red line goes on from the platform to Richmond as well.
     assert_eq!(
         answer["targets"][0]["lines"],
-        json!({"Orange-N": {"colour": "#ff9933"}})
+        json!({
+            "Orange-N": {"colour": "#ff9933"},
+            "Red-N": {"colour": "#ff0000"},
+        })
     );
 }
 
@@ -1212,6 +1468,235 @@ fn a_stop_name_is_put_on_one_or_two_rows() {
 }
 
 #[test]
+fn a_line_of_one_agency_is_not_taken_for_the_line_of_another_with_the_same_id() {
+    // A second agency whose timetable has the same stops and the same line
+    // ids, with a colour of its own for line 12.
+    let other_files = ac_transit()
+        .with(
+            "agency.txt",
+            "agency_id,agency_name,agency_url,agency_timezone\n\
+             OT,Other Transit,https://other.example/,America/Los_Angeles\n",
+        )
+        .with(
+            "routes.txt",
+            "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n\
+             12,OT,12,,3,FF0000\n\
+             72,OT,72,,3,\n",
+        );
+    let other = Timetable::from_zip(&other_files.zip()).unwrap();
+    let ac = Timetable::from_zip(&ac_transit().zip()).unwrap();
+    let ride = |agency: &str, line: &str, colour: &str, to: (f64, f64)| Ride {
+        agency: agency.to_string(),
+        line: line.to_string(),
+        colour: Some(colour.to_string()),
+        vehicle: "BUS".to_string(),
+        from: place(STOP_50958),
+        to: place(to),
+        entrance: None,
+        seconds_from_last_stop: Some(0),
+    };
+    let agencies = [
+        Agency {
+            code: "OT",
+            via: None,
+            timetable: &other,
+        },
+        Agency {
+            code: "AC",
+            via: None,
+            timetable: &ac,
+        },
+    ];
+    let rides = [
+        ride("Other Transit", "12", "#00ff00", STOP_50292),
+        ride("AC TRANSIT", "72", "#0000ff", STOP_57080),
+    ];
+    let targets = targets(&rides, &agencies, "Work");
+    let lines = |target: usize| -> Vec<(&str, &str)> {
+        let lines = targets[target].lines.iter();
+        lines
+            .map(|line| (line.id.as_str(), line.colour.as_str()))
+            .collect()
+    };
+
+    // Each ride gives its colour to the line of its own agency.  The
+    // other line has the colour of that agency's timetable, or none.
+    assert_eq!(targets.len(), 2);
+    assert_eq!(targets[0].agency, "OT");
+    assert_eq!(lines(0), [("12", "#00ff00"), ("72", "#9e9e9e")]);
+    // The ride of this agency is on line 72.  Its line 12 comes after it.
+    assert_eq!(targets[1].agency, "AC");
+    assert_eq!(lines(1), [("72", "#0000ff"), ("12", "#2b589c")]);
+}
+
+/// A ride by bus on `line` that ends with a walk of `walk` seconds.
+fn bus(line: &str, colour: Option<&str>, from: (f64, f64), to: (f64, f64), walk: u32) -> Ride {
+    Ride {
+        agency: "AC Transit".to_string(),
+        line: line.to_string(),
+        colour: colour.map(str::to_string),
+        vehicle: "BUS".to_string(),
+        from: place(from),
+        to: place(to),
+        entrance: None,
+        seconds_from_last_stop: Some(walk),
+    }
+}
+
+/// The targets for `rides` with the timetable `files` of AC Transit: the
+/// stop of each, and its lines with their colours in their order.
+fn bus_targets(files: &common::Files, rides: &[Ride]) -> Vec<(String, Vec<(String, String)>)> {
+    let timetable = Timetable::from_zip(&files.zip()).unwrap();
+    let agencies = [Agency {
+        code: "AC",
+        via: None,
+        timetable: &timetable,
+    }];
+    targets(rides, &agencies, "Work")
+        .into_iter()
+        .map(|target| {
+            let lines = target.lines.into_iter();
+            (
+                target.stop_id,
+                lines.map(|line| (line.id, line.colour)).collect(),
+            )
+        })
+        .collect()
+}
+
+fn line(id: &str, colour: &str) -> (String, String) {
+    (id.to_string(), colour.to_string())
+}
+
+#[test]
+fn a_ride_gives_its_line_the_colour_at_each_stop() {
+    // Line 12 starts at 19th Street and line 72 at 17th Street, where line
+    // 12 calls as well.
+    let rides = [
+        bus("12", Some("#87d2df"), STOP_54700, STOP_50292, 0),
+        bus("72", None, STOP_50958, STOP_57080, 0),
+    ];
+
+    assert_eq!(
+        bus_targets(&ac_transit(), &rides),
+        [
+            ("54700".to_string(), vec![line("12", "#87d2df")]),
+            (
+                "50958".to_string(),
+                vec![line("12", "#87d2df"), line("72", "#9e9e9e")]
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_line_that_the_timetable_brings_back_keeps_the_colour_of_its_way() {
+    let rides = |walk: u32| {
+        [
+            bus("72", Some("#249870"), STOP_50958, STOP_55222, walk),
+            bus("12", None, STOP_50958, STOP_57080, 0),
+        ]
+    };
+
+    // The way on line 72 is kept, and its line comes first.
+    assert_eq!(
+        bus_targets(&ac_transit(), &rides(420)),
+        [(
+            "50958".to_string(),
+            vec![line("72", "#249870"), line("12", "#2b589c")]
+        )]
+    );
+    // The way is left out for its walk.  Line 72 goes on to Broadway & 3rd
+    // St, where the ride on line 12 ends, so the timetable has it for the
+    // target.  It comes after the line of the ride.
+    assert_eq!(
+        bus_targets(&ac_transit(), &rides(421)),
+        [(
+            "50958".to_string(),
+            vec![line("12", "#2b589c"), line("72", "#249870")]
+        )]
+    );
+}
+
+#[test]
+fn a_stop_whose_only_way_is_left_out_is_no_target() {
+    let rides = |walk: u32| {
+        [
+            bus("12", None, STOP_54700, STOP_50292, 0),
+            bus("72", None, STOP_59567, STOP_55222, walk),
+        ]
+    };
+    let stops = |walk: u32| -> Vec<String> {
+        let targets = bus_targets(&ac_transit(), &rides(walk));
+        targets.into_iter().map(|(stop, _)| stop).collect()
+    };
+
+    assert_eq!(stops(420), ["54700", "59567"]);
+    assert_eq!(stops(421), ["54700"]);
+}
+
+#[test]
+fn a_colour_close_to_black_is_not_used() {
+    // The dial draws a line's box on black.
+    for (of_timetable, of_ride, expected) in [
+        ("000000", None, "#9e9e9e"),
+        ("3F3F3F", None, "#9e9e9e"),
+        ("3F3F40", None, "#3f3f40"),
+        ("003F40", None, "#003f40"),
+        ("400000", None, "#400000"),
+        // The colour of the ride comes first when it can be shown.
+        ("2B589C", Some("#87d2df"), "#87d2df"),
+        ("2B589C", Some("#101010"), "#2b589c"),
+        ("000000", Some("#101010"), "#9e9e9e"),
+    ] {
+        let routes = format!(
+            "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n\
+             12,AC,12,,3,{of_timetable}\n\
+             72,AC,72,,3,\n"
+        );
+        let files = ac_transit().with("routes.txt", &routes);
+        let rides = [bus("12", of_ride, STOP_50958, STOP_50292, 0)];
+
+        assert_eq!(
+            bus_targets(&files, &rides),
+            [("50958".to_string(), vec![line("12", expected)])],
+            "{of_timetable} {of_ride:?}"
+        );
+    }
+}
+
+#[test]
+fn the_lines_that_the_timetable_adds_are_in_its_order() {
+    let timetable = Timetable::from_zip(&bart().zip()).unwrap();
+    let agencies = [Agency {
+        code: "BA",
+        via: Some("BART"),
+        timetable: &timetable,
+    }];
+    let rides = [Ride {
+        agency: "Bay Area Rapid Transit".to_string(),
+        line: "Yellow-S".to_string(),
+        colour: None,
+        vehicle: "SUBWAY".to_string(),
+        from: place(STATION_19TH),
+        to: place((37.8035, -122.2716)),
+        entrance: None,
+        seconds_from_last_stop: Some(0),
+    }];
+    let targets = targets(&rides, &agencies, "Work");
+    let ids: Vec<&str> = targets[0]
+        .lines
+        .iter()
+        .map(|line| line.id.as_str())
+        .collect();
+
+    // The line of the ride, then the other lines toward 12th Street as
+    // `routes.txt` lists them.
+    assert_eq!(targets.len(), 1);
+    assert_eq!(ids, ["Yellow-S", "Orange-S", "Red-S"]);
+}
+
+#[test]
 fn the_word_for_the_transit_comes_from_the_setting_or_the_vehicle() {
     let timetable = Timetable::from_zip(&bart().zip()).unwrap();
     let ride = |vehicle: &str| Ride {
@@ -1222,6 +1707,7 @@ fn the_word_for_the_transit_comes_from_the_setting_or_the_vehicle() {
         from: place(STATION_19TH),
         to: place(RICHMOND),
         entrance: None,
+        seconds_from_last_stop: Some(0),
     };
     let via = |word: Option<&str>, vehicle: &str| {
         let agency = Agency {

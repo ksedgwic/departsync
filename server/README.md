@@ -257,16 +257,31 @@ The server makes the targets in these steps:
    origin's place, or from `from` without one, to the destination's
    place.  It asks for the ways that leave now, with alternatives.
 3. Of each way it takes the first ride: the agency, the line, and the
-   places where the user gets on and off.
+   places where the user gets on and off.  It also takes the time on
+   foot at the end of the way, from its last stop to the destination.
 4. It looks the ride up in the timetable of the agency.  The agency
    is found by its name.  The line is found by its short name, or by
    its long name when it has no short one.  The stop is
    one within 300 m of the place where the ride starts, from which a
    trip of the line goes on to a stop within 300 m of the place where
    the ride ends.  The order of a trip's stops tells the two sides of
-   a street apart, and the platforms of a station.
-5. Rides that start at the same stop become one target with several
-   lines.
+   a street apart, and the platforms of a station.  A call at which
+   the timetable lets no rider get on is not the start of a ride, and
+   one at which it lets none get off is not the end.
+5. It leaves out a ride when the walk at the end of its way is more
+   than 7 minutes longer than the shortest such walk among the rides
+   that step 4 found.  The Routes API also gives ways that leave a
+   line after a stop or two and go the rest on foot, and such a line
+   does not lead to the destination.  A walk whose time cannot be
+   read leaves no ride out.
+6. Each stop that one of the remaining rides starts at becomes one
+   target.  Its lines come from the timetable: each line that takes
+   riders on at the stop and sets them down at a later stop within
+   300 m of a place where one of these rides ends.
+   The Routes API names the lines of the ways that are best at the
+   time of the request, and each at one stop.  Another line of the
+   timetable serves the same ride at another time, and a line of the
+   ways can call at several stops near the user.
 
 The answer:
 
@@ -284,7 +299,10 @@ The answer:
       "destination": "Jack London Square",
       "agency": "AC",
       "stopId": "50958",
-      "lines": {"12": {"colour": "#87d2df", "name": "12"}},
+      "lines": {
+        "12": {"colour": "#87d2df", "name": "12"},
+        "72M": {"colour": "#2b589c", "name": "72M"}
+      },
       "entrance": {"latitude": 37.806323, "longitude": -122.270078},
       "secondsToPlatform": 0
     }
@@ -297,12 +315,12 @@ The answer:
 |---|---|
 | `origin` | Only with `origin` in the request: the place where the ways start, with `name`, `address` and `place` as for `destination`.  A client that sent `origin` can tell by this field that the server took it: a server without the field in its answer made the targets from `from`. |
 | `destination` | The place that the targets lead to.  `name` and `address` are the Places API's, in English.  With `to` in the request, `place` is `to`, `name` is the request's `destination` and `address` is empty. |
-| `targets` | One target for each stop that a way starts at, in the order of the Routes API's ways.  A target has the form in which the watch app keeps its targets. |
+| `targets` | One target for each stop that a ride of step 6 starts at, in the order of the Routes API's ways.  A target has the form in which the watch app keeps its targets. |
 | `stop` | The stop's name in the timetable, on one or two rows for the dial.  A note in brackets at the end of the name is left out. |
 | `via` | The word of `DEPARTSYNC_AGENCIES` for the agency.  Without one it is the kind of vehicle: `bus`, `train`, `light rail`, `ferry`, `cable car` or `transit`. |
 | `destination` (of a target) | The `name` of the place. |
 | `agency`, `stopId` | The agency's code and the stop's `stop_id`, as the departures call takes them. |
-| `lines` | The lines to keep, each under its `route_id`, in the order of the ways.  `colour` is the Routes API's colour for the line, or else the timetable's, or else grey.  `name` is the line's name when it has at most 3 characters.  A longer name does not fit into the dial's box for a line, and the field is left out. |
+| `lines` | The lines to keep, each under its `route_id`: first the lines of the ways in their order, then the other lines in the order of the timetable.  A line can be in several targets.  `colour` is the Routes API's colour for the line when a way has the line, or else the timetable's, or else grey.  A colour in which red, green and blue are each below `40` of `ff` is passed over, because the dial draws a line's box on black.  `name` is the line's name when it has at most 3 characters.  A longer name does not fit into the dial's box for a line, and the field is left out. |
 | `entrance` | The place where the walk on the street ends.  The Routes API ends the walk to a station with a step that it words as `Take entrance` and the entrance's name.  When the last step on foot before the ride is such a step, `entrance` is the place where it starts.  Otherwise it is the stop. |
 | `secondsToPlatform` | The time of that step: from the entrance to the platform.  0 at a stop on the street.  A step of more than an hour is not taken as an entrance. |
 | `warnings` | The problems of the timetables that the targets come from, and of each agency that has no timetable, one sentence for each.  "Timetables" lists the sentences. |
@@ -313,7 +331,9 @@ Left out of the answer:
 - rides of an agency that is not in `DEPARTSYNC_AGENCIES`, or whose
   timetable has not been fetched,
 - rides for which the timetable has no line of that name or no stop
-  near enough.
+  near enough,
+- rides whose way ends with a walk that is more than 7 minutes longer
+  than the shortest one.
 
 The errors of this call have a JSON body with one field, `error`,
 that holds a sentence.
@@ -434,14 +454,28 @@ The answer:
   same places make two requests to the Routes API.  The same holds
   for the setup call and its requests.
 - The setup call asks for the ways that leave at the time of the
-  request.  A line that does not run then gets no target.
+  request.  A stop gets a target only when one of those ways starts
+  at it.
+- A target holds every line of the timetable that goes on from its
+  stop to the end of a ride, also a line that runs only at night or
+  on some days, and one that takes much longer to get there.  A ride
+  of a few stops in a city centre can bring ten lines and more.
+- The timetable's colour of a line need not be the line's own.  AC
+  Transit's timetable has one colour for each group of its lines, so
+  two lines of a target can have the same colour, and a line has
+  another colour when the Routes API names it.
 - The setup call takes the first place that the Places API gives for
   the words.  It offers no choice among several places.
 - When the search for the origin finds no place, the search for the
   destination has been made as well, because the two are made at the
   same time.
-- A target holds each line whose way starts at its stop, also a line
-  that takes the user only a part of the way.
+- A target holds a line whose way goes on with another line after a
+  change.  The walk to a change does not count as the walk at the end
+  of the way.
+- The limit of 7 minutes compares the ways with each other.  When
+  every way ends with a long walk, their lines are kept.  It looks at
+  the walk at the end alone: a way that takes less time and ends with
+  the longer walk is left out, and its stop gets no target.
 - A ride gets no target when the Routes API and the timetable differ
   in the agency's name, apart from case and punctuation, or in the
   line's name.

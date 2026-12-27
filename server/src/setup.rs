@@ -4,19 +4,30 @@
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
-use crate::timetable::Timetable;
+use crate::timetable::{Boarding, Timetable};
 use crate::transit::Ride;
 use crate::walk::Place;
 
 /// The colour of a line for which neither the routing service nor the
-/// timetable gives one.
+/// timetable gives one that the dial can show.
 const NO_COLOUR: &str = "#9e9e9e";
+
+/// A colour whose red, green and blue are all below this is not used.  The
+/// dial draws a line's box on black.  AC Transit's timetable gives each of
+/// its school lines the colour black.
+const MIN_COLOUR_PART: u8 = 0x40;
 
 /// The longest line name that the dial writes into a line's box.
 const MAX_BOX_NAME_CHARS: usize = 3;
 
 /// The longest stop name that stays on one row of the dial.
 const MAX_ROW_CHARS: usize = 14;
+
+/// How much longer than the shortest one the walk at the end of a way may
+/// be, in seconds.  The Routes API also gives ways that leave a line after
+/// a stop or two and go the rest on foot.  Such a line does not lead to the
+/// destination.
+const MAX_EXTRA_WALK_SECONDS: u32 = 420;
 
 /// A target in the form in which the watch app saves it: one stop, and the
 /// lines that take the user from it toward one destination.
@@ -32,7 +43,8 @@ pub struct Target {
     pub agency: String,
     /// The stop's id in the agency's feed.
     pub stop_id: String,
-    /// The lines, the routing service's first choice first.
+    /// The lines: first those of the routing service's ways, in the order
+    /// of the ways, then the others, in the order of the timetable.
     #[serde(serialize_with = "lines_by_id")]
     pub lines: Vec<TargetLine>,
     /// Where the walk on the street ends: the station's entrance, or the
@@ -153,67 +165,138 @@ pub fn stop_rows(name: &str) -> Vec<String> {
     }
 }
 
+/// Whether the dial can show a box in `colour`, which is `#rrggbb`.
+fn shows_on_black(colour: &str) -> bool {
+    [1, 3, 5].into_iter().any(|at| {
+        colour
+            .get(at..at + 2)
+            .and_then(|part| u8::from_str_radix(part, 16).ok())
+            .is_some_and(|part| part >= MIN_COLOUR_PART)
+    })
+}
+
+/// A ride whose agency has a timetable here, with the stop and the line
+/// that the timetable has for it.
+struct Found<'r, 't> {
+    ride: &'r Ride,
+    agency: Agency<'t>,
+    boarding: Boarding<'t>,
+}
+
 /// Makes the targets for the rides that a routing service found, the
 /// service's first choice first.
 ///
 /// Each ride is looked up in the timetable of its agency, which gives the
-/// stop and the line as the agency's feed names them.  Rides that start at
-/// the same stop become one target with several lines.  A ride is left out
+/// stop and the line as the agency's feed names them.  A ride is left out
 /// when its agency has no timetable here, or when the timetable has no stop
-/// for it.
+/// for it.  Of the others a ride is left out when the walk at the end of
+/// its way is more than `MAX_EXTRA_WALK_SECONDS` longer than the shortest
+/// such walk.
+///
+/// Each stop that one of the remaining rides starts at becomes one target.
+/// Its lines come from the timetable: each line that takes riders on at the
+/// stop and goes on to a place where one of these rides ends.  The routing
+/// service names the lines of the ways that are best at the time of the
+/// request, and each at one stop.  Another line of the timetable serves the
+/// same ride at another time, and a line of the ways can call at several
+/// stops near the user.
+///
+/// A line has the colour that the routing service gives it in any of the
+/// ways, also in one that was left out for its walk.  Without it the colour
+/// is the timetable's.
 pub fn targets(rides: &[Ride], agencies: &[Agency<'_>], destination: &str) -> Vec<Target> {
+    let found: Vec<Found<'_, '_>> = rides
+        .iter()
+        .filter_map(|ride| {
+            let agency = *agencies
+                .iter()
+                .find(|agency| agency.timetable.is_agency(&ride.agency))?;
+            let boarding = agency.timetable.boarding(&ride.line, ride.from, ride.to)?;
+            Some(Found {
+                ride,
+                agency,
+                boarding,
+            })
+        })
+        .collect();
+    let shortest_walk = found
+        .iter()
+        .filter_map(|way| way.ride.seconds_from_last_stop)
+        .min();
+    let longest_walk =
+        shortest_walk.map(|shortest| shortest.saturating_add(MAX_EXTRA_WALK_SECONDS));
+    let kept: Vec<&Found<'_, '_>> = found
+        .iter()
+        .filter(|way| {
+            // A walk of unknown length is not known to be too long.
+            way.ride
+                .seconds_from_last_stop
+                .zip(longest_walk)
+                .is_none_or(|(seconds, longest)| seconds <= longest)
+        })
+        .collect();
+
+    let ends: Vec<Place> = kept.iter().map(|way| way.ride.to).collect();
     let mut targets: Vec<Target> = Vec::new();
-    for ride in rides {
-        let Some(agency) = agencies
+    for first in &kept {
+        let agency = first.agency;
+        let stop = first.boarding.stop;
+        if targets
             .iter()
-            .find(|agency| agency.timetable.is_agency(&ride.agency))
-        else {
+            .any(|target| target.agency == agency.code && target.stop_id == stop.id)
+        {
             continue;
-        };
-        let Some(boarding) = agency.timetable.boarding(&ride.line, ride.from, ride.to) else {
-            continue;
-        };
-        let line = TargetLine {
-            id: boarding.line.id.clone(),
-            colour: ride
-                .colour
-                .clone()
-                .or_else(|| boarding.line.colour.clone())
-                .unwrap_or_else(|| NO_COLOUR.to_string()),
-            name: if boarding.line.name.chars().count() <= MAX_BOX_NAME_CHARS {
-                boarding.line.name.clone()
-            } else {
-                String::new()
-            },
-        };
-        let same_stop = targets
-            .iter_mut()
-            .find(|target| target.agency == agency.code && target.stop_id == boarding.stop.id);
-        match same_stop {
-            Some(target) => {
-                if !target.lines.iter().any(|known| known.id == line.id) {
-                    target.lines.push(line);
-                }
-            }
-            None => targets.push(Target {
-                stop: stop_rows(&boarding.stop.name),
-                via: agency
-                    .via
-                    .unwrap_or_else(|| vehicle_word(&ride.vehicle))
-                    .to_string(),
-                destination: destination.to_string(),
-                agency: agency.code.to_string(),
-                stop_id: boarding.stop.id.clone(),
-                lines: vec![line],
-                entrance: rounded(
-                    ride.entrance
-                        .map_or(boarding.stop.place, |entrance| entrance.place),
-                ),
-                seconds_to_platform: ride
-                    .entrance
-                    .map_or(0, |entrance| entrance.seconds_to_platform),
-            }),
         }
+        let from_stop = agency.timetable.lines_from(&stop.id, &ends);
+        // The lines of the rides come first, in the order of the ways.
+        let of_rides = kept
+            .iter()
+            .filter(|way| way.agency.code == agency.code)
+            .map(|way| way.boarding.line)
+            .filter(|line| from_stop.iter().any(|known| known.id == line.id));
+        let mut lines: Vec<TargetLine> = Vec::new();
+        for line in of_rides.chain(from_stop.iter().copied()) {
+            if lines.iter().any(|known| known.id == line.id) {
+                continue;
+            }
+            let colour = found
+                .iter()
+                .filter(|way| way.agency.code == agency.code && way.boarding.line.id == line.id)
+                .filter_map(|way| way.ride.colour.as_deref())
+                .chain(line.colour.as_deref())
+                .find(|colour| shows_on_black(colour))
+                .unwrap_or(NO_COLOUR);
+            lines.push(TargetLine {
+                id: line.id.clone(),
+                colour: colour.to_string(),
+                name: if line.name.chars().count() <= MAX_BOX_NAME_CHARS {
+                    line.name.clone()
+                } else {
+                    String::new()
+                },
+            });
+        }
+        targets.push(Target {
+            stop: stop_rows(&stop.name),
+            via: agency
+                .via
+                .unwrap_or_else(|| vehicle_word(&first.ride.vehicle))
+                .to_string(),
+            destination: destination.to_string(),
+            agency: agency.code.to_string(),
+            stop_id: stop.id.clone(),
+            lines,
+            entrance: rounded(
+                first
+                    .ride
+                    .entrance
+                    .map_or(stop.place, |entrance| entrance.place),
+            ),
+            seconds_to_platform: first
+                .ride
+                .entrance
+                .map_or(0, |entrance| entrance.seconds_to_platform),
+        });
     }
     targets
 }

@@ -43,9 +43,20 @@ pub struct Line {
     pub name: String,
     /// `route_color` as `#rrggbb`, when the timetable gives one.
     pub colour: Option<String>,
-    /// Each order of stops that a trip of the line calls at, as indexes of
-    /// the timetable's stops.
-    patterns: Vec<Vec<u32>>,
+    /// Each order of calls that a trip of the line makes.
+    patterns: Vec<Vec<Call>>,
+}
+
+/// One call of a trip at a stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct Call {
+    /// The stop, as an index of the timetable's stops.
+    stop: u32,
+    /// Whether riders may get on.  A line to another city often only sets
+    /// riders down at the stops on its way back.
+    board: bool,
+    /// Whether riders may get off.
+    alight: bool,
 }
 
 /// A day of the calendar.
@@ -385,12 +396,18 @@ impl Timetable {
                 trip_lines.push(line);
             },
         )?;
-        let mut calls: Vec<Vec<(u32, u32)>> = vec![Vec::new(); trip_lines.len()];
+        let mut calls: Vec<Vec<(u32, Call)>> = vec![Vec::new(); trip_lines.len()];
         read_required_table(
             archive,
             limit,
             "stop_times.txt",
-            &["trip_id", "stop_id", "stop_sequence"],
+            &[
+                "trip_id",
+                "stop_id",
+                "stop_sequence",
+                "pickup_type",
+                "drop_off_type",
+            ],
             |row| {
                 let Some(&trip) = trip_index.get(row.get(0).as_ref()) else {
                     return;
@@ -401,16 +418,24 @@ impl Timetable {
                 let Ok(sequence) = row.get(2).parse::<u32>() else {
                     return;
                 };
-                calls[trip].push((sequence, stop));
+                // 1 says that riders cannot get on, or off.  The other
+                // values are ways to arrange it, and a file may leave the
+                // columns out.
+                let call = Call {
+                    stop,
+                    board: row.get(3) != "1",
+                    alight: row.get(4) != "1",
+                };
+                calls[trip].push((sequence, call));
             },
         )?;
-        let mut patterns: Vec<HashSet<Vec<u32>>> = vec![HashSet::new(); lines.len()];
+        let mut patterns: Vec<HashSet<Vec<Call>>> = vec![HashSet::new(); lines.len()];
         for (trip, mut calls) in calls.into_iter().enumerate() {
             if calls.is_empty() {
                 continue;
             }
             calls.sort_unstable();
-            patterns[trip_lines[trip]].insert(calls.into_iter().map(|(_, stop)| stop).collect());
+            patterns[trip_lines[trip]].insert(calls.into_iter().map(|(_, call)| call).collect());
         }
         for (line, patterns) in lines.iter_mut().zip(patterns) {
             line.patterns = patterns.into_iter().collect();
@@ -529,11 +554,12 @@ impl Timetable {
     /// Finds where a ride on the line `line_name` starts, when a routing
     /// service says that it starts near `from` and ends near `to`.
     ///
-    /// The answer is a stop within `STOP_REACH_METRES` of `from` from which
-    /// a trip of the line goes on to a stop within that distance of `to`.
-    /// The order of the stops tells the two sides of a street apart, and
-    /// the two platforms of a station.  Of several such stops the one with
-    /// the smallest distances wins.
+    /// The answer is a stop within `STOP_REACH_METRES` of `from` at which a
+    /// trip of the line takes riders on and from which it goes on to a
+    /// stop within that distance of `to` where it sets riders down.  The
+    /// order of the stops tells the two sides of a street apart, and the
+    /// two platforms of a station.  Of several such stops the one with the
+    /// smallest distances wins.
     pub fn boarding(&self, line_name: &str, from: Place, to: Place) -> Option<Boarding<'_>> {
         let mut best: Option<(f64, Boarding<'_>)> = None;
         for line in self.lines.iter().filter(|line| line.name == line_name) {
@@ -541,18 +567,19 @@ impl Timetable {
                 // The nearest stop to `to` among the stops after each call.
                 let mut nearest_after = f64::INFINITY;
                 let mut alight_after = vec![f64::INFINITY; pattern.len()];
-                for (call, &stop) in pattern.iter().enumerate().rev() {
-                    alight_after[call] = nearest_after;
-                    let metres = metres_between(self.stops[stop as usize].place, to);
-                    if metres <= STOP_REACH_METRES {
+                for (n, call) in pattern.iter().enumerate().rev() {
+                    alight_after[n] = nearest_after;
+                    let metres = metres_between(self.stops[call.stop as usize].place, to);
+                    if call.alight && metres <= STOP_REACH_METRES {
                         nearest_after = nearest_after.min(metres);
                     }
                 }
-                for (call, &stop) in pattern.iter().enumerate() {
-                    let stop = &self.stops[stop as usize];
+                for (n, call) in pattern.iter().enumerate() {
+                    let stop = &self.stops[call.stop as usize];
                     let metres = metres_between(stop.place, from);
-                    let total = metres + alight_after[call];
-                    if metres <= STOP_REACH_METRES
+                    let total = metres + alight_after[n];
+                    if call.board
+                        && metres <= STOP_REACH_METRES
                         && total.is_finite()
                         && best.is_none_or(|(least, _)| total < least)
                     {
@@ -562,6 +589,36 @@ impl Timetable {
             }
         }
         best.map(|(_, boarding)| boarding)
+    }
+
+    /// The lines of which a trip takes riders on at the stop `stop_id` and
+    /// goes on to a stop within `STOP_REACH_METRES` of one of `ends` where
+    /// it sets riders down, in the order of the timetable.
+    pub fn lines_from(&self, stop_id: &str, ends: &[Place]) -> Vec<&Line> {
+        let Some(from) = self.stops.iter().position(|stop| stop.id == stop_id) else {
+            return Vec::new();
+        };
+        let near_an_end = |stop: u32| {
+            let place = self.stops[stop as usize].place;
+            ends.iter()
+                .any(|&end| metres_between(place, end) <= STOP_REACH_METRES)
+        };
+        let goes_on = |pattern: &Vec<Call>| {
+            // The first call at which riders may get on has every later
+            // call after it.
+            let first = pattern
+                .iter()
+                .position(|call| call.board && call.stop as usize == from);
+            first.is_some_and(|first| {
+                pattern[first + 1..]
+                    .iter()
+                    .any(|call| call.alight && near_an_end(call.stop))
+            })
+        };
+        self.lines
+            .iter()
+            .filter(|line| line.patterns.iter().any(goes_on))
+            .collect()
     }
 
     /// Counts the stops, lines and trips that `feed` names, and how many
