@@ -1,7 +1,8 @@
 # departsync server
 
-The server answers the watch app's requests.  It has two calls: the
-departures at one stop, and the walking time between two places.
+The server answers the watch app's requests.  It has four calls: the
+departures at one stop, the walking time between two places, the
+targets for a destination, and the state of its timetables.
 
 The watch's dial shows the next hour at one stop.  A transit agency's
 live feed holds every trip of the agency: about 40 kB for BART and
@@ -12,6 +13,15 @@ The dial also shows the user's walking time to the stop.  The server
 asks Google's Routes API for the walking route, so the key for that
 service stays on the server.
 
+A target is what the watch app needs to show one stop: the stop's id
+in the live feed, the lines to keep, and the place where the walk to
+the stop ends.  The setup call makes targets from the watch's position
+and the name of a destination.  It asks Google's Places API where the
+destination is, and Google's Routes API for the ways there by public
+transit.  Google names a stop by its position and a line by its name.
+The server looks both up in the agency's timetable, which gives the
+ids that the live feed uses.
+
 ## Build and test
 
 ```
@@ -20,8 +30,10 @@ cargo test
 ```
 
 The tests need no network.  They read two saved feeds in
-`tests/data/`, and a server on the test machine stands in for the
-routing service.
+`tests/data/` and build two small timetables from the rows in
+`tests/common/`.  Servers on the test machine stand in for the feed
+source, the timetable source, the place search and the routing
+service.
 
 ## Run
 
@@ -34,7 +46,9 @@ DEPARTSYNC_FEED_URL='https://feeds.example/tripupdates?agency={agency}' \
 |---|---|---|
 | `DEPARTSYNC_FEED_URL` | Address of the GTFS-realtime trip-update feeds.  `{agency}` is replaced by the agency code of the request. | required |
 | `DEPARTSYNC_LISTEN` | Address and port the server listens on. | `127.0.0.1:8650` |
-| `DEPARTSYNC_GOOGLE_KEY_FILE` | A file that holds a Google Maps Platform key with the Routes API enabled, and nothing else.  The walk call needs it. | not set: no walk call |
+| `DEPARTSYNC_GOOGLE_KEY_FILE` | A file that holds a Google Maps Platform key, and nothing else.  The walk call needs a key with the Routes API enabled.  The setup call needs the Routes API and the Places API (New). | not set: no walk call and no setup call |
+| `DEPARTSYNC_TIMETABLE_URL` | Address of the agencies' timetables as GTFS zip files.  `{agency}` is replaced by an agency code of `DEPARTSYNC_AGENCIES`.  The setup call needs it. | not set: no setup call |
+| `DEPARTSYNC_AGENCIES` | The agencies that the setup call makes targets for: their codes at the feed source and the timetable source, separated by commas.  A code can be followed by `=` and the word that the dial shows for the agency's transit, as in `BA=BART,AC`.  Without the word the dial shows the kind of vehicle, such as `bus`. | required with `DEPARTSYNC_TIMETABLE_URL` |
 | `DEPARTSYNC_ACCESS_TOKEN_FILE` | A file that holds the access token, and nothing else.  With it the server answers only the requests that carry the token. | not set: anyone may ask |
 
 The server does not start when `DEPARTSYNC_FEED_URL` is not set, has
@@ -46,6 +60,15 @@ empty, when the file cannot be read, or when the file holds no token
 or one that has a space or a character that is not ASCII.  Both files
 are read once, at the start.
 
+`DEPARTSYNC_TIMETABLE_URL` and `DEPARTSYNC_AGENCIES` belong together,
+and they need `DEPARTSYNC_GOOGLE_KEY_FILE`.  The server does not
+start when one of the three is missing while another of the first two
+is set.  It does not start either when the timetable address has no
+`{agency}` placeholder or is not an `http` or `https` address, or
+when the list of agencies is empty, names an agency twice, or holds a
+code that is not made of letters and digits, at most 8.  A word after
+`=` has at most 16 characters.
+
 The server fetches the feed on each request and keeps no copy.  The
 feed source should cache its answers.  The fetch goes straight to the
 feed's address: proxy variables in the environment (`http_proxy` and
@@ -56,8 +79,9 @@ the like) are not used.
 Without `DEPARTSYNC_ACCESS_TOKEN_FILE` the server answers anyone who
 reaches it.  That suits a server that listens only on its own machine.
 Each request to the walk call makes one request to the Routes API,
-which counts against the key's quota, so a server that others can
-reach needs the token.
+and each request to the setup call makes one to the Places API and
+one to the Routes API.  They count against the key's quota, so a
+server that others can reach needs the token.
 
 With the token, a request has to carry it in a header:
 
@@ -69,7 +93,8 @@ Authorization: Bearer <token>
   401, the header `WWW-Authenticate: Bearer` and a JSON body with one
   field, `error`.  This holds for every address and every method,
   also for an address that is no call.
-- A walk request that is refused makes no request to the Routes API.
+- A walk request or a setup request that is refused makes no request
+  to Google.
 - The token is any text without spaces, in ASCII.  It should be long
   and random: `openssl rand -hex 32` makes one.
 - The token file should be readable only by the user the server runs
@@ -77,8 +102,9 @@ Authorization: Bearer <token>
 
 ## Behind a web server
 
-The server serves plain HTTP.  The access token and a walk request's
-places travel in each request, so a server that is reached over a
+The server serves plain HTTP.  The access token travels in each
+request, and so do the places of a walk request and the position and
+the destination of a setup request.  A server that is reached over a
 network needs a web server in front of it that adds HTTPS.
 
 With nginx, inside a `server` block that has a certificate:
@@ -95,7 +121,7 @@ server address is then `https://server.example/departsync`.
 
 In its default format nginx's access log holds the address of each
 request.  So it shows which stop was asked for.  It shows neither the
-token nor the places of a walk request.
+token nor the body of a walk request or a setup request.
 
 ## Departures at one stop
 
@@ -196,6 +222,193 @@ Each request sends both places to Google.  The request to the Routes
 API does not go through a proxy from the environment (`http_proxy`
 and the like).
 
+## Targets for a destination
+
+```
+POST /v1/setup
+Content-Type: application/json
+
+{"from": {"latitude": 37.8113, "longitude": -122.2662},
+ "destination": "Jack London Square"}
+```
+
+| Field | Meaning |
+|---|---|
+| `from` | The watch's position, in degrees. |
+| `destination` | What the user calls the destination: a name or an address, at most 200 bytes. |
+| `to` | Optional.  The destination's position, when the watch knows it.  With it the server makes no place search, and `destination` is only the name that the dial shows. |
+
+The three are in the body for the same reason as the places of a walk
+request.  This server writes none of them to its own output.
+
+The server makes the targets in these steps:
+
+1. It asks the Places API for the place that `destination` names.
+   The search prefers places within 50 km of `from`.  The server
+   takes the first place of the answer.
+2. It asks the Routes API for the ways from `from` to that place by
+   public transit that leave now, with alternatives.
+3. Of each way it takes the first ride: the agency, the line, and the
+   places where the user gets on and off.
+4. It looks the ride up in the timetable of the agency.  The agency
+   is found by its name.  The line is found by its short name, or by
+   its long name when it has no short one.  The stop is
+   one within 300 m of the place where the ride starts, from which a
+   trip of the line goes on to a stop within 300 m of the place where
+   the ride ends.  The order of a trip's stops tells the two sides of
+   a street apart, and the platforms of a station.
+5. Rides that start at the same stop become one target with several
+   lines.
+
+The answer:
+
+```json
+{
+  "destination": {
+    "name": "Jack London Square",
+    "address": "Oakland, CA 94607, USA",
+    "place": {"latitude": 37.7949, "longitude": -122.2764}
+  },
+  "targets": [
+    {
+      "stop": ["Broadway", "& 17th St"],
+      "via": "bus",
+      "destination": "Jack London Square",
+      "agency": "AC",
+      "stopId": "50958",
+      "lines": {"12": {"colour": "#87d2df", "name": "12"}},
+      "entrance": {"latitude": 37.806323, "longitude": -122.270078},
+      "secondsToPlatform": 0
+    }
+  ],
+  "warnings": []
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `destination` | The place that the targets lead to.  `name` and `address` are the Places API's, in English.  With `to` in the request, `place` is `to`, `name` is the request's `destination` and `address` is empty. |
+| `targets` | One target for each stop that a way starts at, in the order of the Routes API's ways.  A target has the form in which the watch app keeps its targets. |
+| `stop` | The stop's name in the timetable, on one or two rows for the dial.  A note in brackets at the end of the name is left out. |
+| `via` | The word of `DEPARTSYNC_AGENCIES` for the agency.  Without one it is the kind of vehicle: `bus`, `train`, `light rail`, `ferry`, `cable car` or `transit`. |
+| `destination` (of a target) | The `name` of the place. |
+| `agency`, `stopId` | The agency's code and the stop's `stop_id`, as the departures call takes them. |
+| `lines` | The lines to keep, each under its `route_id`, in the order of the ways.  `colour` is the Routes API's colour for the line, or else the timetable's, or else grey.  `name` is the line's name when it has at most 3 characters.  A longer name does not fit into the dial's box for a line, and the field is left out. |
+| `entrance` | The place where the walk on the street ends.  The Routes API ends the walk to a station with a step that it words as `Take entrance` and the entrance's name.  When the last step on foot before the ride is such a step, `entrance` is the place where it starts.  Otherwise it is the stop. |
+| `secondsToPlatform` | The time of that step: from the entrance to the platform.  0 at a stop on the street.  A step of more than an hour is not taken as an entrance. |
+| `warnings` | The problems of the timetables that the targets come from, and of each agency that has no timetable, one sentence for each.  "Timetables" lists the sentences. |
+
+Left out of the answer:
+
+- ways on foot only,
+- rides of an agency that is not in `DEPARTSYNC_AGENCIES`, or whose
+  timetable has not been fetched,
+- rides for which the timetable has no line of that name or no stop
+  near enough.
+
+The errors of this call have a JSON body with one field, `error`,
+that holds a sentence.
+
+| Status | Cause |
+|---|---|
+| 400 | The body is not JSON of the form above, the `Content-Type` is not `application/json`, a latitude or a longitude is out of range, or `destination` is empty or longer than 200 bytes. |
+| 401 | The server has an access token and the request does not carry it. |
+| 404 | The Places API found no place for the destination, the Routes API found no way there by public transit, or no way starts at a stop that the server has a timetable for.  The sentence says which. |
+| 502 | The Places API or the Routes API could not be reached, answered with an error or gave an answer that cannot be read.  The server writes the cause to its standard error.  It gives up on each of the two after 10 seconds, so this answer can take 20 seconds. |
+| 503 | The server was started without the settings of the setup call, or it has fetched no timetable yet. |
+
+Each request sends the destination and the watch's position to
+Google.  The two requests do not go through a proxy from the
+environment.
+
+## Timetables
+
+With the settings of the setup call, the server fetches the timetable
+of each agency in `DEPARTSYNC_AGENCIES` when it starts, and again
+when its copy is a day old.  It keeps the copies in memory.  A fetch
+that fails is tried again every 10 minutes, and the copy that the
+server has stays in use.  The fetch goes straight to the timetable
+address: proxy variables in the environment are not used.  When the
+source redirects the request, the server follows and sends no
+`Referer` header, which would hold the address and its key.
+
+A zip file of more than 64 MB is not taken, and neither is a
+timetable with a file that unpacks to more than 512 MB.  AC Transit's
+zip file had 8 MB in December 2026.
+
+A timetable must use the ids of the agency's live feed in `stop_id`
+and `route_id`, because the targets hold them.  An agency's own files
+can use other ids than the feed that a third party publishes for the
+agency.  The server cannot repair that; it checks each copy and tells
+what it finds:
+
+- The days.  The first and the last day on which the timetable has a
+  service come from `calendar.txt` and `calendar_dates.txt`, and from
+  `feed_info.txt` only when the two give none.  The last day counts
+  as over 36 hours after it begins in UTC, when it is over in every
+  time zone.
+- The live feed.  Once for each copy, the server reads the agency's
+  feed and counts the stops, lines and trips that the feed names, and
+  how many of each the timetable holds.  A timetable that holds fewer
+  than half of the feed's trips, or fewer than nine in ten of its
+  stops, does not belong to the feed.  A feed with fewer than 10
+  trips is not judged by; the server reads the feed again an hour
+  later.
+
+A copy with a problem stays in use.  The server writes the problem to
+its standard error when it fetches the copy and when it has read the
+feed.  The status call lists it, and the setup call passes it on in
+`warnings`.  The sentences, for an agency `BA`:
+
+- `no timetable of BA has been fetched`
+- `the timetable of BA ended on 2027-01-10`
+- `the timetable of BA begins on 2027-01-11`
+- `the timetable of BA does not fit the live feed: it holds 0 of the
+  feed's 70 trips and 95 of its 95 stops`
+- `the last fetch of the timetable of BA failed:` and the cause
+
+## State of the timetables
+
+```
+GET /v1/timetables
+```
+
+The answer:
+
+```json
+{
+  "server_time": 1798164600,
+  "timetables": [
+    {
+      "agency": "BA",
+      "fetched": 1798135300,
+      "first_day": "2026-08-10",
+      "last_day": "2027-01-10",
+      "feed": {
+        "stops": {"found": 95, "of": 95},
+        "lines": {"found": 10, "of": 10},
+        "trips": {"found": 70, "of": 70}
+      },
+      "problems": []
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `server_time` | The server's clock when it made the answer, in seconds since the Unix epoch. |
+| `timetables` | One entry for each agency in `DEPARTSYNC_AGENCIES`, in that order. |
+| `fetched` | When the server fetched its copy.  `null` when it has none. |
+| `first_day`, `last_day` | The first and the last day on which the timetable has a service.  `null` when the server has no copy or the files give no day. |
+| `feed` | How many of the stops, lines and trips in the agency's live feed the timetable holds.  `null` until a feed with at least 10 trips was read for this copy. |
+| `problems` | What is wrong with the copy at `server_time`, one sentence for each problem.  Empty when nothing is. |
+
+| Status | Cause |
+|---|---|
+| 401 | The server has an access token and the request does not carry it. |
+| 503 | The server was started without the settings of the setup call. |
+
 ## Limits
 
 - The answer holds what the feed holds.  The feed may list a trip
@@ -206,4 +419,17 @@ and the like).
   departure.  This matters when a stop is the end of one trip and the
   start of another and `lines` does not tell them apart.
 - The walk call keeps no copy of an answer.  Two requests for the
-  same places make two requests to the Routes API.
+  same places make two requests to the Routes API.  The same holds
+  for the setup call and its two requests.
+- The setup call asks for the ways that leave at the time of the
+  request.  A line that does not run then gets no target.
+- The setup call takes the first place that the Places API gives for
+  the words.  It offers no choice among several places.
+- A target holds each line whose way starts at its stop, also a line
+  that takes the user only a part of the way.
+- A ride gets no target when the Routes API and the timetable differ
+  in the agency's name, apart from case and punctuation, or in the
+  line's name.
+- The copies of the timetables are not saved.  A server that starts
+  fetches them again, and the setup call answers with status 503
+  until the first one has come.

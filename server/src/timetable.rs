@@ -1,0 +1,643 @@
+//! An agency's timetable, read from a GTFS zip file.
+//!
+//! A routing service names a stop by its position and a line by its name.
+//! The timetable gives the ids that the agency's live feed uses for them.
+
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::io::{self, Cursor, Read, Seek};
+
+use serde::Serialize;
+
+use crate::gtfs_rt::FeedMessage;
+use crate::walk::Place;
+
+/// How far a stop of the timetable may lie from the place that a routing
+/// service gives for it.  A station's platforms lie some tens of metres
+/// from the point that stands for the station.
+pub const STOP_REACH_METRES: f64 = 300.0;
+
+/// The largest file of a timetable that is read, unpacked.  AC Transit's
+/// `stop_times.txt` had 36 MB in December 2026.  A small zip file can
+/// unpack to many gigabytes, so a longer file is refused.
+const MAX_TABLE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// A stop: a bus stop on one side of the street, or one platform of a
+/// station.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stop {
+    /// `stop_id`.
+    pub id: String,
+    pub name: String,
+    pub place: Place,
+}
+
+/// A line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    /// `route_id`.
+    pub id: String,
+    /// `route_short_name`, such as `12` or `Red-N`.  For a line without
+    /// one it is `route_long_name`.
+    pub name: String,
+    /// `route_color` as `#rrggbb`, when the timetable gives one.
+    pub colour: Option<String>,
+    /// Each order of stops that a trip of the line calls at, as indexes of
+    /// the timetable's stops.
+    patterns: Vec<Vec<u32>>,
+}
+
+/// A day of the calendar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Date {
+    year: i64,
+    month: i64,
+    day: i64,
+}
+
+impl Date {
+    /// The day that `text` names in GTFS's form, `YYYYMMDD`.
+    pub fn from_gtfs(text: &str) -> Option<Date> {
+        if text.len() != 8 || !text.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let date = Date {
+            year: text[..4].parse().ok()?,
+            month: text[4..6].parse().ok()?,
+            day: text[6..].parse().ok()?,
+        };
+        ((1..=12).contains(&date.month) && (1..=31).contains(&date.day)).then_some(date)
+    }
+
+    /// The seconds since the Unix epoch at which the day begins in UTC.
+    fn start_utc(self) -> i64 {
+        // The count of days of the proleptic Gregorian calendar, with the
+        // year taken to begin in March so that the leap day comes last.
+        let year = if self.month <= 2 {
+            self.year - 1
+        } else {
+            self.year
+        };
+        let era = year.div_euclid(400);
+        let year_of_era = year.rem_euclid(400);
+        let month_from_march = (self.month + 9) % 12;
+        let day_of_year = (153 * month_from_march + 2) / 5 + self.day - 1;
+        let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+        (era * 146_097 + day_of_era - 719_468) * 86_400
+    }
+}
+
+impl fmt::Display for Date {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+}
+
+/// A count of ids of a live feed, and how many of them the timetable
+/// holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Share {
+    pub found: usize,
+    pub of: usize,
+}
+
+/// How well a timetable fits a live feed of the same agency.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Fit {
+    pub stops: Share,
+    pub lines: Share,
+    pub trips: Share,
+}
+
+/// Where a ride starts: the stop and the line, as the timetable has them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Boarding<'a> {
+    pub stop: &'a Stop,
+    pub line: &'a Line,
+}
+
+#[derive(Debug)]
+pub enum TimetableError {
+    /// The bytes are not a zip file, or a file in it cannot be read.
+    Zip(String),
+    /// The zip file lacks a file that every timetable has.
+    Missing(&'static str),
+    /// A file of the timetable is not a table.
+    Table(&'static str, String),
+    /// The files hold no stop, no line, or no trip that calls at stops.
+    Empty(&'static str),
+}
+
+impl fmt::Display for TimetableError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TimetableError::Zip(reason) => write!(f, "not a timetable zip file: {reason}"),
+            TimetableError::Missing(file) => write!(f, "the timetable has no {file}"),
+            TimetableError::Table(file, reason) => write!(f, "{file} cannot be read: {reason}"),
+            TimetableError::Empty(what) => write!(f, "the timetable holds no {what}"),
+        }
+    }
+}
+
+impl std::error::Error for TimetableError {}
+
+/// One agency's timetable.
+#[derive(Clone, Debug)]
+pub struct Timetable {
+    /// The names in `agency.txt`.
+    agencies: Vec<String>,
+    stops: Vec<Stop>,
+    lines: Vec<Line>,
+    stop_ids: HashSet<String>,
+    line_ids: HashSet<String>,
+    trip_ids: HashSet<String>,
+    first_day: Option<Date>,
+    last_day: Option<Date>,
+}
+
+/// Reads a file up to a limit and fails when the file goes on after it.
+struct Limited<R> {
+    file: R,
+    /// The most bytes that the file may have.
+    limit: u64,
+    /// The bytes that were read.
+    read: u64,
+}
+
+impl<R: Read> Read for Limited<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let count = self.file.read(buffer)?;
+        self.read += count as u64;
+        if self.read > self.limit {
+            return Err(io::Error::other(format!(
+                "the file is larger than {} bytes",
+                self.limit
+            )));
+        }
+        Ok(count)
+    }
+}
+
+/// One row of a table, limited to the columns that were asked for.
+struct Row<'a> {
+    record: &'a csv::ByteRecord,
+    columns: &'a [Option<usize>],
+}
+
+impl Row<'_> {
+    /// The value of the `n`th asked column without the spaces around it.
+    /// Empty when the table or the row has no such column.
+    fn get(&self, n: usize) -> Cow<'_, str> {
+        let value = self.columns[n]
+            .and_then(|column| self.record.get(column))
+            .unwrap_or_default();
+        match String::from_utf8_lossy(value) {
+            Cow::Borrowed(text) => Cow::Borrowed(text.trim()),
+            Cow::Owned(text) => Cow::Owned(text.trim().to_string()),
+        }
+    }
+}
+
+/// Gives each row of the file `name` to `each`.  Returns whether the zip
+/// file holds the file.
+fn read_table<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    max_table_bytes: u64,
+    name: &'static str,
+    columns: &[&str],
+    mut each: impl FnMut(Row<'_>),
+) -> Result<bool, TimetableError> {
+    let file = match archive.by_name(name) {
+        Ok(file) => file,
+        Err(zip::result::ZipError::FileNotFound) => return Ok(false),
+        Err(error) => return Err(TimetableError::Zip(format!("{name}: {error}"))),
+    };
+    let table_error = |error: csv::Error| TimetableError::Table(name, error.to_string());
+    let file = Limited {
+        file,
+        limit: max_table_bytes,
+        read: 0,
+    };
+    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(file);
+    let headers = reader.byte_headers().map_err(table_error)?;
+    let columns: Vec<Option<usize>> = columns
+        .iter()
+        .map(|column| {
+            headers
+                .iter()
+                .position(|header| header.trim_ascii() == column.as_bytes())
+        })
+        .collect();
+    let mut record = csv::ByteRecord::new();
+    while reader.read_byte_record(&mut record).map_err(table_error)? {
+        each(Row {
+            record: &record,
+            columns: &columns,
+        });
+    }
+    Ok(true)
+}
+
+/// Like `read_table`, for a file that every timetable has.
+fn read_required_table<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    max_table_bytes: u64,
+    name: &'static str,
+    columns: &[&str],
+    each: impl FnMut(Row<'_>),
+) -> Result<(), TimetableError> {
+    if read_table(archive, max_table_bytes, name, columns, each)? {
+        Ok(())
+    } else {
+        Err(TimetableError::Missing(name))
+    }
+}
+
+/// The distance between two places, in metres.
+pub fn metres_between(a: Place, b: Place) -> f64 {
+    const EARTH_RADIUS_METRES: f64 = 6_371_000.0;
+    let (latitude_a, latitude_b) = (a.latitude.to_radians(), b.latitude.to_radians());
+    let half_latitude = (latitude_b - latitude_a) / 2.0;
+    let half_longitude = (b.longitude - a.longitude).to_radians() / 2.0;
+    let h = half_latitude.sin().powi(2)
+        + latitude_a.cos() * latitude_b.cos() * half_longitude.sin().powi(2);
+    2.0 * EARTH_RADIUS_METRES * h.sqrt().asin()
+}
+
+/// A name without its case and without everything but letters and digits,
+/// so that `AC TRANSIT` and `AC Transit` are the same name.
+fn plain_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+impl Timetable {
+    /// Reads a timetable from the bytes of a GTFS zip file.
+    pub fn from_zip(bytes: &[u8]) -> Result<Timetable, TimetableError> {
+        Self::from_zip_with_limit(bytes, MAX_TABLE_BYTES)
+    }
+
+    /// Like `from_zip`, with `max_table_bytes` as the largest file that is
+    /// read.
+    fn from_zip_with_limit(
+        bytes: &[u8],
+        max_table_bytes: u64,
+    ) -> Result<Timetable, TimetableError> {
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+            .map_err(|error| TimetableError::Zip(error.to_string()))?;
+        let archive = &mut archive;
+        let limit = max_table_bytes;
+
+        let mut agencies = Vec::new();
+        read_required_table(archive, limit, "agency.txt", &["agency_name"], |row| {
+            let name = row.get(0);
+            if !name.is_empty() {
+                agencies.push(name.into_owned());
+            }
+        })?;
+
+        // A row without a position is no place to board: GTFS allows it
+        // for the inner parts of a station.
+        let mut stops = Vec::new();
+        let mut stop_index = HashMap::new();
+        read_required_table(
+            archive,
+            limit,
+            "stops.txt",
+            &["stop_id", "stop_name", "stop_lat", "stop_lon"],
+            |row| {
+                let (Ok(latitude), Ok(longitude)) =
+                    (row.get(2).parse::<f64>(), row.get(3).parse::<f64>())
+                else {
+                    return;
+                };
+                let place = Place {
+                    latitude,
+                    longitude,
+                };
+                let id = row.get(0).into_owned();
+                if id.is_empty() || !place.is_valid() || stop_index.contains_key(&id) {
+                    return;
+                }
+                stop_index.insert(id.clone(), stops.len() as u32);
+                stops.push(Stop {
+                    id,
+                    name: row.get(1).into_owned(),
+                    place,
+                });
+            },
+        )?;
+
+        let mut lines = Vec::new();
+        let mut line_index = HashMap::new();
+        read_required_table(
+            archive,
+            limit,
+            "routes.txt",
+            &[
+                "route_id",
+                "route_short_name",
+                "route_long_name",
+                "route_color",
+            ],
+            |row| {
+                let id = row.get(0).into_owned();
+                if id.is_empty() || line_index.contains_key(&id) {
+                    return;
+                }
+                let name = match row.get(1) {
+                    short_name if short_name.is_empty() => row.get(2),
+                    short_name => short_name,
+                };
+                let colour = row.get(3);
+                line_index.insert(id.clone(), lines.len());
+                lines.push(Line {
+                    id,
+                    name: name.into_owned(),
+                    colour: (colour.len() == 6 && colour.bytes().all(|b| b.is_ascii_hexdigit()))
+                        .then(|| format!("#{}", colour.to_ascii_lowercase())),
+                    patterns: Vec::new(),
+                });
+            },
+        )?;
+
+        // For each trip its line, and its calls as the place in the trip
+        // and the stop.
+        let mut trip_index = HashMap::new();
+        let mut trip_lines = Vec::new();
+        read_required_table(
+            archive,
+            limit,
+            "trips.txt",
+            &["trip_id", "route_id"],
+            |row| {
+                let id = row.get(0).into_owned();
+                let Some(&line) = line_index.get(row.get(1).as_ref()) else {
+                    return;
+                };
+                if id.is_empty() || trip_index.contains_key(&id) {
+                    return;
+                }
+                trip_index.insert(id, trip_lines.len());
+                trip_lines.push(line);
+            },
+        )?;
+        let mut calls: Vec<Vec<(u32, u32)>> = vec![Vec::new(); trip_lines.len()];
+        read_required_table(
+            archive,
+            limit,
+            "stop_times.txt",
+            &["trip_id", "stop_id", "stop_sequence"],
+            |row| {
+                let Some(&trip) = trip_index.get(row.get(0).as_ref()) else {
+                    return;
+                };
+                let Some(&stop) = stop_index.get(row.get(1).as_ref()) else {
+                    return;
+                };
+                let Ok(sequence) = row.get(2).parse::<u32>() else {
+                    return;
+                };
+                calls[trip].push((sequence, stop));
+            },
+        )?;
+        let mut patterns: Vec<HashSet<Vec<u32>>> = vec![HashSet::new(); lines.len()];
+        for (trip, mut calls) in calls.into_iter().enumerate() {
+            if calls.is_empty() {
+                continue;
+            }
+            calls.sort_unstable();
+            patterns[trip_lines[trip]].insert(calls.into_iter().map(|(_, stop)| stop).collect());
+        }
+        for (line, patterns) in lines.iter_mut().zip(patterns) {
+            line.patterns = patterns.into_iter().collect();
+            // A set has no order.  The same file always gives the same
+            // timetable.
+            line.patterns.sort_unstable();
+        }
+
+        // The days on which the timetable has a service.  `feed_info.txt`
+        // is not used when the calendar says it: BART's file of December
+        // 2026 has an end date there that is four months before the last
+        // day of its calendar.
+        let mut days: Vec<Date> = Vec::new();
+        read_table(
+            archive,
+            limit,
+            "calendar.txt",
+            &["start_date", "end_date"],
+            |row| {
+                days.extend(Date::from_gtfs(&row.get(0)));
+                days.extend(Date::from_gtfs(&row.get(1)));
+            },
+        )?;
+        read_table(
+            archive,
+            limit,
+            "calendar_dates.txt",
+            &["date", "exception_type"],
+            |row| {
+                // 1 adds a service on the day; 2 takes one away.
+                if row.get(1) == "1" {
+                    days.extend(Date::from_gtfs(&row.get(0)));
+                }
+            },
+        )?;
+        if days.is_empty() {
+            read_table(
+                archive,
+                limit,
+                "feed_info.txt",
+                &["feed_start_date", "feed_end_date"],
+                |row| {
+                    days.extend(Date::from_gtfs(&row.get(0)));
+                    days.extend(Date::from_gtfs(&row.get(1)));
+                },
+            )?;
+        }
+
+        if stops.is_empty() {
+            return Err(TimetableError::Empty("stop with a position"));
+        }
+        if lines.is_empty() {
+            return Err(TimetableError::Empty("line"));
+        }
+        if lines.iter().all(|line| line.patterns.is_empty()) {
+            return Err(TimetableError::Empty("trip that calls at a stop"));
+        }
+        Ok(Timetable {
+            agencies,
+            stop_ids: stop_index.into_keys().collect(),
+            line_ids: line_index.into_keys().collect(),
+            trip_ids: trip_index.into_keys().collect(),
+            stops,
+            lines,
+            first_day: days.iter().min().copied(),
+            last_day: days.iter().max().copied(),
+        })
+    }
+
+    /// Whether `name` is one of the agencies of this timetable.  The case
+    /// and the punctuation of the name do not count.
+    pub fn is_agency(&self, name: &str) -> bool {
+        let name = plain_name(name);
+        !name.is_empty()
+            && self
+                .agencies
+                .iter()
+                .any(|agency| plain_name(agency) == name)
+    }
+
+    pub fn stop_count(&self) -> usize {
+        self.stops.len()
+    }
+
+    pub fn line_count(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// The first day on which the timetable has a service.  `None` when
+    /// the files do not say.
+    pub fn first_day(&self) -> Option<Date> {
+        self.first_day
+    }
+
+    /// The last day on which the timetable has a service.
+    pub fn last_day(&self) -> Option<Date> {
+        self.last_day
+    }
+
+    /// Whether the last day is over at `now`, in seconds since the Unix
+    /// epoch.  The timetable does not say which time zone the server's
+    /// clock should be read in, so the day counts as over when it is over
+    /// in every time zone: 12 hours after it ends in UTC.
+    pub fn is_over(&self, now: i64) -> bool {
+        self.last_day
+            .is_some_and(|day| now >= day.start_utc() + 36 * 3600)
+    }
+
+    /// Whether the first day has not begun at `now` in any time zone: it
+    /// begins 14 hours before it does in UTC.
+    pub fn starts_later(&self, now: i64) -> bool {
+        self.first_day
+            .is_some_and(|day| now < day.start_utc() - 14 * 3600)
+    }
+
+    /// Finds where a ride on the line `line_name` starts, when a routing
+    /// service says that it starts near `from` and ends near `to`.
+    ///
+    /// The answer is a stop within `STOP_REACH_METRES` of `from` from which
+    /// a trip of the line goes on to a stop within that distance of `to`.
+    /// The order of the stops tells the two sides of a street apart, and
+    /// the two platforms of a station.  Of several such stops the one with
+    /// the smallest distances wins.
+    pub fn boarding(&self, line_name: &str, from: Place, to: Place) -> Option<Boarding<'_>> {
+        let mut best: Option<(f64, Boarding<'_>)> = None;
+        for line in self.lines.iter().filter(|line| line.name == line_name) {
+            for pattern in &line.patterns {
+                // The nearest stop to `to` among the stops after each call.
+                let mut nearest_after = f64::INFINITY;
+                let mut alight_after = vec![f64::INFINITY; pattern.len()];
+                for (call, &stop) in pattern.iter().enumerate().rev() {
+                    alight_after[call] = nearest_after;
+                    let metres = metres_between(self.stops[stop as usize].place, to);
+                    if metres <= STOP_REACH_METRES {
+                        nearest_after = nearest_after.min(metres);
+                    }
+                }
+                for (call, &stop) in pattern.iter().enumerate() {
+                    let stop = &self.stops[stop as usize];
+                    let metres = metres_between(stop.place, from);
+                    let total = metres + alight_after[call];
+                    if metres <= STOP_REACH_METRES
+                        && total.is_finite()
+                        && best.is_none_or(|(least, _)| total < least)
+                    {
+                        best = Some((total, Boarding { stop, line }));
+                    }
+                }
+            }
+        }
+        best.map(|(_, boarding)| boarding)
+    }
+
+    /// Counts the stops, lines and trips that `feed` names, and how many
+    /// of each the timetable holds.
+    pub fn fit(&self, feed: &FeedMessage) -> Fit {
+        let mut stops = HashSet::new();
+        let mut lines = HashSet::new();
+        let mut trips = HashSet::new();
+        for trip_update in feed.entity.iter().filter_map(|e| e.trip_update.as_ref()) {
+            if let Some(trip) = &trip_update.trip {
+                lines.extend(trip.route_id.as_deref().filter(|id| !id.is_empty()));
+                trips.extend(trip.trip_id.as_deref().filter(|id| !id.is_empty()));
+            }
+            for update in &trip_update.stop_time_update {
+                stops.extend(update.stop_id.as_deref().filter(|id| !id.is_empty()));
+            }
+        }
+        let share = |ids: &HashSet<&str>, known: &dyn Fn(&str) -> bool| Share {
+            found: ids.iter().filter(|id| known(id)).count(),
+            of: ids.len(),
+        };
+        Fit {
+            stops: share(&stops, &|id| self.stop_ids.contains(id)),
+            lines: share(&lines, &|id| self.line_ids.contains(id)),
+            trips: share(&trips, &|id| self.trip_ids.contains(id)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    /// The longest file of the zip file below.
+    const STOPS: &str = "stop_id,stop_name,stop_lat,stop_lon\n\
+                         A,First Street,37.80,-122.27\n\
+                         B,Second Street,37.81,-122.27\n";
+
+    /// A zip file with the five files that every timetable has.
+    fn small_zip() -> Vec<u8> {
+        let files = [
+            ("agency.txt", "agency_name\nAn Agency\n"),
+            ("stops.txt", STOPS),
+            ("routes.txt", "route_id,route_short_name\n1,1\n"),
+            ("trips.txt", "trip_id,route_id\nT,1\n"),
+            (
+                "stop_times.txt",
+                "trip_id,stop_id,stop_sequence\nT,A,1\nT,B,2\n",
+            ),
+        ];
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, text) in files {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(text.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_file_that_is_longer_than_the_limit_is_refused() {
+        let zip = small_zip();
+        let length = STOPS.len() as u64;
+
+        assert!(Timetable::from_zip_with_limit(&zip, length).is_ok());
+        let Err(error) = Timetable::from_zip_with_limit(&zip, length - 1) else {
+            panic!("the file was read");
+        };
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "stops.txt cannot be read: the file is larger than {} bytes",
+                length - 1
+            )
+        );
+    }
+}

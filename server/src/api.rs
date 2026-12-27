@@ -17,11 +17,26 @@ use serde::{Deserialize, Serialize};
 use crate::access::AccessToken;
 use crate::departures::{Departure, departures_at_stop};
 use crate::feed::FeedSource;
+use crate::places::{FoundPlace, PlaceError, PlaceSource};
+use crate::setup::{Agency, Target, targets};
+use crate::timetables::{TimetableStatus, Timetables};
+use crate::transit::TransitSource;
 use crate::walk::{Place, Walk, WalkError, WalkSource};
 
 /// The longest agency code that is accepted.  511.org's codes have two
 /// letters; the limit leaves room for the codes of other sources.
 const MAX_AGENCY_LEN: usize = 8;
+
+/// The longest destination that the setup call takes, in bytes.  A name or
+/// an address that a user says is much shorter.
+const MAX_DESTINATION_LEN: usize = 200;
+
+/// What the setup call asks and reads.
+pub struct Setup {
+    pub places: PlaceSource,
+    pub transit: TransitSource,
+    pub timetables: Arc<Timetables>,
+}
 
 /// What the calls need to answer a request.
 pub struct AppState {
@@ -29,6 +44,8 @@ pub struct AppState {
     /// The routing service of the walk call.  `None` when the server has
     /// no key for it.
     pub walks: Option<WalkSource>,
+    /// `None` when the server is not set up for the setup call.
+    pub setup: Option<Setup>,
     /// The token that each request must carry.  `None` when the server
     /// does not limit who uses it.
     pub access: Option<AccessToken>,
@@ -38,17 +55,24 @@ pub struct AppState {
 
 impl AppState {
     /// A state that reads the time from the system clock.
-    pub fn new(feeds: FeedSource, walks: Option<WalkSource>, access: Option<AccessToken>) -> Self {
+    pub fn new(
+        feeds: FeedSource,
+        walks: Option<WalkSource>,
+        setup: Option<Setup>,
+        access: Option<AccessToken>,
+    ) -> Self {
         Self {
             feeds,
             walks,
+            setup,
             access,
             clock: system_time,
         }
     }
 }
 
-fn system_time() -> i64 {
+/// The current time in seconds since the Unix epoch, from the system clock.
+pub fn system_time() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|since_epoch| since_epoch.as_secs() as i64)
@@ -60,6 +84,8 @@ pub fn router(state: AppState) -> Router {
     let calls = Router::new()
         .route("/v1/departures", get(departures))
         .route("/v1/walk", post(walk))
+        .route("/v1/setup", post(setup))
+        .route("/v1/timetables", get(timetables))
         .with_state(state.clone());
     // The check stands in front of the calls as a whole.  As a layer on
     // the calls it would let their router add a call's methods to the
@@ -110,13 +136,44 @@ struct WalkParams {
     to: Place,
 }
 
+/// The position of the watch and the destination of a setup request.
+#[derive(Deserialize)]
+struct SetupParams {
+    from: Place,
+    /// What the user called the destination.
+    destination: String,
+    /// Where the destination is, when the watch knows it.
+    to: Option<Place>,
+}
+
+#[derive(Serialize)]
+struct SetupAnswer {
+    destination: FoundPlace,
+    targets: Vec<Target>,
+    /// What is wrong with the timetables that the targets come from.
+    warnings: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct TimetablesAnswer {
+    /// The server's clock when it made the answer.
+    server_time: i64,
+    timetables: Vec<TimetableStatus>,
+}
+
 #[derive(Debug)]
 enum ApiError {
     BadRequest(&'static str),
     FeedUnavailable,
     NoAccess,
+    NoPlace,
+    NoStopCovered,
+    NoTimetable,
+    NoTransitRoute,
     NoWalkingRoute,
+    PlaceSearchUnavailable,
     RoutingUnavailable,
+    SetupNotSetUp,
     WalkNotSetUp,
 }
 
@@ -137,13 +194,37 @@ impl IntoResponse for ApiError {
                 StatusCode::UNAUTHORIZED,
                 "the request does not carry the access token",
             ),
+            ApiError::NoPlace => (
+                StatusCode::NOT_FOUND,
+                "no place was found for the destination",
+            ),
+            ApiError::NoStopCovered => (
+                StatusCode::NOT_FOUND,
+                "the ways to the destination start at no stop that this server has a timetable for",
+            ),
+            ApiError::NoTimetable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "this server has fetched no timetable yet",
+            ),
+            ApiError::NoTransitRoute => (
+                StatusCode::NOT_FOUND,
+                "there is no way to the destination by public transit",
+            ),
             ApiError::NoWalkingRoute => (
                 StatusCode::NOT_FOUND,
                 "there is no walking route between the two places",
             ),
+            ApiError::PlaceSearchUnavailable => (
+                StatusCode::BAD_GATEWAY,
+                "the place search could not be asked",
+            ),
             ApiError::RoutingUnavailable => (
                 StatusCode::BAD_GATEWAY,
                 "the routing service could not be asked",
+            ),
+            ApiError::SetupNotSetUp => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "this server is not set up for the setup call",
             ),
             ApiError::WalkNotSetUp => (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -232,4 +313,107 @@ async fn walk(
             }
         })?;
     Ok(Json(walk))
+}
+
+async fn setup(
+    State(state): State<Arc<AppState>>,
+    params: Result<Json<SetupParams>, JsonRejection>,
+) -> Result<Json<SetupAnswer>, ApiError> {
+    let Json(params) =
+        params.map_err(|_| ApiError::BadRequest("the body is not a setup request"))?;
+    if !params.from.is_valid() || params.to.is_some_and(|to| !to.is_valid()) {
+        return Err(ApiError::BadRequest(
+            "a latitude or a longitude is out of range",
+        ));
+    }
+    let words = params.destination.trim();
+    if words.is_empty() || words.len() > MAX_DESTINATION_LEN {
+        return Err(ApiError::BadRequest("the destination is empty or too long"));
+    }
+    let setup = state.setup.as_ref().ok_or(ApiError::SetupNotSetUp)?;
+    let covered = setup.timetables.covered();
+    if covered.is_empty() {
+        return Err(ApiError::NoTimetable);
+    }
+
+    // The log lines leave out the words and the places: they say where a
+    // user is and where the user goes.
+    let destination = match params.to {
+        Some(place) => FoundPlace {
+            name: words.to_string(),
+            address: String::new(),
+            place,
+        },
+        None => setup
+            .places
+            .find(words, params.from)
+            .await
+            .map_err(|error| match error {
+                PlaceError::NoPlace => ApiError::NoPlace,
+                error => {
+                    let _ = writeln!(std::io::stderr(), "place search: {error}");
+                    ApiError::PlaceSearchUnavailable
+                }
+            })?,
+    };
+    // The name goes onto the dial.  A place without one keeps the user's
+    // words.
+    let destination = FoundPlace {
+        name: if destination.name.trim().is_empty() {
+            words.to_string()
+        } else {
+            destination.name
+        },
+        ..destination
+    };
+    let rides = setup
+        .transit
+        .first_rides(params.from, destination.place)
+        .await
+        .map_err(|error| {
+            let _ = writeln!(std::io::stderr(), "transit routes: {error}");
+            ApiError::RoutingUnavailable
+        })?;
+    if rides.is_empty() {
+        return Err(ApiError::NoTransitRoute);
+    }
+    let agencies: Vec<Agency<'_>> = covered
+        .iter()
+        .map(|agency| Agency {
+            code: &agency.code,
+            via: agency.via.as_deref(),
+            timetable: &agency.timetable,
+        })
+        .collect();
+    let targets = targets(&rides, &agencies, &destination.name);
+    if targets.is_empty() {
+        return Err(ApiError::NoStopCovered);
+    }
+    // A timetable that is missing can have cost a target, so its problem
+    // is told as well.
+    let warnings = setup
+        .timetables
+        .status((state.clock)())
+        .into_iter()
+        .filter(|status| {
+            status.fetched.is_none() || targets.iter().any(|t| t.agency == status.agency)
+        })
+        .flat_map(|status| status.problems)
+        .collect();
+    Ok(Json(SetupAnswer {
+        destination,
+        targets,
+        warnings,
+    }))
+}
+
+async fn timetables(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<TimetablesAnswer>, ApiError> {
+    let setup = state.setup.as_ref().ok_or(ApiError::SetupNotSetUp)?;
+    let server_time = (state.clock)();
+    Ok(Json(TimetablesAnswer {
+        server_time,
+        timetables: setup.timetables.status(server_time),
+    }))
 }

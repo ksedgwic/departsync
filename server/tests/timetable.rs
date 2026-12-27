@@ -1,0 +1,496 @@
+//! Reading a timetable from a GTFS zip file, and what it is asked.
+
+mod common;
+
+use departsync_server::gtfs_rt::{
+    FeedEntity, FeedMessage, StopTimeUpdate, TripDescriptor, TripUpdate,
+};
+use departsync_server::timetable::{Fit, Share, Timetable, TimetableError, metres_between};
+use departsync_server::walk::Place;
+
+use common::{ac_transit, bart};
+
+/// The first second of 2027-01-10 in UTC, the last day of the BART
+/// timetable.
+const BART_LAST_DAY: i64 = 1_799_539_200;
+
+/// The first second of 2026-08-10 in UTC, the first day of the BART
+/// timetable.
+const BART_FIRST_DAY: i64 = 1_786_320_000;
+
+fn place(latitude: f64, longitude: f64) -> Place {
+    Place {
+        latitude,
+        longitude,
+    }
+}
+
+/// The point that the Routes API gives for the station 19th Street Oakland.
+/// It stands for all platforms.
+fn station_19th_street() -> Place {
+    place(37.8077665, -122.2689671)
+}
+
+fn station_12th_street() -> Place {
+    place(37.8035, -122.2716)
+}
+
+fn station_richmond() -> Place {
+    place(37.9368, -122.3531)
+}
+
+fn station_rockridge() -> Place {
+    place(37.8447, -122.2512)
+}
+
+/// A place on Broadway between the two stops at 17th Street.
+fn broadway_at_17th() -> Place {
+    place(37.8064, -122.2699)
+}
+
+fn alice_at_2nd() -> Place {
+    place(37.79442, -122.271546)
+}
+
+fn grand_at_webster() -> Place {
+    place(37.811111, -122.265079)
+}
+
+fn washington_at_2nd() -> Place {
+    place(37.796567, -122.27785)
+}
+
+fn read(files: &common::Files) -> Timetable {
+    Timetable::from_zip(&files.zip()).unwrap()
+}
+
+fn error_of(files: &common::Files) -> String {
+    match Timetable::from_zip(&files.zip()) {
+        Ok(_) => panic!("the files were read as a timetable"),
+        Err(error) => error.to_string(),
+    }
+}
+
+/// The id of the stop at which a ride on `line` from `from` to `to` starts.
+fn boarding_stop(timetable: &Timetable, line: &str, from: Place, to: Place) -> Option<String> {
+    timetable
+        .boarding(line, from, to)
+        .map(|boarding| boarding.stop.id.clone())
+}
+
+/// A feed with one trip for each of `trips`: its trip id, its line and the
+/// stops that it calls at.
+fn feed(trips: &[(&str, &str, &[&str])]) -> FeedMessage {
+    FeedMessage {
+        header: None,
+        entity: trips
+            .iter()
+            .map(|(trip, line, stops)| FeedEntity {
+                trip_update: Some(TripUpdate {
+                    trip: Some(TripDescriptor {
+                        trip_id: Some(trip.to_string()),
+                        schedule_relationship: None,
+                        route_id: Some(line.to_string()),
+                    }),
+                    stop_time_update: stops
+                        .iter()
+                        .map(|stop| StopTimeUpdate {
+                            arrival: None,
+                            departure: None,
+                            stop_id: Some(stop.to_string()),
+                            schedule_relationship: None,
+                        })
+                        .collect(),
+                }),
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn reads_the_stops_the_lines_and_the_days() {
+    let timetable = read(&bart());
+
+    // The row without a position is not a stop.
+    assert_eq!(timetable.stop_count(), 15);
+    assert_eq!(timetable.line_count(), 6);
+    assert_eq!(timetable.first_day().unwrap().to_string(), "2026-08-10");
+    assert_eq!(timetable.last_day().unwrap().to_string(), "2027-01-10");
+}
+
+#[test]
+fn a_byte_order_mark_does_not_hide_the_first_column() {
+    // Some agencies begin a file with the mark.  The csv reader drops it.
+    let timetable = read(&ac_transit());
+
+    assert_eq!(timetable.stop_count(), 16);
+    assert_eq!(
+        boarding_stop(&timetable, "12", broadway_at_17th(), alice_at_2nd()).as_deref(),
+        Some("50958")
+    );
+}
+
+#[test]
+fn the_days_come_from_the_added_days_when_there_is_no_calendar() {
+    let timetable = read(&ac_transit());
+
+    // 2026-12-25 is a day on which a service is taken away.
+    assert_eq!(timetable.first_day().unwrap().to_string(), "2026-08-09");
+    assert_eq!(timetable.last_day().unwrap().to_string(), "2026-12-05");
+}
+
+#[test]
+fn the_feed_information_gives_the_days_only_without_a_calendar() {
+    let timetable = read(&bart().without("calendar.txt"));
+    assert_eq!(timetable.first_day().unwrap().to_string(), "2026-08-10");
+    assert_eq!(timetable.last_day().unwrap().to_string(), "2026-08-30");
+
+    let timetable = read(&bart().without("calendar.txt").without("feed_info.txt"));
+    assert_eq!(timetable.first_day(), None);
+    assert_eq!(timetable.last_day(), None);
+    assert!(!timetable.is_over(i64::MAX));
+    assert!(!timetable.starts_later(0));
+}
+
+#[test]
+fn the_feed_information_does_not_widen_the_days_of_the_calendar() {
+    let feed_info = "feed_publisher_name,feed_start_date,feed_end_date\n\
+                     Bay Area Rapid Transit,20260101,20271231\n";
+    let timetable = read(&bart().with("feed_info.txt", feed_info));
+
+    assert_eq!(timetable.first_day().unwrap().to_string(), "2026-08-10");
+    assert_eq!(timetable.last_day().unwrap().to_string(), "2027-01-10");
+}
+
+#[test]
+fn a_day_that_is_not_a_date_is_left_out() {
+    let calendar = "service_id,start_date,end_date\n\
+                    a,20260810,20270110\n\
+                    b,2026-08-01,20271340\n\
+                    c,,\n";
+    let timetable = read(&bart().with("calendar.txt", calendar));
+
+    assert_eq!(timetable.first_day().unwrap().to_string(), "2026-08-10");
+    assert_eq!(timetable.last_day().unwrap().to_string(), "2027-01-10");
+}
+
+#[test]
+fn the_last_day_is_over_when_it_is_over_in_every_time_zone() {
+    let timetable = read(&bart());
+    let over_at = BART_LAST_DAY + 36 * 3600;
+
+    assert!(!timetable.is_over(BART_LAST_DAY));
+    assert!(!timetable.is_over(over_at - 1));
+    assert!(timetable.is_over(over_at));
+}
+
+#[test]
+fn the_first_day_is_later_until_it_begins_in_some_time_zone() {
+    let timetable = read(&bart());
+    let begins_at = BART_FIRST_DAY - 14 * 3600;
+
+    assert!(timetable.starts_later(begins_at - 1));
+    assert!(!timetable.starts_later(begins_at));
+    assert!(!timetable.starts_later(BART_FIRST_DAY));
+}
+
+#[test]
+fn a_station_gives_the_platform_of_the_line() {
+    let timetable = read(&bart());
+    let from = station_19th_street();
+
+    let boarding = timetable
+        .boarding("Orange-N", from, station_richmond())
+        .unwrap();
+    assert_eq!(boarding.stop.id, "900201");
+    assert_eq!(boarding.stop.name, "19th Street Oakland");
+    assert_eq!(boarding.line.id, "Orange-N");
+    assert_eq!(boarding.line.colour.as_deref(), Some("#ff9933"));
+
+    assert_eq!(
+        boarding_stop(&timetable, "Red-N", from, station_richmond()).as_deref(),
+        Some("900201")
+    );
+    assert_eq!(
+        boarding_stop(&timetable, "Yellow-N", from, station_rockridge()).as_deref(),
+        Some("900203")
+    );
+    assert_eq!(
+        boarding_stop(&timetable, "Yellow-S", from, station_12th_street()).as_deref(),
+        Some("900202")
+    );
+}
+
+#[test]
+fn a_line_that_does_not_go_on_to_the_destination_has_no_stop() {
+    let timetable = read(&bart());
+    let from = station_19th_street();
+
+    // The line turns off before Richmond.
+    assert_eq!(
+        boarding_stop(&timetable, "Yellow-N", from, station_richmond()),
+        None
+    );
+    // The line runs the other way.
+    assert_eq!(
+        boarding_stop(&timetable, "Orange-N", from, station_12th_street()),
+        None
+    );
+    assert_eq!(
+        boarding_stop(&timetable, "Orange-S", from, station_richmond()),
+        None
+    );
+    // The timetable has no such line.
+    assert_eq!(
+        boarding_stop(&timetable, "Green-N", from, station_richmond()),
+        None
+    );
+    // A ride does not end where it starts.
+    assert_eq!(boarding_stop(&timetable, "Orange-N", from, from), None);
+}
+
+#[test]
+fn the_direction_of_the_ride_gives_the_side_of_the_street() {
+    let timetable = read(&ac_transit());
+    let from = broadway_at_17th();
+
+    assert_eq!(
+        boarding_stop(&timetable, "12", from, alice_at_2nd()).as_deref(),
+        Some("50958")
+    );
+    assert_eq!(
+        boarding_stop(&timetable, "12", from, grand_at_webster()).as_deref(),
+        Some("53335")
+    );
+    // Line 72 calls at the same two stops and ends elsewhere.
+    assert_eq!(boarding_stop(&timetable, "72", from, alice_at_2nd()), None);
+    assert_eq!(
+        boarding_stop(&timetable, "72", from, washington_at_2nd()).as_deref(),
+        Some("50958")
+    );
+}
+
+#[test]
+fn the_nearest_of_several_stops_of_a_line_is_taken() {
+    let timetable = read(&ac_transit());
+
+    // The stops at 19th Street and at 17th Street are 198 m apart, and
+    // line 12 calls at both on the way south.
+    let at_19th = place(37.807922, -122.269089);
+    assert!(metres_between(at_19th, place(37.806323, -122.270078)) < 300.0);
+    assert_eq!(
+        boarding_stop(&timetable, "12", at_19th, alice_at_2nd()).as_deref(),
+        Some("54700")
+    );
+}
+
+#[test]
+fn a_place_far_from_every_stop_of_the_line_has_no_stop() {
+    let timetable = read(&ac_transit());
+
+    // 404 m from the nearest stop of line 12 toward the south: more than
+    // the reach of 300 m.
+    let far = place(37.8148, -122.2670);
+    assert!(metres_between(far, place(37.811175, -122.267044)) > 300.0);
+    assert_eq!(boarding_stop(&timetable, "12", far, alice_at_2nd()), None);
+    // The same for the end of the ride.
+    assert_eq!(
+        boarding_stop(&timetable, "12", broadway_at_17th(), far),
+        None
+    );
+}
+
+#[test]
+fn the_calls_of_a_trip_are_put_in_the_order_of_their_numbers() {
+    let timetable = read(&ac_transit());
+
+    // The file lists the call of trip `12-south` at Broadway & 3rd St
+    // before its other calls.  Read in the file's order, the trip would go
+    // from there north to 12th Street, and its stop would be taken.
+    let broadway_at_3rd = place(37.796891, -122.275956);
+    let broadway_at_12th = place(37.802652, -122.2724);
+    assert_eq!(
+        boarding_stop(&timetable, "12", broadway_at_3rd, broadway_at_12th).as_deref(),
+        Some("59393")
+    );
+}
+
+#[test]
+fn a_colour_comes_from_the_timetable_when_it_has_six_digits() {
+    let timetable = read(&ac_transit());
+    let line_12 = timetable
+        .boarding("12", broadway_at_17th(), alice_at_2nd())
+        .unwrap()
+        .line;
+    let line_72 = timetable
+        .boarding("72", broadway_at_17th(), washington_at_2nd())
+        .unwrap()
+        .line;
+
+    assert_eq!(line_12.colour.as_deref(), Some("#2b589c"));
+    // The file gives line 72 no colour.
+    assert_eq!(line_72.colour, None);
+}
+
+#[test]
+fn a_line_without_a_short_name_is_known_by_its_long_name() {
+    let routes = "route_id,route_short_name,route_long_name,route_color\n\
+                  Orange-N,,Berryessa to Richmond,FF9933\n\
+                  Red-N,Red-N,Millbrae to Richmond,FF0000\n";
+    let timetable = read(&bart().with("routes.txt", routes));
+    let from = station_19th_street();
+
+    let boarding = timetable
+        .boarding("Berryessa to Richmond", from, station_richmond())
+        .unwrap();
+    assert_eq!(boarding.line.id, "Orange-N");
+    assert_eq!(boarding.line.name, "Berryessa to Richmond");
+    // A line with a short name is not known by its long one.
+    assert_eq!(
+        boarding_stop(&timetable, "Millbrae to Richmond", from, station_richmond()),
+        None
+    );
+    assert_eq!(
+        boarding_stop(&timetable, "Red-N", from, station_richmond()).as_deref(),
+        Some("900201")
+    );
+}
+
+#[test]
+fn knows_its_agency_by_name_without_case_and_punctuation() {
+    let timetable = read(&ac_transit());
+    assert!(timetable.is_agency("AC Transit"));
+    assert!(timetable.is_agency("AC TRANSIT"));
+    assert!(timetable.is_agency("A.C. Transit"));
+    assert!(!timetable.is_agency("Bay Area Rapid Transit"));
+    assert!(!timetable.is_agency(""));
+    assert!(!timetable.is_agency(" - "));
+
+    assert!(read(&bart()).is_agency("Bay Area Rapid Transit"));
+}
+
+#[test]
+fn counts_the_ids_of_a_feed_that_it_holds() {
+    let timetable = read(&bart());
+    let feed = feed(&[
+        ("orange-n", "Orange-N", &["900201", "900301", "904601"]),
+        ("red-n", "Red-N", &["900201", "900301"]),
+        ("another-trip", "Red-N", &["900201", "909999"]),
+        ("a-fourth", "Green-N", &["", "900202"]),
+        ("", "", &[]),
+    ]);
+
+    assert_eq!(
+        timetable.fit(&feed),
+        Fit {
+            stops: Share { found: 4, of: 5 },
+            lines: Share { found: 2, of: 3 },
+            trips: Share { found: 2, of: 4 },
+        }
+    );
+}
+
+#[test]
+fn a_feed_without_trips_has_nothing_to_count() {
+    let timetable = read(&bart());
+    let empty = FeedMessage {
+        header: None,
+        entity: vec![FeedEntity { trip_update: None }],
+    };
+
+    assert_eq!(timetable.fit(&empty), Fit::default());
+}
+
+#[test]
+fn bytes_that_are_no_zip_file_are_refused() {
+    for bytes in [&b""[..], b"not a zip file", b"PK\x03\x04 and no more"] {
+        let Err(error) = Timetable::from_zip(bytes) else {
+            panic!("{bytes:?} was read as a timetable");
+        };
+        assert!(matches!(error, TimetableError::Zip(_)), "{error}");
+    }
+}
+
+#[test]
+fn a_zip_file_without_one_of_the_tables_is_refused() {
+    for name in [
+        "agency.txt",
+        "stops.txt",
+        "routes.txt",
+        "trips.txt",
+        "stop_times.txt",
+    ] {
+        assert_eq!(
+            error_of(&bart().without(name)),
+            format!("the timetable has no {name}")
+        );
+    }
+}
+
+#[test]
+fn a_timetable_without_stops_lines_or_calls_is_refused() {
+    let no_positions = "stop_id,stop_name\n900201,19th Street Oakland\n";
+    assert_eq!(
+        error_of(&bart().with("stops.txt", no_positions)),
+        "the timetable holds no stop with a position"
+    );
+    let out_of_range =
+        "stop_id,stop_name,stop_lat,stop_lon\n900201,19th Street Oakland,137.8,-122.2\n";
+    assert_eq!(
+        error_of(&bart().with("stops.txt", out_of_range)),
+        "the timetable holds no stop with a position"
+    );
+    assert_eq!(
+        error_of(&bart().with("routes.txt", "route_id,route_short_name\n")),
+        "the timetable holds no line"
+    );
+    let other_trips = "trip_id,stop_id,stop_sequence\nunknown,900201,1\norange-n,900201,first\n";
+    assert_eq!(
+        error_of(&bart().with("stop_times.txt", other_trips)),
+        "the timetable holds no trip that calls at a stop"
+    );
+}
+
+#[test]
+fn rows_with_values_that_cannot_be_used_are_left_out() {
+    let stops = "stop_id,stop_name,stop_lat,stop_lon\n\
+                 900201,19th Street Oakland,37.808065,-122.268720\n\
+                 904601,Richmond,37.936795,-122.353004\n\
+                 N,Not a number,nan,-122.0\n\
+                 I,Without an end,inf,-122.0\n\
+                 ,Without an id,37.8,-122.2\n";
+    // The second row gives the trip of the first to another line, and the
+    // third names a line that the timetable does not have.
+    let trips = "route_id,service_id,trip_id\n\
+                 Orange-N,weekday,orange-n\n\
+                 Red-N,weekday,orange-n\n\
+                 Green-N,weekday,red-n\n";
+    let timetable = read(&bart().with("stops.txt", stops).with("trips.txt", trips));
+    let from = station_19th_street();
+
+    assert_eq!(timetable.stop_count(), 2);
+    assert_eq!(
+        boarding_stop(&timetable, "Orange-N", from, station_richmond()).as_deref(),
+        Some("900201")
+    );
+    assert_eq!(
+        boarding_stop(&timetable, "Red-N", from, station_richmond()),
+        None
+    );
+}
+
+#[test]
+fn rows_of_uneven_length_and_values_with_spaces_are_read() {
+    let stops = "stop_id, stop_name ,stop_lat,stop_lon,zone_id\n\
+                 900201 , 19th Street Oakland , 37.808065 , -122.268720\n\
+                 904601,\"Richmond\",37.936795,-122.353004,zone,more\n\
+                 900201,A second row with the same id,37.0,-122.0\n";
+    let timetable = read(&bart().with("stops.txt", stops));
+
+    assert_eq!(timetable.stop_count(), 2);
+    let boarding = timetable
+        .boarding("Orange-N", station_19th_street(), station_richmond())
+        .unwrap();
+    assert_eq!(boarding.stop.id, "900201");
+    assert_eq!(boarding.stop.name, "19th Street Oakland");
+}

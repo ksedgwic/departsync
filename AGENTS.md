@@ -20,7 +20,8 @@ Run these in `server/`:
 
 - `cargo build`
 - `cargo test` runs the whole suite.  It needs no network: the tests
-  read the saved feeds in `server/tests/data/`.
+  read the saved feeds in `server/tests/data/` and build small
+  timetables from the rows in `server/tests/common/`.
 - Before handing off a change: `cargo fmt`, and
   `cargo clippy --all-targets -- -D warnings`.
 

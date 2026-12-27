@@ -77,6 +77,7 @@ async fn start(token: Option<&str>) -> Started {
         walks: Some(
             WalkSource::new(format!("http://{service}/routes"), "key".to_string()).unwrap(),
         ),
+        setup: None,
         access: token.map(|token| AccessToken::new(token.to_string()).unwrap()),
         clock: || BART_FEED_TIME,
     };
@@ -229,6 +230,8 @@ async fn a_refused_request_does_not_learn_which_addresses_are_calls() {
         ("POST", DEPARTURES),
         ("DELETE", "/v1/walk"),
         ("OPTIONS", "/v1/walk"),
+        ("POST", "/v1/setup"),
+        ("GET", "/v1/timetables"),
         ("GET", "/v1/other"),
         ("GET", "/"),
     ] {
