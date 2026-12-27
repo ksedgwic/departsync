@@ -70,6 +70,9 @@ through the phone's connection or through its own.
 - The targets that the user sets up are saved on the watch only; the
   server keeps none.  They are in no backup of the watch and in no
   transfer to another device.
+- The server keeps the colour of each line that a way of a setup
+  rides, under the agency's code and the line's id.  It keeps no
+  place and no word with it.
 
 ## State
 

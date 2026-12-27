@@ -50,6 +50,7 @@ DEPARTSYNC_FEED_URL='https://feeds.example/tripupdates?agency={agency}' \
 | `DEPARTSYNC_GOOGLE_KEY_FILE` | A file that holds a Google Maps Platform key, and nothing else.  The walk call needs a key with the Routes API enabled.  The setup call needs the Routes API and the Places API (New). | not set: no walk call and no setup call |
 | `DEPARTSYNC_TIMETABLE_URL` | Address of the agencies' timetables as GTFS zip files.  `{agency}` is replaced by an agency code of `DEPARTSYNC_AGENCIES`.  The setup call needs it. | not set: no setup call |
 | `DEPARTSYNC_AGENCIES` | The agencies that the setup call makes targets for: their codes at the feed source and the timetable source, separated by commas.  A code can be followed by `=` and the word that the dial shows for the agency's transit, as in `BA=BART,AC`.  Without the word the dial shows the kind of vehicle, such as `bus`. | required with `DEPARTSYNC_TIMETABLE_URL` |
+| `DEPARTSYNC_LINE_COLOURS_FILE` | A file in which the setup call keeps the colours of the lines.  The server writes it, and it writes a second file beside it, so it needs the right to write in the file's directory.  "Line colours" describes the file. | not set: the colours are forgotten when the server stops |
 | `DEPARTSYNC_ACCESS_TOKEN_FILE` | A file that holds the access token, and nothing else.  With it the server answers only the requests that carry the token. | not set: anyone may ask |
 
 The server does not start when `DEPARTSYNC_FEED_URL` is not set, has
@@ -59,7 +60,11 @@ that cannot be read or that holds no key.  With
 `DEPARTSYNC_ACCESS_TOKEN_FILE` it does not start when the variable is
 empty, when the file cannot be read, or when the file holds no token
 or one that has a space or a character that is not ASCII.  Both files
-are read once, at the start.
+are read once, at the start.  With `DEPARTSYNC_LINE_COLOURS_FILE` and
+the setup call it does not start when the file cannot be read, when
+it holds something other than line colours, or when it cannot be
+written.  A file that is not there yet is made, and a file without
+text holds no colours.
 
 `DEPARTSYNC_TIMETABLE_URL` and `DEPARTSYNC_AGENCIES` belong together,
 and they need `DEPARTSYNC_GOOGLE_KEY_FILE`.  The server does not
@@ -258,7 +263,9 @@ The server makes the targets in these steps:
    place.  It asks for the ways that leave now, with alternatives.
 3. Of each way it takes the first ride: the agency, the line, and the
    places where the user gets on and off.  It also takes the time on
-   foot at the end of the way, from its last stop to the destination.
+   foot at the end of the way, from its last stop to the destination,
+   and the colour of each line that the way rides, also after a
+   change.
 4. It looks the ride up in the timetable of the agency.  The agency
    is found by its name.  The line is found by its short name, or by
    its long name when it has no short one.  The stop is
@@ -320,7 +327,7 @@ The answer:
 | `via` | The word of `DEPARTSYNC_AGENCIES` for the agency.  Without one it is the kind of vehicle: `bus`, `train`, `light rail`, `ferry`, `cable car` or `transit`. |
 | `destination` (of a target) | The `name` of the place. |
 | `agency`, `stopId` | The agency's code and the stop's `stop_id`, as the departures call takes them. |
-| `lines` | The lines to keep, each under its `route_id`: first the lines of the ways in their order, then the other lines in the order of the timetable.  A line can be in several targets.  `colour` is the Routes API's colour for the line when a way has the line, or else the timetable's, or else grey.  A colour in which red, green and blue are each below `40` of `ff` is passed over, because the dial draws a line's box on black.  `name` is the line's name when it has at most 3 characters.  A longer name does not fit into the dial's box for a line, and the field is left out. |
+| `lines` | The lines to keep, each under its `route_id`: first the lines of the ways in their order, then the other lines in the order of the timetable.  A line can be in several targets.  `colour` is the colour that the Routes API gave the line, in this answer or in an earlier one, or else the timetable's, or else grey.  "Line colours" says how the server keeps it.  A colour in which red, green and blue are each below `40` of `ff` is passed over, because the dial draws a line's box on black.  `name` is the line's name when it has at most 3 characters.  A longer name does not fit into the dial's box for a line, and the field is left out. |
 | `entrance` | The place where the walk on the street ends.  The Routes API ends the walk to a station with a step that it words as `Take entrance` and the entrance's name.  When the last step on foot before the ride is such a step, `entrance` is the place where it starts.  Otherwise it is the stop. |
 | `secondsToPlatform` | The time of that step: from the entrance to the platform.  0 at a stop on the street.  A step of more than an hour is not taken as an entrance. |
 | `warnings` | The problems of the timetables that the targets come from, and of each agency that has no timetable, one sentence for each.  "Timetables" lists the sentences. |
@@ -352,6 +359,59 @@ both fail, the answer tells the failure of the search for the origin.
 Each request sends the watch's position to Google, and with it the
 origin and the destination that the server searches for.  The
 requests do not go through a proxy from the environment.
+
+## Line colours
+
+The Routes API names the colour of a line only in a way that rides
+the line.  A target also holds lines that the answer at hand does not
+name.  The timetable's colour for such a line can be another one: AC
+Transit's timetable has one colour for each group of its lines.
+
+So the server keeps the Routes API's colour of each line, under the
+agency's code and the line's `route_id`.  Each answer of the Routes
+API to a setup call brings the colours of the lines that its ways
+ride.  A colour of the newer answer takes the place of the kept one,
+so the kept colours follow a colour that the Routes API changes.  An
+answer that rides a line without a colour leaves the kept one.
+
+The Routes API names the agency and the line of a ride by their
+names.  The server looks the line up as it does for a target: it is
+the line of that name that the agency's timetable has between the two
+stops of the ride.  So of two lines with one name each has its own
+colour, and a line of that name in another city does not change the
+colour.  A colour is not kept when the server has no timetable of the
+agency, or when the timetable has no such line.
+
+With `DEPARTSYNC_LINE_COLOURS_FILE` the colours are in that file, as
+JSON:
+
+```json
+{
+  "AC": {
+    "12": "#87d2df",
+    "72": "#249870"
+  }
+}
+```
+
+The server reads the file when it starts, and it writes the file once
+then and after each answer that changes a colour.  The new text goes
+to a second file with `.new` at the end of the name, which then takes
+the place of the first, so a server that is stopped in the middle
+leaves the old file whole.  The file that takes the place has the
+rights of a new file of the server's user, and it takes the place of
+a symbolic link at that name as well.  When the file cannot be
+written while the server runs, the server says so on its standard
+error, keeps the colours in memory and writes the file again after
+the next answer.
+
+The file is for one server.  Two servers with the same file would
+each write its own colours over the other's.  The file names the
+lines that the ways of the setup calls rode.  It holds no place, no
+time and no word of a user.
+
+Without the setting the server forgets the colours when it stops.  A
+line then has the timetable's colour until an answer names it again.
 
 ## Timetables
 
@@ -460,10 +520,16 @@ The answer:
   stop to the end of a ride, also a line that runs only at night or
   on some days, and one that takes much longer to get there.  A ride
   of a few stops in a city centre can bring ten lines and more.
-- The timetable's colour of a line need not be the line's own.  AC
-  Transit's timetable has one colour for each group of its lines, so
-  two lines of a target can have the same colour, and a line has
-  another colour when the Routes API names it.
+- A line has the timetable's colour until an answer of the Routes
+  API rides it for the first time.  AC Transit's timetable has one
+  colour for each group of its lines, so until then two lines of a
+  target can have the same colour.
+- A target has the colours that the server kept at the time of the
+  setup call.  A colour that changes later does not reach a target
+  that a client has saved.
+- The server removes no kept colour.  When a newer timetable gives a
+  line's `route_id` to another line, that line has the kept colour
+  until an answer of the Routes API rides it.
 - The setup call takes the first place that the Places API gives for
   the words.  It offers no choice among several places.
 - When the search for the origin finds no place, the search for the

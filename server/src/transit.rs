@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::colours::checked_colour;
 use crate::walk::Place;
 
 /// A client waits for the answer while the routes are asked for, so a slow
@@ -31,8 +32,6 @@ pub struct Ride {
     /// The line's short name, such as `12` or `Red-N`.  For a line without
     /// one it is the long name.
     pub line: String,
-    /// The line's colour as `#rrggbb`, when the service gives one.
-    pub colour: Option<String>,
     /// The kind of vehicle, as the Routes API names it: `BUS`, `SUBWAY`,
     /// `FERRY` and so on.
     pub vehicle: String,
@@ -56,6 +55,33 @@ pub struct Entrance {
     pub place: Place,
     /// The time from the entrance to the platform.
     pub seconds_to_platform: u32,
+}
+
+/// The colour that the routing service gives the line of one ride.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RideColour {
+    /// The agency's name, as the routing service writes it.
+    pub agency: String,
+    /// The line's name, as in `Ride::line`.
+    pub line: String,
+    /// Where the ride starts.
+    pub from: Place,
+    /// Where the ride ends.
+    pub to: Place,
+    /// `#rrggbb`.
+    pub colour: String,
+}
+
+/// What the setup takes from the ways of one answer.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ways {
+    /// The first ride of each way, the service's first choice first.  A way
+    /// that is a walk only has none.
+    pub rides: Vec<Ride>,
+    /// The colour of each ride's line, in the order of the answer: of the
+    /// first ride of a way and of the rides after a change.  A line that
+    /// several ways ride is here several times.
+    pub colours: Vec<RideColour>,
 }
 
 /// The routing service: Google's Routes API, or a stand-in with the same
@@ -203,6 +229,24 @@ struct TransitLine {
     vehicle: Vehicle,
 }
 
+impl TransitLine {
+    /// The name of the line's first agency.
+    fn agency(&self) -> &str {
+        self.agencies
+            .first()
+            .map_or("", |agency| agency.name.as_str())
+    }
+
+    /// The short name, or the long one for a line without it.
+    fn line(&self) -> &str {
+        if self.name_short.is_empty() {
+            &self.name
+        } else {
+            &self.name_short
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct AnswerAgency {
     #[serde(default)]
@@ -215,13 +259,6 @@ struct Vehicle {
     kind: String,
 }
 
-/// `#rrggbb` in small letters, when `colour` has that form.
-fn checked_colour(colour: &str) -> Option<String> {
-    let digits = colour.strip_prefix('#')?;
-    (digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| colour.to_ascii_lowercase())
-}
-
 /// The whole seconds of a time that the API writes as `130s`.
 fn seconds(duration: &str) -> Option<u32> {
     duration
@@ -232,11 +269,22 @@ fn seconds(duration: &str) -> Option<u32> {
 }
 
 /// The first ride of a route.  `None` for a route that is a walk only.
-fn first_ride(route: Route) -> Result<Option<Ride>, TransitError> {
+/// The colour of each ride's line is added to `colours`.
+fn first_ride(route: Route, colours: &mut Vec<RideColour>) -> Result<Option<Ride>, TransitError> {
     // The step before the ride, when it is a walk.
     let mut walk_before: Option<Step> = None;
     let mut first: Option<Ride> = None;
     for step in route.legs.into_iter().flat_map(|leg| leg.steps) {
+        if let Some(details) = &step.transit_details {
+            let line = &details.transit_line;
+            colours.extend(checked_colour(&line.color).map(|colour| RideColour {
+                agency: line.agency().to_string(),
+                line: line.line().to_string(),
+                from: details.stop_details.departure_stop.location.lat_lng,
+                to: details.stop_details.arrival_stop.location.lat_lng,
+                colour,
+            }));
+        }
         if let Some(ride) = &mut first {
             // A later ride begins the count again: the walk to it is a
             // change, not the end of the way.
@@ -280,18 +328,8 @@ fn first_ride(route: Route) -> Result<Option<Ride>, TransitError> {
         });
         let line = details.transit_line;
         first = Some(Ride {
-            agency: line
-                .agencies
-                .into_iter()
-                .next()
-                .map(|agency| agency.name)
-                .unwrap_or_default(),
-            line: if line.name_short.is_empty() {
-                line.name
-            } else {
-                line.name_short
-            },
-            colour: checked_colour(&line.color),
+            agency: line.agency().to_string(),
+            line: line.line().to_string(),
             vehicle: line.vehicle.kind,
             from,
             to,
@@ -329,9 +367,9 @@ impl TransitSource {
     }
 
     /// Asks for the ways from `from` to `to` by public transit that leave
-    /// now, and returns the first ride of each, the service's first choice
-    /// first.  A way that is a walk only is left out.
-    pub async fn first_rides(&self, from: Place, to: Place) -> Result<Vec<Ride>, TransitError> {
+    /// now, and returns the first ride of each and the colours of the
+    /// lines that they ride.
+    pub async fn ways(&self, from: Place, to: Place) -> Result<Ways, TransitError> {
         let request = RouteRequest {
             origin: from.into(),
             destination: to.into(),
@@ -356,10 +394,11 @@ impl TransitSource {
             .json()
             .await
             .map_err(|error| TransitError::Decode(error.without_url().to_string()))?;
-        let mut rides = Vec::new();
+        let mut ways = Ways::default();
         for route in answer.routes {
-            rides.extend(first_ride(route)?);
+            let ride = first_ride(route, &mut ways.colours)?;
+            ways.rides.extend(ride);
         }
-        Ok(rides)
+        Ok(ways)
     }
 }

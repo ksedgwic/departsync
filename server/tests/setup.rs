@@ -13,12 +13,13 @@ use axum::routing::post;
 use axum::{Json, Router};
 use departsync_server::access::AccessToken;
 use departsync_server::api::{AppState, Setup, router};
+use departsync_server::colours::{ColourStore, LineColours};
 use departsync_server::feed::FeedSource;
 use departsync_server::places::PlaceSource;
-use departsync_server::setup::{Agency, stop_rows, targets};
+use departsync_server::setup::{Agency, colours_in_answer, stop_rows, targets};
 use departsync_server::timetable::Timetable;
 use departsync_server::timetables::Timetables;
-use departsync_server::transit::{Ride, TransitSource};
+use departsync_server::transit::{Ride, RideColour, TransitSource};
 use departsync_server::walk::Place;
 use serde_json::{Value, json};
 
@@ -73,6 +74,9 @@ const STOP_53335: (f64, f64) = (37.806506, -122.26971);
 /// Broadway & 3rd St.
 const STOP_55222: (f64, f64) = (37.802652, -122.2724);
 const STOP_57080: (f64, f64) = (37.796891, -122.275956);
+
+/// The stop of both lines toward the north at Broadway & 3rd St.
+const STOP_59393: (f64, f64) = (37.796581, -122.275884);
 
 /// The last stop of line 12 toward the south, at Alice St & 2nd St.  Line 72
 /// does not come near it.
@@ -322,7 +326,15 @@ fn two_bus_ways(after: &[Value]) -> Value {
 /// has line 12 from Broadway & 19th St with a walk of 500 seconds at the
 /// end, and line 72 from its first stop with a walk whose time cannot be
 /// read.  26 is the two bus ways with this after line 72: a walk whose time
-/// cannot be read, line 12 and a walk of 531 seconds.
+/// cannot be read, line 12 and a walk of 531 seconds.  27 is one way, on
+/// line 12 without a colour from Broadway & 17th St to Broadway & 3rd St.
+/// 28 is the way of 24 with another colour for line 72.  29 is one way: line
+/// 12 without a colour to Broadway & 12th St, and from there line 72 with a
+/// colour.  30 is one way: a line of an agency without a timetable to
+/// Broadway & 12th St, and from there line 72 with a colour.  31 has line
+/// 12 without a colour to Broadway & 3rd St with a walk of 110 seconds at
+/// the end, and line 72 with a colour to Broadway & 12th St with a walk of
+/// 531 seconds.
 async fn routing_service(
     State(asked): State<Asked>,
     headers: HeaderMap,
@@ -446,6 +458,34 @@ async fn routing_service(
             bus_ride("12", None, STOP_55222, STOP_50292),
             walk_step("Walk to the destination", "531s", STOP_50292),
         ]),
+        Some(27.0) => one_way(&[bus_ride("12", None, STOP_50958, STOP_57080)]),
+        Some(28.0) => one_way(&[bus_ride("72", Some("#AA3366"), STOP_50958, STOP_57080)]),
+        Some(29.0) => one_way(&[
+            bus_ride("12", None, STOP_50958, STOP_55222),
+            walk_step("Walk to the other stop", "60s", STOP_55222),
+            bus_ride("72", Some("#249870"), STOP_55222, STOP_57080),
+        ]),
+        Some(30.0) => one_way(&[
+            ride_step(
+                "A Shuttle Company",
+                "Shuttle",
+                None,
+                "BUS",
+                FROM,
+                STOP_55222,
+            ),
+            bus_ride("72", Some("#249870"), STOP_55222, STOP_57080),
+        ]),
+        Some(31.0) => json!({"routes": [
+            route(&[
+                bus_ride("12", None, STOP_50958, STOP_57080),
+                walk_step("Walk to the destination", "110s", STOP_57080),
+            ]),
+            route(&[
+                bus_ride("72", Some("#249870"), STOP_50958, STOP_55222),
+                walk_step("Walk to the destination", "531s", STOP_55222),
+            ]),
+        ]}),
         Some(latitude) if latitude == RICHMOND.0 => ways_to_richmond(),
         _ => ways_to_jack_london(),
     };
@@ -495,6 +535,21 @@ async fn start_with(
     }
 }
 
+/// The server of `start` with `colours` as its store of line colours.
+async fn start_with_store(colours: ColourStore) -> Started {
+    let places_asked = Asked::default();
+    let routes_asked = Asked::default();
+    let service = serve(services(&places_asked, &routes_asked)).await;
+    let mut setup = setup_with(service, timetables("BA=BART,AC", &["BA", "AC"]));
+    setup.colours = Arc::new(colours);
+    let server = start_server(Some(setup), || IN_OCTOBER, None).await;
+    Started {
+        server,
+        places_asked,
+        routes_asked,
+    }
+}
+
 /// The two stand-ins at `/places` and `/routes`.
 fn services(places_asked: &Asked, routes_asked: &Asked) -> Router {
     Router::new()
@@ -528,6 +583,7 @@ fn setup_with(service: SocketAddr, timetables: Timetables) -> Setup {
         places: PlaceSource::new(format!("http://{service}/places"), KEY.to_string()).unwrap(),
         transit: TransitSource::new(format!("http://{service}/routes"), KEY.to_string()).unwrap(),
         timetables: Arc::new(timetables),
+        colours: Arc::new(ColourStore::in_memory()),
     }
 }
 
@@ -870,6 +926,116 @@ async fn the_shortest_walk_is_that_of_a_way_with_a_timetable() {
     // 600 and 1000 seconds are compared with each other, not with it.
     assert_eq!(status, StatusCode::OK);
     assert_eq!(line_ids(&answer, 0), ["12", "72"]);
+}
+
+/// The colour of line 72 in the target of the answer for the way on line 12
+/// from Broadway & 17th St to Broadway & 3rd St.  The routing service names
+/// line 12 alone there, and the timetable, which has no colour for line 72,
+/// adds that line.
+async fn colour_of_line_72(started: &Started) -> Value {
+    let (status, answer) = post_setup(started.server, request_to(27.0)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(line_ids(&answer, 0), ["12", "72"]);
+    answer["targets"][0]["lines"]["72"]["colour"].clone()
+}
+
+#[tokio::test]
+async fn a_line_keeps_the_colour_of_an_earlier_answer_until_a_newer_one() {
+    let started = start().await;
+    assert_eq!(colour_of_line_72(&started).await, "#9e9e9e");
+
+    // An answer that rides line 72 brings its colour.
+    post_setup(started.server, request_to(24.0)).await;
+    assert_eq!(colour_of_line_72(&started).await, "#249870");
+
+    // A later answer has another colour for the line.
+    post_setup(started.server, request_to(28.0)).await;
+    assert_eq!(colour_of_line_72(&started).await, "#aa3366");
+
+    // The first answer comes again.  It is the newer one now, so the line
+    // has its colour again.
+    post_setup(started.server, request_to(24.0)).await;
+    assert_eq!(colour_of_line_72(&started).await, "#249870");
+
+    // An answer that rides the line without a colour leaves the colour.
+    let (_, answer) = post_setup(started.server, request_to(16.0)).await;
+    assert_eq!(answer["targets"][0]["lines"]["72"]["colour"], "#249870");
+    assert_eq!(colour_of_line_72(&started).await, "#249870");
+}
+
+#[tokio::test]
+async fn the_colour_of_a_line_after_a_change_is_taken() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_to(29.0)).await;
+
+    // The way starts on line 12 and goes on with line 72.  Line 72 calls
+    // at the first stop as well, so it is in the target, with the colour
+    // of the ride after the change.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        answer["targets"][0]["lines"],
+        json!({
+            "12": {"colour": "#2b589c", "name": "12"},
+            "72": {"colour": "#249870", "name": "72"},
+        })
+    );
+    assert_eq!(colour_of_line_72(&started).await, "#249870");
+}
+
+#[tokio::test]
+async fn the_colour_of_a_way_that_is_left_out_for_its_walk_is_taken() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_to(31.0)).await;
+
+    // The way on line 72 is left out.  The timetable has the line for the
+    // target, because it goes on to the end of the ride on line 12.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        answer["targets"][0]["lines"],
+        json!({
+            "12": {"colour": "#2b589c", "name": "12"},
+            "72": {"colour": "#249870", "name": "72"},
+        })
+    );
+}
+
+#[tokio::test]
+async fn the_colours_of_an_answer_without_a_target_are_kept() {
+    let started = start().await;
+    assert_eq!(colour_of_line_72(&started).await, "#9e9e9e");
+
+    // The way starts with a line of an agency without a timetable.
+    assert_error(
+        &started,
+        request_to(30.0),
+        StatusCode::NOT_FOUND,
+        "the ways to the destination start at no stop that this server has a timetable for",
+    )
+    .await;
+    assert_eq!(colour_of_line_72(&started).await, "#249870");
+}
+
+#[tokio::test]
+async fn an_answer_has_its_colours_when_the_file_cannot_be_written() {
+    let directory = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("setup-colours");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir(&directory).unwrap();
+    let file = directory.join("line-colours.json");
+    let started = start_with_store(ColourStore::open(file.clone()).unwrap()).await;
+
+    post_setup(started.server, request_to(24.0)).await;
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "{\n  \"AC\": {\n    \"72\": \"#249870\"\n  }\n}\n"
+    );
+
+    // The place of the file is gone.  The answer has the newer colour all
+    // the same, and so has the answer after it.
+    std::fs::remove_dir_all(&directory).unwrap();
+    let (status, answer) = post_setup(started.server, request_to(28.0)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"][0]["lines"]["72"]["colour"], "#aa3366");
+    assert_eq!(colour_of_line_72(&started).await, "#aa3366");
 }
 
 #[tokio::test]
@@ -1386,7 +1552,7 @@ async fn an_error_of_a_source_names_neither_the_key_nor_the_places() {
         Ok(found) => panic!("the search found {found:?}"),
         Err(error) => error.to_string(),
     };
-    let transit_error = match transit.first_rides(place(FROM), place(JACK_LONDON)).await {
+    let transit_error = match transit.ways(place(FROM), place(JACK_LONDON)).await {
         Ok(rides) => panic!("the service found {rides:?}"),
         Err(error) => error.to_string(),
     };
@@ -1485,10 +1651,9 @@ fn a_line_of_one_agency_is_not_taken_for_the_line_of_another_with_the_same_id() 
         );
     let other = Timetable::from_zip(&other_files.zip()).unwrap();
     let ac = Timetable::from_zip(&ac_transit().zip()).unwrap();
-    let ride = |agency: &str, line: &str, colour: &str, to: (f64, f64)| Ride {
+    let ride = |agency: &str, line: &str, to: (f64, f64)| Ride {
         agency: agency.to_string(),
         line: line.to_string(),
-        colour: Some(colour.to_string()),
         vehicle: "BUS".to_string(),
         from: place(STOP_50958),
         to: place(to),
@@ -1508,10 +1673,15 @@ fn a_line_of_one_agency_is_not_taken_for_the_line_of_another_with_the_same_id() 
         },
     ];
     let rides = [
-        ride("Other Transit", "12", "#00ff00", STOP_50292),
-        ride("AC TRANSIT", "72", "#0000ff", STOP_57080),
+        ride("Other Transit", "12", STOP_50292),
+        ride("AC TRANSIT", "72", STOP_57080),
     ];
-    let targets = targets(&rides, &agencies, "Work");
+    let seen = [
+        ride_colour("Other Transit", "12", STOP_50958, STOP_50292, "#00ff00"),
+        ride_colour("AC TRANSIT", "72", STOP_50958, STOP_57080, "#0000ff"),
+    ];
+    let colours = colours_in_answer(&seen, &agencies);
+    let targets = targets(&rides, &agencies, "Work", &colours);
     let lines = |target: usize| -> Vec<(&str, &str)> {
         let lines = targets[target].lines.iter();
         lines
@@ -1519,8 +1689,8 @@ fn a_line_of_one_agency_is_not_taken_for_the_line_of_another_with_the_same_id() 
             .collect()
     };
 
-    // Each ride gives its colour to the line of its own agency.  The
-    // other line has the colour of that agency's timetable, or none.
+    // Each colour is that of the line of its own agency.  The other line
+    // has the colour of that agency's timetable, or none.
     assert_eq!(targets.len(), 2);
     assert_eq!(targets[0].agency, "OT");
     assert_eq!(lines(0), [("12", "#00ff00"), ("72", "#9e9e9e")]);
@@ -1529,12 +1699,29 @@ fn a_line_of_one_agency_is_not_taken_for_the_line_of_another_with_the_same_id() 
     assert_eq!(lines(1), [("72", "#0000ff"), ("12", "#2b589c")]);
 }
 
+/// The colour `colour` for the line of a ride from `from` to `to`, as the
+/// routing service names the agency and the line.
+fn ride_colour(
+    agency: &str,
+    line: &str,
+    from: (f64, f64),
+    to: (f64, f64),
+    colour: &str,
+) -> RideColour {
+    RideColour {
+        agency: agency.to_string(),
+        line: line.to_string(),
+        from: place(from),
+        to: place(to),
+        colour: colour.to_string(),
+    }
+}
+
 /// A ride by bus on `line` that ends with a walk of `walk` seconds.
-fn bus(line: &str, colour: Option<&str>, from: (f64, f64), to: (f64, f64), walk: u32) -> Ride {
+fn bus(line: &str, from: (f64, f64), to: (f64, f64), walk: u32) -> Ride {
     Ride {
         agency: "AC Transit".to_string(),
         line: line.to_string(),
-        colour: colour.map(str::to_string),
         vehicle: "BUS".to_string(),
         from: place(from),
         to: place(to),
@@ -1543,16 +1730,36 @@ fn bus(line: &str, colour: Option<&str>, from: (f64, f64), to: (f64, f64), walk:
     }
 }
 
-/// The targets for `rides` with the timetable `files` of AC Transit: the
-/// stop of each, and its lines with their colours in their order.
-fn bus_targets(files: &common::Files, rides: &[Ride]) -> Vec<(String, Vec<(String, String)>)> {
+/// The targets for `rides` with the timetable `files` of AC Transit, when
+/// the routing service gives the colours `seen`, each for the ride on the
+/// line of that name: the stop of each target, and its lines with their
+/// colours in their order.
+fn bus_targets(
+    files: &common::Files,
+    rides: &[Ride],
+    seen: &[(&str, &str)],
+) -> Vec<(String, Vec<(String, String)>)> {
     let timetable = Timetable::from_zip(&files.zip()).unwrap();
     let agencies = [Agency {
         code: "AC",
         via: None,
         timetable: &timetable,
     }];
-    targets(rides, &agencies, "Work")
+    let seen: Vec<RideColour> = seen
+        .iter()
+        .map(|(line, colour)| {
+            let ride = rides.iter().find(|ride| ride.line == *line).unwrap();
+            RideColour {
+                agency: ride.agency.clone(),
+                line: ride.line.clone(),
+                from: ride.from,
+                to: ride.to,
+                colour: colour.to_string(),
+            }
+        })
+        .collect();
+    let colours = colours_in_answer(&seen, &agencies);
+    targets(rides, &agencies, "Work", &colours)
         .into_iter()
         .map(|target| {
             let lines = target.lines.into_iter();
@@ -1569,16 +1776,16 @@ fn line(id: &str, colour: &str) -> (String, String) {
 }
 
 #[test]
-fn a_ride_gives_its_line_the_colour_at_each_stop() {
+fn a_line_has_its_colour_at_each_stop() {
     // Line 12 starts at 19th Street and line 72 at 17th Street, where line
     // 12 calls as well.
     let rides = [
-        bus("12", Some("#87d2df"), STOP_54700, STOP_50292, 0),
-        bus("72", None, STOP_50958, STOP_57080, 0),
+        bus("12", STOP_54700, STOP_50292, 0),
+        bus("72", STOP_50958, STOP_57080, 0),
     ];
 
     assert_eq!(
-        bus_targets(&ac_transit(), &rides),
+        bus_targets(&ac_transit(), &rides, &[("12", "#87d2df")]),
         [
             ("54700".to_string(), vec![line("12", "#87d2df")]),
             (
@@ -1593,14 +1800,15 @@ fn a_ride_gives_its_line_the_colour_at_each_stop() {
 fn a_line_that_the_timetable_brings_back_keeps_the_colour_of_its_way() {
     let rides = |walk: u32| {
         [
-            bus("72", Some("#249870"), STOP_50958, STOP_55222, walk),
-            bus("12", None, STOP_50958, STOP_57080, 0),
+            bus("72", STOP_50958, STOP_55222, walk),
+            bus("12", STOP_50958, STOP_57080, 0),
         ]
     };
+    let seen = [("72", "#249870")];
 
     // The way on line 72 is kept, and its line comes first.
     assert_eq!(
-        bus_targets(&ac_transit(), &rides(420)),
+        bus_targets(&ac_transit(), &rides(420), &seen),
         [(
             "50958".to_string(),
             vec![line("72", "#249870"), line("12", "#2b589c")]
@@ -1610,7 +1818,7 @@ fn a_line_that_the_timetable_brings_back_keeps_the_colour_of_its_way() {
     // St, where the ride on line 12 ends, so the timetable has it for the
     // target.  It comes after the line of the ride.
     assert_eq!(
-        bus_targets(&ac_transit(), &rides(421)),
+        bus_targets(&ac_transit(), &rides(421), &seen),
         [(
             "50958".to_string(),
             vec![line("12", "#2b589c"), line("72", "#249870")]
@@ -1622,12 +1830,12 @@ fn a_line_that_the_timetable_brings_back_keeps_the_colour_of_its_way() {
 fn a_stop_whose_only_way_is_left_out_is_no_target() {
     let rides = |walk: u32| {
         [
-            bus("12", None, STOP_54700, STOP_50292, 0),
-            bus("72", None, STOP_59567, STOP_55222, walk),
+            bus("12", STOP_54700, STOP_50292, 0),
+            bus("72", STOP_59567, STOP_55222, walk),
         ]
     };
     let stops = |walk: u32| -> Vec<String> {
-        let targets = bus_targets(&ac_transit(), &rides(walk));
+        let targets = bus_targets(&ac_transit(), &rides(walk), &[]);
         targets.into_iter().map(|(stop, _)| stop).collect()
     };
 
@@ -1638,13 +1846,13 @@ fn a_stop_whose_only_way_is_left_out_is_no_target() {
 #[test]
 fn a_colour_close_to_black_is_not_used() {
     // The dial draws a line's box on black.
-    for (of_timetable, of_ride, expected) in [
+    for (of_timetable, of_service, expected) in [
         ("000000", None, "#9e9e9e"),
         ("3F3F3F", None, "#9e9e9e"),
         ("3F3F40", None, "#3f3f40"),
         ("003F40", None, "#003f40"),
         ("400000", None, "#400000"),
-        // The colour of the ride comes first when it can be shown.
+        // The routing service's colour comes first when it can be shown.
         ("2B589C", Some("#87d2df"), "#87d2df"),
         ("2B589C", Some("#101010"), "#2b589c"),
         ("000000", Some("#101010"), "#9e9e9e"),
@@ -1655,12 +1863,16 @@ fn a_colour_close_to_black_is_not_used() {
              72,AC,72,,3,\n"
         );
         let files = ac_transit().with("routes.txt", &routes);
-        let rides = [bus("12", of_ride, STOP_50958, STOP_50292, 0)];
+        let rides = [bus("12", STOP_50958, STOP_50292, 0)];
+        let seen: Vec<(&str, &str)> = of_service
+            .map(|colour| ("12", colour))
+            .into_iter()
+            .collect();
 
         assert_eq!(
-            bus_targets(&files, &rides),
+            bus_targets(&files, &rides, &seen),
             [("50958".to_string(), vec![line("12", expected)])],
-            "{of_timetable} {of_ride:?}"
+            "{of_timetable} {of_service:?}"
         );
     }
 }
@@ -1676,14 +1888,13 @@ fn the_lines_that_the_timetable_adds_are_in_its_order() {
     let rides = [Ride {
         agency: "Bay Area Rapid Transit".to_string(),
         line: "Yellow-S".to_string(),
-        colour: None,
         vehicle: "SUBWAY".to_string(),
         from: place(STATION_19TH),
         to: place((37.8035, -122.2716)),
         entrance: None,
         seconds_from_last_stop: Some(0),
     }];
-    let targets = targets(&rides, &agencies, "Work");
+    let targets = targets(&rides, &agencies, "Work", &LineColours::default());
     let ids: Vec<&str> = targets[0]
         .lines
         .iter()
@@ -1697,12 +1908,81 @@ fn the_lines_that_the_timetable_adds_are_in_its_order() {
 }
 
 #[test]
+fn the_colours_of_an_answer_are_those_of_the_lines_of_the_timetables() {
+    // Two lines of this timetable have the name 72.  One runs toward the
+    // south and the other toward the north.
+    let files = ac_transit()
+        .with(
+            "routes.txt",
+            "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n\
+             12,AC,12,,3,2B589C\n\
+             72,AC,72,,3,\n\
+             72-owl,AC,72,,3,\n",
+        )
+        .with(
+            "trips.txt",
+            "route_id,service_id,trip_id,direction_id\n\
+             12,weekday,12-south,1\n\
+             12,weekday,12-north,0\n\
+             72,weekday,72-south,1\n\
+             72-owl,weekday,72-north,0\n",
+        );
+    let ac = Timetable::from_zip(&files.zip()).unwrap();
+    let bart = Timetable::from_zip(&bart().zip()).unwrap();
+    let agencies = [
+        Agency {
+            code: "AC",
+            via: None,
+            timetable: &ac,
+        },
+        Agency {
+            code: "BA",
+            via: Some("BART"),
+            timetable: &bart,
+        },
+    ];
+    let seen = [
+        ride_colour("AC Transit", "72", STOP_50958, STOP_57080, "#249870"),
+        // The first colour of a line is taken.
+        ride_colour("AC Transit", "72", STOP_50958, STOP_55222, "#aa3366"),
+        // This ride goes toward the north, so it is on the other line of
+        // that name.
+        ride_colour("AC Transit", "72", STOP_59393, STOP_53335, "#bb4477"),
+        ride_colour(
+            "Bay Area Rapid Transit",
+            "Red-N",
+            STATION_19TH,
+            RICHMOND,
+            "#f20000",
+        ),
+        // An agency without a timetable here, a line that the agency's
+        // timetable does not have, a line of the other agency, and a ride
+        // that starts far from every stop of its line.
+        ride_colour("A Shuttle Company", "12", STOP_50958, STOP_57080, "#111111"),
+        ride_colour("AC Transit", "99", STOP_50958, STOP_57080, "#222222"),
+        ride_colour(
+            "Bay Area Rapid Transit",
+            "12",
+            STOP_50958,
+            STOP_57080,
+            "#333333",
+        ),
+        ride_colour("AC Transit", "12", RICHMOND, STOP_57080, "#444444"),
+    ];
+
+    let mut expected = LineColours::default();
+    expected.set("AC", "72", "#249870");
+    expected.set("AC", "72-owl", "#bb4477");
+    expected.set("BA", "Red-N", "#f20000");
+    assert_eq!(colours_in_answer(&seen, &agencies), expected);
+}
+
+#[test]
 fn the_word_for_the_transit_comes_from_the_setting_or_the_vehicle() {
     let timetable = Timetable::from_zip(&bart().zip()).unwrap();
     let ride = |vehicle: &str| Ride {
         agency: "Bay Area Rapid Transit".to_string(),
         line: "Orange-N".to_string(),
-        colour: None,
         vehicle: vehicle.to_string(),
         from: place(STATION_19TH),
         to: place(RICHMOND),
@@ -1715,7 +1995,12 @@ fn the_word_for_the_transit_comes_from_the_setting_or_the_vehicle() {
             via: word,
             timetable: &timetable,
         };
-        let targets = targets(&[ride(vehicle)], &[agency], "Richmond");
+        let targets = targets(
+            &[ride(vehicle)],
+            &[agency],
+            "Richmond",
+            &LineColours::default(),
+        );
         assert_eq!(targets.len(), 1, "{vehicle}");
         targets[0].via.clone()
     };

@@ -15,6 +15,7 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
 use departsync_server::api::{AppState, Setup, router};
+use departsync_server::colours::ColourStore;
 use departsync_server::feed::FeedSource;
 use departsync_server::gtfs_rt::{
     FeedEntity, FeedHeader, FeedMessage, StopTimeUpdate, TripDescriptor, TripUpdate,
@@ -598,6 +599,7 @@ async fn start_server(timetables: Option<Timetables>, clock: fn() -> i64) -> Soc
         places: PlaceSource::new(format!("http://{unused}/places"), key.clone()).unwrap(),
         transit: TransitSource::new(format!("http://{unused}/routes"), key.clone()).unwrap(),
         timetables: Arc::new(timetables),
+        colours: Arc::new(ColourStore::in_memory()),
     });
     let state = AppState {
         feeds: FeedSource::new(format!("http://{unused}/feed?agency={{agency}}")).unwrap(),

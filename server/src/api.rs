@@ -15,10 +15,11 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::access::AccessToken;
+use crate::colours::ColourStore;
 use crate::departures::{Departure, departures_at_stop};
 use crate::feed::FeedSource;
 use crate::places::{FoundPlace, PlaceError, PlaceSource};
-use crate::setup::{Agency, Target, targets};
+use crate::setup::{Agency, Target, colours_in_answer, targets};
 use crate::timetables::{TimetableStatus, Timetables};
 use crate::transit::TransitSource;
 use crate::walk::{Place, Walk, WalkError, WalkSource};
@@ -37,6 +38,8 @@ pub struct Setup {
     pub places: PlaceSource,
     pub transit: TransitSource,
     pub timetables: Arc<Timetables>,
+    /// The colours that the routing service has given the lines.
+    pub colours: Arc<ColourStore>,
 }
 
 /// What the calls need to answer a request.
@@ -380,15 +383,15 @@ async fn setup(
     let origin = origin?.map(|found| named(found, origin_words.unwrap_or_default()));
     let destination = named(destination?, destination_words);
     let start = origin.as_ref().map_or(params.from, |origin| origin.place);
-    let rides = setup
+    let ways = setup
         .transit
-        .first_rides(start, destination.place)
+        .ways(start, destination.place)
         .await
         .map_err(|error| {
             let _ = writeln!(std::io::stderr(), "transit routes: {error}");
             ApiError::RoutingUnavailable
         })?;
-    if rides.is_empty() {
+    if ways.rides.is_empty() {
         return Err(ApiError::NoTransitRoute);
     }
     let agencies: Vec<Agency<'_>> = covered
@@ -399,7 +402,15 @@ async fn setup(
             timetable: &agency.timetable,
         })
         .collect();
-    let targets = targets(&rides, &agencies, &destination.name);
+    // The colours of this answer are taken in first, so a target has them.
+    let (colours, kept) = setup
+        .colours
+        .learn(colours_in_answer(&ways.colours, &agencies))
+        .await;
+    if let Err(error) = kept {
+        let _ = writeln!(std::io::stderr(), "line colours: {error}");
+    }
+    let targets = targets(&ways.rides, &agencies, &destination.name, &colours);
     if targets.is_empty() {
         return Err(ApiError::NoStopCovered);
     }

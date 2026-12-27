@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use departsync_server::access::AccessToken;
 use departsync_server::api::{AppState, Setup, router, system_time};
+use departsync_server::colours::ColourStore;
 use departsync_server::feed::FeedSource;
 use departsync_server::places::{GOOGLE_PLACES_URL, PlaceSource};
 use departsync_server::timetables::{TimetableSource, Timetables};
@@ -28,6 +29,10 @@ const TIMETABLE_URL_VAR: &str = "DEPARTSYNC_TIMETABLE_URL";
 
 /// The agencies that the setup call covers, as in `BA=BART,AC`.
 const AGENCIES_VAR: &str = "DEPARTSYNC_AGENCIES";
+
+/// A file in which the setup call keeps the colours of the lines.  The
+/// server writes it.
+const LINE_COLOURS_FILE_VAR: &str = "DEPARTSYNC_LINE_COLOURS_FILE";
 
 /// A file that holds the access token.  With it the server answers only
 /// the requests that carry the token.
@@ -121,6 +126,17 @@ fn setup(google_key: Option<String>, feeds: &FeedSource) -> Result<Option<Setup>
         .map_err(|error| format!("{GOOGLE_KEY_FILE_VAR}: {error}"))?;
     let transit = TransitSource::new(GOOGLE_ROUTES_URL.to_string(), key)
         .map_err(|error| format!("{GOOGLE_KEY_FILE_VAR}: {error}"))?;
+    let colours = match setting(LINE_COLOURS_FILE_VAR) {
+        Some(file) => ColourStore::open(file.into())
+            .map_err(|error| format!("{LINE_COLOURS_FILE_VAR}: {error}"))?,
+        None => {
+            eprintln!(
+                "departsync-server: line colours are not kept over a restart: \
+                 {LINE_COLOURS_FILE_VAR} is not set"
+            );
+            ColourStore::in_memory()
+        }
+    };
     // The server answers its other calls while the timetables are fetched.
     tokio::spawn(
         timetables
@@ -131,5 +147,6 @@ fn setup(google_key: Option<String>, feeds: &FeedSource) -> Result<Option<Setup>
         places,
         transit,
         timetables,
+        colours: Arc::new(colours),
     }))
 }

@@ -4,8 +4,9 @@
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
+use crate::colours::LineColours;
 use crate::timetable::{Boarding, Timetable};
-use crate::transit::Ride;
+use crate::transit::{Ride, RideColour};
 use crate::walk::Place;
 
 /// The colour of a line for which neither the routing service nor the
@@ -175,6 +176,34 @@ fn shows_on_black(colour: &str) -> bool {
     })
 }
 
+/// The colours that one answer of the routing service gives, for the lines
+/// of the agencies' timetables: under the agency's code and the line's id.
+///
+/// The routing service names an agency and a line by their names.  The
+/// line of a ride is looked up as for a target: it is the line of that name
+/// that the agency's timetable has between the two stops of the ride.  So a
+/// line of the same name elsewhere does not get the colour.  A colour is
+/// left out when its agency has no timetable here, or when the timetable
+/// has no such line.  Of two colours for one line the first is taken.
+pub fn colours_in_answer(seen: &[RideColour], agencies: &[Agency<'_>]) -> LineColours {
+    let mut colours = LineColours::default();
+    for seen in seen {
+        let Some(agency) = agencies
+            .iter()
+            .find(|agency| agency.timetable.is_agency(&seen.agency))
+        else {
+            continue;
+        };
+        let Some(boarding) = agency.timetable.boarding(&seen.line, seen.from, seen.to) else {
+            continue;
+        };
+        if colours.of(agency.code, &boarding.line.id).is_none() {
+            colours.set(agency.code, &boarding.line.id, &seen.colour);
+        }
+    }
+    colours
+}
+
 /// A ride whose agency has a timetable here, with the stop and the line
 /// that the timetable has for it.
 struct Found<'r, 't> {
@@ -201,10 +230,15 @@ struct Found<'r, 't> {
 /// same ride at another time, and a line of the ways can call at several
 /// stops near the user.
 ///
-/// A line has the colour that the routing service gives it in any of the
-/// ways, also in one that was left out for its walk.  Without it the colour
-/// is the timetable's.
-pub fn targets(rides: &[Ride], agencies: &[Agency<'_>], destination: &str) -> Vec<Target> {
+/// A line has the colour that `colours` holds for it: the routing service's
+/// colour, from this answer or an earlier one.  Without it the colour is the
+/// timetable's.
+pub fn targets(
+    rides: &[Ride],
+    agencies: &[Agency<'_>],
+    destination: &str,
+    colours: &LineColours,
+) -> Vec<Target> {
     let found: Vec<Found<'_, '_>> = rides
         .iter()
         .filter_map(|ride| {
@@ -259,10 +293,9 @@ pub fn targets(rides: &[Ride], agencies: &[Agency<'_>], destination: &str) -> Ve
             if lines.iter().any(|known| known.id == line.id) {
                 continue;
             }
-            let colour = found
-                .iter()
-                .filter(|way| way.agency.code == agency.code && way.boarding.line.id == line.id)
-                .filter_map(|way| way.ride.colour.as_deref())
+            let colour = colours
+                .of(agency.code, &line.id)
+                .into_iter()
                 .chain(line.colour.as_deref())
                 .find(|colour| shows_on_black(colour))
                 .unwrap_or(NO_COLOUR);

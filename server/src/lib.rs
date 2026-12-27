@@ -2,6 +2,7 @@
 
 pub mod access;
 pub mod api;
+pub mod colours;
 pub mod departures;
 pub mod feed;
 pub mod gtfs_rt;
