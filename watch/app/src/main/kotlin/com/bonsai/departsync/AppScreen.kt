@@ -42,8 +42,8 @@ private sealed interface Aside {
     /** The setup of a new target. */
     data object Setup : Aside
 
-    /** The question whether [target] is to be removed. */
-    data class Removing(val target: Target) : Aside
+    /** The edit screen of the saved target [target], where the user renames or removes it. */
+    data class Editing(val target: Target) : Aside
 }
 
 /**
@@ -69,9 +69,10 @@ private sealed interface Aside {
  * The chooser's last button opens the setup of a new target, which makes
  * its requests with [setup].  The target that the user taps there is saved
  * in [targets] and its dial is shown.  A long press on the button of a
- * saved target asks whether to remove it.  A swipe to the right goes from
- * either back to the chooser.  While one of the two is in front, the screen
- * does not select by the position.
+ * saved target opens its edit screen, where the user renames or removes it;
+ * the new name is asked for with the recognizer of [setup].  A swipe to the
+ * right goes from either back to the chooser.  While one of the two is in
+ * front, the screen does not select by the position.
  */
 @Composable
 fun AppScreen(
@@ -150,11 +151,11 @@ fun AppScreen(
                 list,
                 onChoose = { selection = shown.chosen(it) },
                 onNew = { aside = Aside.Setup },
-                canRemove = targets::isSaved,
-                onRemove = { aside = Aside.Removing(it) },
+                canEdit = targets::isSaved,
+                onEdit = { aside = Aside.Editing(it) },
             )
         } else {
-            Chooser(shown.targets, list, onChoose = {}, onNew = {}, canRemove = { false }, onRemove = {})
+            Chooser(shown.targets, list, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
         }
     }
     val dial = shown.dial
@@ -170,12 +171,21 @@ fun AppScreen(
                 })
             }
         }
-        is Aside.Removing -> BasicSwipeToDismissBox(onDismissed = { aside = null }) { behind ->
+        is Aside.Editing -> BasicSwipeToDismissBox(onDismissed = { aside = null }) { behind ->
             if (behind) {
                 chooser(false)
             } else {
-                RemoveQuestion(
+                EditScreen(
                     front.target,
+                    setup.hear,
+                    onRename = { name ->
+                        val renamed = targets.rename(front.target, name)
+                        if (renamed != null) {
+                            selection = shown.withRenamed(front.target, renamed, targets.all)
+                            aside = null
+                        }
+                        renamed != null
+                    },
                     onRemove = {
                         targets.remove(front.target)
                         selection = shown.without(targets.all)

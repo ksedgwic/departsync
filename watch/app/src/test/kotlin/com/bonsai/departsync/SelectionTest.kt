@@ -230,6 +230,24 @@ class SelectionTest {
     }
 
     @Test
+    fun afterATargetIsRenamedTheChooserIsShownWithItAtTheSamePlace() {
+        val toThePier = TO_LAKE.copy(destination = "Pier")
+        val chooser = selectionAt(FOUR_TARGETS, MARKET)
+        assertEquals(listOf(TO_HILLS, TO_LAKE, TO_HARBOR, TO_DEPOT), chooser.targets)
+
+        val renamed = chooser.withRenamed(TO_LAKE, toThePier, listOf(TO_HARBOR, TO_HILLS, TO_DEPOT, toThePier))
+
+        assertNull(renamed.dial)
+        assertFalse(renamed.byHand)
+        assertEquals(listOf(TO_HILLS, toThePier, TO_HARBOR, TO_DEPOT), renamed.targets)
+        // A build target that comes back in the place of the renamed one is listed last.
+        assertEquals(
+            listOf(TO_HILLS, toThePier, TO_HARBOR, TO_DEPOT, TO_LAKE),
+            chooser.withRenamed(TO_LAKE, toThePier, FOUR_TARGETS + toThePier).targets,
+        )
+    }
+
+    @Test
     fun withoutAPositionTheSelectionStays() {
         val shownOnes = listOf(
             selectionAt(FOUR_TARGETS, LIBRARY),

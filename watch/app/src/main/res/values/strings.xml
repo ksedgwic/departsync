@@ -35,8 +35,16 @@
     <string name="ask_again">Ask again</string>
     <!-- Asks the server again with the same words. -->
     <string name="try_again">Try again</string>
-    <!-- Above the destination and the stop of a target that the user pressed long in the chooser. -->
-    <string name="remove_question">Remove this target?</string>
+    <!-- The buttons under the destination and the stop of a saved target that the user pressed long in the chooser. -->
+    <string name="rename">Rename</string>
     <string name="remove">Remove</string>
     <string name="keep">Keep</string>
+    <!-- The question for a target's new name, which the speech recognizer shows, and the label above the name that it heard. -->
+    <string name="new_name">New name</string>
+    <!-- Saves the name that the recognizer heard. -->
+    <string name="save">Save</string>
+    <!-- Asks for the name again. -->
+    <string name="say_again">Say again</string>
+    <!-- Under a new name that another target at the same stop has. -->
+    <string name="name_in_use">In use at this stop</string>
 </resources>

@@ -580,32 +580,3 @@ class SetupScreenTest {
         assertEquals(listOf(byTram), chosen)
     }
 }
-
-/** The question before a saved target is removed, on a round screen of 192 dp. */
-@RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(qualifiers = "w192dp-h192dp-round-xhdpi")
-class RemoveQuestionTest {
-    @get:Rule(order = 0)
-    val composeActivity = ComposeActivityRule()
-
-    @get:Rule(order = 1)
-    val compose = createComposeRule()
-
-    private val answers = mutableListOf<String>()
-
-    @Test
-    fun itNamesTheTargetAndTakesTheAnswer() {
-        compose.setContent { RemoveQuestion(SAMPLE_TARGETS[2], onRemove = { answers += "remove" }, onKeep = { answers += "keep" }) }
-
-        for (text in listOf("Remove this target?", "Jack London Sq", "Broadway & 17th St", "Remove", "Keep")) {
-            compose.onNodeWithText(text).assertIsDisplayed()
-        }
-        compose.onRoot().captureRoboImage("build/outputs/roborazzi/remove-question.png")
-
-        compose.onNodeWithText("Keep").performClick()
-        assertEquals(listOf("keep"), answers)
-        compose.onNodeWithText("Remove").performClick()
-        assertEquals(listOf("keep", "remove"), answers)
-    }
-}

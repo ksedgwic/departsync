@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -118,6 +119,72 @@ class SavedTargetsTest {
     }
 
     @Test
+    fun aRenamedTargetKeepsItsPlaceAndItsNameIsKeptInTheFile() {
+        val toThePier = TO_LAKE.copy(destination = "Pier")
+        val targets = TargetList(listOf(TO_HARBOR), store)
+        targets.save(TO_HILLS)
+        targets.save(TO_LAKE)
+        targets.save(TO_DEPOT)
+
+        assertEquals(toThePier, targets.rename(TO_LAKE, "Pier"))
+        assertEquals(listOf(TO_HARBOR, TO_HILLS, toThePier, TO_DEPOT), targets.all)
+        assertTrue(targets.isSaved(toThePier))
+        assertFalse(targets.isSaved(TO_LAKE))
+        assertEquals(listOf(TO_HILLS, toThePier, TO_DEPOT), store.read())
+        // The list of an app that is opened again.
+        assertEquals(listOf(TO_HARBOR, TO_HILLS, toThePier, TO_DEPOT), TargetList(listOf(TO_HARBOR), store).all)
+
+        // The name that it has is free for it.
+        assertEquals(toThePier, targets.rename(toThePier, "Pier"))
+        assertEquals(listOf(TO_HILLS, toThePier, TO_DEPOT), store.read())
+    }
+
+    @Test
+    fun aTargetDoesNotTakeTheNameOfAnotherAtTheSameStop() {
+        // Three targets leave from the market: one of the build, two saved.  One leaves from another stop.
+        val toTheZoo = targetTo("Zoo", "Market", MARKET)
+        val fromAnotherStop = TO_DEPOT.copy(stopId = "55556")
+        val targets = TargetList(listOf(TO_HILLS), store)
+        targets.save(TO_LAKE)
+        targets.save(toTheZoo)
+        targets.save(fromAnotherStop)
+
+        // Of a build target, and of a saved target.
+        assertNull(targets.rename(TO_LAKE, "Hills"))
+        assertNull(targets.rename(TO_LAKE, "Zoo"))
+        assertEquals(listOf(TO_HILLS, TO_LAKE, toTheZoo, fromAnotherStop), targets.all)
+        assertEquals(listOf(TO_LAKE, toTheZoo, fromAnotherStop), store.read())
+
+        // At another stop the name is free.
+        assertEquals(fromAnotherStop.copy(destination = "Hills"), targets.rename(fromAnotherStop, "Hills"))
+        assertEquals(listOf(TO_LAKE, toTheZoo, fromAnotherStop.copy(destination = "Hills")), store.read())
+    }
+
+    @Test
+    fun aBuildTargetIsNotRenamed() {
+        val targets = TargetList(listOf(TO_HARBOR), store)
+        targets.save(TO_LAKE)
+
+        assertNull(targets.rename(TO_HARBOR, "Pier"))
+        assertEquals(listOf(TO_HARBOR, TO_LAKE), targets.all)
+        assertEquals(listOf(TO_LAKE), store.read())
+    }
+
+    @Test
+    fun aBuildTargetInThePlaceOfTheRenamedOneComesBack() {
+        val withOtherLines = TO_HARBOR.copy(lines = TO_HARBOR.lines + ("9" to TO_HARBOR.lines.getValue("7")))
+        val targets = TargetList(listOf(TO_HARBOR), store)
+        targets.save(withOtherLines)
+        assertEquals(listOf(withOtherLines), targets.all)
+
+        val renamed = targets.rename(withOtherLines, "Pier")
+        assertEquals(withOtherLines.copy(destination = "Pier"), renamed)
+        assertEquals(listOf(TO_HARBOR, renamed), targets.all)
+        // The build target has its name now, so the saved one does not get it back.
+        assertNull(targets.rename(renamed!!, "Harbor"))
+    }
+
+    @Test
     fun targetsAreTheSameEntryByTheirStopAndDestination() {
         assertTrue(TO_HILLS.isSameEntryAs(TO_HILLS.copy(via = "tram", lines = emptyMap(), secondsToPlatform = 60)))
         // The two leave from one stop.
@@ -169,6 +236,9 @@ class SavedTargetsTest {
         assertEquals(listOf(TO_HARBOR), targets.all)
 
         targets.save(TO_LAKE)
+        val toThePier = targets.rename(TO_LAKE, "Pier")
+        assertEquals(listOf(TO_HARBOR, TO_LAKE.copy(destination = "Pier")), targets.all)
+        assertTrue(targets.isSaved(toThePier!!))
         // After the app was closed, the target is gone.
         assertEquals(listOf(TO_HARBOR), TargetList(listOf(TO_HARBOR), store).all)
     }

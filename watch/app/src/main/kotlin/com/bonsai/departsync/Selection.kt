@@ -44,6 +44,14 @@ data class Selection(
     /** The user has removed a target, and the app's targets are now [all].  The chooser is shown. */
     fun without(all: List<Target>) = Selection(inTheOrderShown(all), dial = null)
 
+    /**
+     * The user has given [old] a new name, under which it is [renamed], and
+     * the app's targets are now [all].  The chooser is shown, with [renamed]
+     * at the place of [old].
+     */
+    fun withRenamed(old: Target, renamed: Target, all: List<Target>) =
+        Selection(copy(targets = targets.map { if (it == old) renamed else it }).inTheOrderShown(all), dial = null)
+
     /** [all] in the order of [targets]; a target that [targets] do not hold comes after them. */
     private fun inTheOrderShown(all: List<Target>): List<Target> = targets.filter { it in all } + all.filter { it !in targets }
 }

@@ -3,9 +3,7 @@ package com.bonsai.departsync
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.BasicText
@@ -273,13 +271,13 @@ private val TITLE_STYLE = DESTINATION_STYLE.copy(textAlign = TextAlign.Center)
 private val DETAIL_STYLE = TextStyle(color = WORD_GREY, fontSize = 12.sp, textAlign = TextAlign.Center)
 
 /**
- * A list of the setup screen, which opens with the item [opensAt] in the
- * middle.  A short list names a middle row there, so that its rows are
- * around the middle of the round screen.  A list for another [reset] opens
- * there again.
+ * A list of the setup screen or the edit screen, which opens with the
+ * item [opensAt] in the middle.  A short list names a middle row there, so
+ * that its rows are around the middle of the round screen.  A list for
+ * another [reset] opens there again.
  */
 @Composable
-private fun SetupList(opensAt: Int = 0, reset: Any? = null, content: ScalingLazyListScope.() -> Unit) = key(reset) {
+internal fun SetupList(opensAt: Int = 0, reset: Any? = null, content: ScalingLazyListScope.() -> Unit) = key(reset) {
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize().background(Color.Black),
         state = rememberScalingLazyListState(opensAt),
@@ -294,17 +292,17 @@ private fun SetupList(opensAt: Int = 0, reset: Any? = null, content: ScalingLazy
 // The list's rows are written outside a composable function, so a row takes
 // the id of its text and reads the text when it is drawn.
 
-private fun ScalingLazyListScope.title(text: String) = item { Title(text) }
+internal fun ScalingLazyListScope.title(text: String) = item { Title(text) }
 
-private fun ScalingLazyListScope.title(@StringRes text: Int) = item { Title(stringResource(text)) }
+internal fun ScalingLazyListScope.title(@StringRes text: Int) = item { Title(stringResource(text)) }
 
-private fun ScalingLazyListScope.detail(text: String) = item { Detail(text) }
+internal fun ScalingLazyListScope.detail(text: String) = item { Detail(text) }
 
-private fun ScalingLazyListScope.detail(@StringRes text: Int) = item { Detail(stringResource(text)) }
+internal fun ScalingLazyListScope.detail(@StringRes text: Int) = item { Detail(stringResource(text)) }
 
-private fun ScalingLazyListScope.button(word: String, onClick: () -> Unit) = item { WordButton(word, onClick) }
+internal fun ScalingLazyListScope.button(word: String, onClick: () -> Unit) = item { WordButton(word, onClick) }
 
-private fun ScalingLazyListScope.button(@StringRes word: Int, onClick: () -> Unit) = item { WordButton(stringResource(word), onClick) }
+internal fun ScalingLazyListScope.button(@StringRes word: Int, onClick: () -> Unit) = item { WordButton(stringResource(word), onClick) }
 
 /** Under the destination's words: the start place that the user named, when there is one. */
 private fun ScalingLazyListScope.fromPlace(origin: String?) {
@@ -328,23 +326,4 @@ private fun Title(text: String) {
 @Composable
 private fun Detail(text: String) {
     BasicText(text, Modifier.fillMaxWidth(), style = DETAIL_STYLE)
-}
-
-/**
- * The question before a saved target is removed: the target's destination
- * and stop, and a button for each answer.
- */
-@Composable
-fun RemoveQuestion(target: Target, onRemove: () -> Unit, onKeep: () -> Unit) {
-    SetupList(opensAt = 2) {
-        detail(R.string.remove_question)
-        title(target.destination)
-        detail(target.stop.joinToString(" "))
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                WordButton(stringResource(R.string.remove), onRemove, Modifier.weight(1f))
-                WordButton(stringResource(R.string.keep), onKeep, Modifier.weight(1f))
-            }
-        }
-    }
 }

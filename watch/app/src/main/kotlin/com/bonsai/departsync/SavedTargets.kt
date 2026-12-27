@@ -72,11 +72,27 @@ class TargetList(private val built: List<Target>, private val store: SavedTarget
     val all: List<Target>
         get() = built.filter { one -> saved.none { it.isSameEntryAs(one) } } + saved
 
-    /** The user set up [target] on the watch, so the user can remove it there. */
+    /** The user set up [target] on the watch, so the user can rename and remove it there. */
     fun isSaved(target: Target): Boolean = target in saved
 
     /** Saves [target].  It takes the place of a saved target that is the same entry. */
     fun save(target: Target) = replaceSaved(saved.filterNot { it.isSameEntryAs(target) } + target)
+
+    /**
+     * Gives the saved target [target] the destination name [name], and
+     * returns the target under that name.  The target keeps its place among
+     * the saved targets.
+     *
+     * Returns null and changes nothing when another target of the list
+     * leaves from the same stop under that name: the two would be one
+     * entry.  The same holds for a [target] that is not saved.
+     */
+    fun rename(target: Target, name: String): Target? {
+        val renamed = target.copy(destination = name)
+        if (target !in saved || all.any { it != target && it.isSameEntryAs(renamed) }) return null
+        replaceSaved(saved.map { if (it == target) renamed else it })
+        return renamed
+    }
 
     /** Removes the saved target [target]. */
     fun remove(target: Target) = replaceSaved(saved - target)

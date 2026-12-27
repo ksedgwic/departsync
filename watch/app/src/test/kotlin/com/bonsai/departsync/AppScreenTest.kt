@@ -37,7 +37,7 @@ import java.io.File
 private const val NOTICE = "Reading the position"
 private const val NEW_TARGET = "New target"
 private const val WHERE_TO = "Where to?"
-private const val REMOVE_QUESTION = "Remove this target?"
+private const val RENAME = "Rename"
 
 /** The app's screen on a round screen of 192 dp: what it selects, and what a tap and a swipe do. */
 @RunWith(RobolectricTestRunner::class)
@@ -132,12 +132,14 @@ class AppScreenTest {
         compose.mainClock.advanceTimeBy(500)
     }
 
+    private fun scrollToTheEnd() = repeat(2) {
+        compose.onRoot().performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(2_000)
+    }
+
     /** The user scrolls to the end of the chooser and taps its last button. */
     private fun openTheSetup() {
-        repeat(2) {
-            compose.onRoot().performTouchInput { swipeUp() }
-            compose.mainClock.advanceTimeBy(2_000)
-        }
+        scrollToTheEnd()
         tap(NEW_TARGET)
     }
 
@@ -147,6 +149,10 @@ class AppScreenTest {
     private fun assertShown(vararg texts: String) = texts.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
 
     private fun assertNotShown(vararg texts: String) = texts.forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+
+    /** [texts] in the order in which the screen shows them from the top. */
+    private fun textsFromTheTop(vararg texts: String) =
+        texts.sortedBy { compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top }
 
     @Test
     fun untilThePositionIsKnownItSaysThatItReadsIt() {
@@ -569,7 +575,7 @@ class AppScreenTest {
         show(listOf(TO_HARBOR))
 
         longPress("Harbor")
-        assertNotShown(REMOVE_QUESTION)
+        assertNotShown(RENAME)
         assertEquals(TO_HARBOR, dials.last())
         assertEquals(listOf(TO_HARBOR, MALL_BY_FERRY), targets.all)
     }
@@ -608,30 +614,30 @@ class AppScreenTest {
     }
 
     @Test
-    fun aLongPressOnASavedTargetAsksBeforeItIsRemoved() {
+    fun aLongPressOnASavedTargetOpensItsEditScreenWhereItIsKeptOrRemoved() {
         store.write(listOf(MALL_BY_FERRY))
         fixes = emptyFlow()
         show(listOf(TO_HARBOR))
         assertShown("Harbor", "Harbor Mall")
 
         longPress("Harbor Mall")
-        assertShown(REMOVE_QUESTION, "Harbor Mall", "Quay")
+        assertShown("Harbor Mall", "Quay", RENAME, "Remove", "Keep")
         assertNotShown("Harbor")
         assertNull(dials.last())
         tap("Keep")
-        assertNotShown(REMOVE_QUESTION)
+        assertNotShown(RENAME)
         assertShown("Harbor", "Harbor Mall")
 
         // A swipe to the right keeps the target as well.
         longPress("Harbor Mall")
         swipeToTheRight()
-        assertNotShown(REMOVE_QUESTION)
+        assertNotShown(RENAME)
         assertEquals(listOf(TO_HARBOR, MALL_BY_FERRY), targets.all)
         assertEquals(listOf(MALL_BY_FERRY), store.read())
 
         longPress("Harbor Mall")
         tap("Remove")
-        assertNotShown(REMOVE_QUESTION, "Harbor Mall", "Quay")
+        assertNotShown(RENAME, "Harbor Mall", "Quay")
         assertShown("Harbor", NEW_TARGET)
         assertEquals(listOf(TO_HARBOR), targets.all)
         assertEquals(emptyList<Target>(), store.read())
@@ -640,6 +646,155 @@ class AppScreenTest {
         // With one target left, its dial opens when the app comes back to the screen.
         onScreen(false)
         onScreen(true)
+        assertEquals(TO_HARBOR, dials.last())
+    }
+
+    @Test
+    fun aSavedTargetGetsTheNameThatTheUserSaysAndSaves() {
+        val renamed = MALL_BY_FERRY.copy(destination = "Pier")
+        store.write(listOf(MALL_BY_FERRY))
+        heard += Heard.Words("pier")
+        fixes = emptyFlow()
+        show(listOf(TO_HARBOR))
+
+        longPress("Harbor Mall")
+        tap(RENAME)
+        assertShown("Pier", "Save")
+        assertNotShown("Harbor", NEW_TARGET)
+        // Until the user saves the name, the target has the old one.
+        assertEquals(listOf(TO_HARBOR, MALL_BY_FERRY), targets.all)
+        assertEquals(listOf(MALL_BY_FERRY), store.read())
+
+        tap("Save")
+        assertShown("Harbor", "Quay", "Pier", NEW_TARGET)
+        assertNotShown("Harbor Mall", "Save")
+        assertNull(dials.last())
+        assertEquals(listOf(TO_HARBOR, renamed), targets.all)
+        assertEquals(listOf(renamed), store.read())
+        assertEquals(emptyList<Target>(), requested)
+
+        // The dial is the renamed target's, and the target can be renamed again.
+        tap("Pier")
+        assertEquals(renamed, dials.last())
+        swipeToTheRight()
+        longPress("Pier")
+        assertShown("Pier", "Quay", RENAME)
+    }
+
+    @Test
+    fun aSwipeFromTheNameThatWasHeardLeavesTheOldName() {
+        store.write(listOf(MALL_BY_FERRY))
+        heard += Heard.Words("pier")
+        fixes = emptyFlow()
+        show(listOf(TO_HARBOR))
+        longPress("Harbor Mall")
+        tap(RENAME)
+        assertShown("Pier", "Save")
+
+        swipeToTheRight()
+        assertShown("Harbor", "Harbor Mall")
+        assertNotShown("Pier", "Save")
+        assertEquals(listOf(TO_HARBOR, MALL_BY_FERRY), targets.all)
+        assertEquals(listOf(MALL_BY_FERRY), store.read())
+    }
+
+    @Test
+    fun aRenamedTargetKeepsItsPlaceInTheChooser() {
+        val toThePier = targetTo("Pier", "Market", MARKET)
+        val toTheZoo = targetTo("Zoo", "Market", MARKET)
+        store.write(listOf(toThePier, toTheZoo))
+        heard += Heard.Words("docks")
+        show(listOf(TO_HARBOR, TO_HILLS))
+        // The market's targets are first: to the hills from the build, then the two saved ones.
+        fixAt(MARKET)
+        assertEquals(listOf("Market", "Hills", "Pier", "Zoo"), textsFromTheTop("Zoo", "Pier", "Hills", "Market"))
+
+        // A target that went to the end of the list would come after the zoo.
+        longPress("Pier")
+        tap(RENAME)
+        tap("Save")
+        assertEquals(listOf("Market", "Hills", "Docks", "Zoo"), textsFromTheTop("Zoo", "Docks", "Hills", "Market"))
+        assertEquals(listOf(TO_HARBOR, TO_HILLS, toThePier.copy(destination = "Docks"), toTheZoo), targets.all)
+    }
+
+    @Test
+    fun afterARenameTheChooserIsWhereItWasScrolledTo() {
+        store.write(listOf(MALL_BY_FERRY))
+        heard += Heard.Words("pier")
+        fixes = emptyFlow()
+        show(FOUR_TARGETS)
+        // The saved target is the last of the list, below the screen until the user scrolls.
+        assertNotShown("Harbor Mall")
+        scrollToTheEnd()
+        val top = compose.onNodeWithText("Harbor Mall").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+
+        longPress("Harbor Mall")
+        tap(RENAME)
+        tap("Save")
+        assertEquals(top, compose.onNodeWithText("Pier").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+        assertNotShown("Harbor")
+    }
+
+    @Test
+    fun whileTheNameIsAskedForItDoesNotSelectByThePosition() {
+        store.write(listOf(MALL_BY_FERRY))
+        show(listOf(TO_HARBOR, TO_DEPOT))
+        // Between the library and the quay two targets are near.
+        fixAt(north(LIBRARY, 150.0))
+        longPress("Harbor Mall")
+        tap(RENAME)
+        assertShown("New name")
+
+        // The recognizer takes the app off the screen and brings it back.
+        onScreen(false)
+        onScreen(true)
+        assertEquals(0, position.subscriptionCount.value)
+        // At the pool the dial to the depot would open by itself.
+        fixAt(POOL)
+        assertShown("New name")
+        assertNull(dials.last())
+        assertEquals(emptyList<Target>(), requested)
+    }
+
+    @Test
+    fun aNameThatAnotherTargetAtTheStopHasIsNotSaved() {
+        val toThePier = targetTo("Pier", "Library", LIBRARY)
+        store.write(listOf(toThePier))
+        heard += listOf(Heard.Words("harbor"), Heard.Words("docks"))
+        fixes = emptyFlow()
+        show(listOf(TO_HARBOR))
+
+        longPress("Pier")
+        tap(RENAME)
+        tap("Save")
+        assertShown("Harbor", "In use at this stop", "Say again")
+        assertNotShown("Save", NEW_TARGET)
+        assertEquals(listOf(TO_HARBOR, toThePier), targets.all)
+        assertEquals(listOf(toThePier), store.read())
+
+        tap("Say again")
+        tap("Save")
+        assertShown("Harbor", "Docks", NEW_TARGET)
+        assertEquals(listOf(TO_HARBOR, toThePier.copy(destination = "Docks")), targets.all)
+    }
+
+    @Test
+    fun aBuildTargetWhosePlaceTheRenamedOneHadIsListedAgain() {
+        val withOtherLines = TO_HARBOR.copy(lines = TO_HARBOR.lines + ("9" to TO_HARBOR.lines.getValue("7")))
+        store.write(listOf(withOtherLines, MALL_BY_FERRY))
+        heard += Heard.Words("docks")
+        fixes = emptyFlow()
+        show(listOf(TO_HARBOR))
+        assertEquals(listOf(withOtherLines, MALL_BY_FERRY), targets.all)
+
+        longPress("Harbor")
+        tap(RENAME)
+        tap("Save")
+        assertShown("Docks", "Harbor", "Harbor Mall")
+        assertEquals(listOf(TO_HARBOR, withOtherLines.copy(destination = "Docks"), MALL_BY_FERRY), targets.all)
+        // The build target has no edit screen, as before.
+        longPress("Harbor")
+        assertNotShown(RENAME)
         assertEquals(TO_HARBOR, dials.last())
     }
 }

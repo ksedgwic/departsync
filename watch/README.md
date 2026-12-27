@@ -283,15 +283,31 @@ near the user.
   entry.  A target that is set up takes the place of a saved target
   that is the same entry, and a build target that is the same entry
   as a saved one is left out of the list.
-- A long press on a saved target's button in the chooser asks whether
-  to remove it.  `Remove` removes it.  `Keep`, or a swipe to the
-  right, keeps it.  A build target cannot be removed on the watch,
-  and a long press on its button opens the dial as a tap does.
+- A long press on a saved target's button in the chooser opens a
+  screen with the target's destination and stop and three buttons.
+  `Rename` gives the target a new name, `Remove` removes it, and
+  `Keep`, or a swipe to the right, leaves it as it is.  A build
+  target cannot be changed on the watch, and a long press on its
+  button opens the dial as a tap does.
+- `Rename` opens the speech recognizer with `New name`.  The app
+  shows what the recognizer heard, with a capital first letter and
+  without a full stop at its end, and two buttons: `Save` saves it,
+  and `Say again` opens the recognizer again.  When the recognizer
+  gave no words, the app shows `Nothing heard` with `Say again`.
+  The name takes the place of the destination's name in the chooser,
+  on the dial and in the notification.  The target keeps its stop,
+  its lines and its place in the list, and the chooser stays where
+  it was scrolled to.
+- A target does not take a name that another target at the same stop
+  has: the two would be one entry.  The app then shows
+  `In use at this stop` in the place of `Save`.  A build target that
+  a saved target stood for is in the list again once the saved one
+  has another name.
 - A saved file that cannot be read counts as empty, so that the app
   still starts.  The next target that is set up replaces the file.
-- When the file cannot be written, a new target works until the app
-  is closed and is gone at the next start.  The app gives no notice
-  of it.
+- When the file cannot be written, a new target or a new name works
+  until the app is closed and is gone at the next start.  The app
+  gives no notice of it.
 
 ## The server's address and access token
 
@@ -347,7 +363,8 @@ Run these in `watch/`:
 
 `DialPictureTest` draws the dial with the app's code and writes the
 pictures to `app/build/outputs/roborazzi/`.  `ChooserTest` writes the
-chooser's pictures there, and `SetupScreenTest` those of the setup.
+chooser's pictures there, `SetupScreenTest` those of the setup and
+`EditScreenTest` those of the screen that a long press opens.
 Gradle skips a test task whose inputs have not changed; `--rerun`
 makes it run and write the pictures again.
 
@@ -382,12 +399,13 @@ In `app/src/main/kotlin/com/bonsai/departsync/`:
 - `DialOngoing.kt`: declares the dial as an Ongoing Activity and ends
   it.
 - `Chooser.kt`: the chooser's list.
-- `SetupScreen.kt`: the setup of a target, and the question before a
-  saved target is removed.
+- `SetupScreen.kt`: the setup of a target.
+- `EditScreen.kt`: the screen that a long press on a saved target
+  opens, where the user renames or removes it.
 - `AppScreen.kt`: the app's screen.  It selects by the position and
-  shows the chooser, a target's dial screen, the setup or the
-  question before a removal.
+  shows the chooser, a target's dial screen, the setup or the edit
+  screen of a saved target.
 - `MainActivity.kt`: the app's one activity.  It asks for the
   permissions, shows the app's screen with the app's targets and
-  requests, opens the speech recognizer for the setup, and keeps the
-  Ongoing Activity while a dial is in front.
+  requests, opens the speech recognizer for the setup and for a new
+  name, and keeps the Ongoing Activity while a dial is in front.

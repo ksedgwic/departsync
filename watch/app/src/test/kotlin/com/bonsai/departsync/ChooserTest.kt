@@ -32,7 +32,7 @@ class ChooserTest {
     val compose = createComposeRule()
 
     private val chosen = mutableListOf<Target>()
-    private val removed = mutableListOf<Target>()
+    private val edited = mutableListOf<Target>()
     private var news = 0
 
     /** The targets that the user set up on the watch. */
@@ -42,7 +42,7 @@ class ChooserTest {
 
     private fun show(targets: List<Target>) = compose.setContent {
         list = rememberChooserList(targets)
-        Chooser(targets, list, onChoose = { chosen += it }, onNew = { news++ }, canRemove = { it in saved }, onRemove = { removed += it })
+        Chooser(targets, list, onChoose = { chosen += it }, onNew = { news++ }, canEdit = { it in saved }, onEdit = { edited += it })
     }
 
     @Test
@@ -98,18 +98,18 @@ class ChooserTest {
     }
 
     @Test
-    fun aLongPressOnASavedTargetAsksToRemoveItAndOnAnotherItIsATap() {
+    fun aLongPressOnASavedTargetGivesItForAnEditAndOnAnotherItIsATap() {
         saved = listOf(TO_LAKE)
         show(listOf(TO_HILLS, TO_LAKE))
 
         compose.onNodeWithText("Lake").performTouchInput { longClick() }
-        assertEquals(listOf(TO_LAKE), removed)
+        assertEquals(listOf(TO_LAKE), edited)
         // It does not open the dial as well.
         assertEquals(emptyList<Target>(), chosen)
 
         // A button that has nothing for a long press takes it as a tap, as any button does.
         compose.onNodeWithText("Hills").performTouchInput { longClick() }
-        assertEquals(listOf(TO_LAKE), removed)
+        assertEquals(listOf(TO_LAKE), edited)
         assertEquals(listOf(TO_HILLS), chosen)
     }
 

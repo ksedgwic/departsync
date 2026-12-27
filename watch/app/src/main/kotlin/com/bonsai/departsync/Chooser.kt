@@ -56,9 +56,13 @@ fun groupedByStop(targets: List<Target>): List<StopGroup> =
  * the middle target of the first stop in the middle of the screen.  With up
  * to three targets, that stop's name and all its targets are then on the
  * screen.  [targets] holds at least one target.
+ *
+ * A list for other targets opens there again.  A new name of a target alone
+ * leaves the list where it is: its rows are the same, and the user sees the
+ * renamed target where the old name was.
  */
 @Composable
-fun rememberChooserList(targets: List<Target>): ScalingLazyListState = key(targets) {
+fun rememberChooserList(targets: List<Target>): ScalingLazyListState = key(targets.map { it.copy(destination = "") }) {
     // The list's items: a stop's name, then its targets.
     val opensAt = 1 + (groupedByStop(targets).first().targets.size - 1) / 2
     rememberScalingLazyListState(opensAt)
@@ -68,8 +72,8 @@ fun rememberChooserList(targets: List<Target>): ScalingLazyListState = key(targe
  * The chooser: each stop's name, and under it a button for each of its
  * targets with the destination and the lines.  The stops are in the order of
  * [targets].  [onChoose] gets the target of the button that the user taps.
- * A long press on the button of a target that [canRemove] accepts gives the
- * target to [onRemove].  The last button is for a new target, and a tap on
+ * A long press on the button of a target that [canEdit] accepts gives the
+ * target to [onEdit].  The last button is for a new target, and a tap on
  * it calls [onNew].  [list] is from [rememberChooserList].
  */
 @Composable
@@ -78,8 +82,8 @@ fun Chooser(
     list: ScalingLazyListState,
     onChoose: (Target) -> Unit,
     onNew: () -> Unit,
-    canRemove: (Target) -> Boolean,
-    onRemove: (Target) -> Unit,
+    canEdit: (Target) -> Boolean,
+    onEdit: (Target) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     ScalingLazyColumn(
@@ -98,7 +102,7 @@ fun Chooser(
                         target.destination,
                         target.lines.values,
                         onClick = { onChoose(target) },
-                        onLongClick = if (canRemove(target)) ({ onRemove(target) }) else null,
+                        onLongClick = if (canEdit(target)) ({ onEdit(target) }) else null,
                     )
                 }
             }
