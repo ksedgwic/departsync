@@ -18,9 +18,10 @@ in the live feed, the lines to keep, and the place where the walk to
 the stop ends.  The setup call makes targets from the watch's position
 and the name of a destination.  It asks Google's Places API where the
 destination is, and Google's Routes API for the ways there by public
-transit.  Google names a stop by its position and a line by its name.
-The server looks both up in the agency's timetable, which gives the
-ids that the live feed uses.
+transit.  The ways can also start at a place that the user names.
+Google names a stop by its position and a line by its name.  The
+server looks both up in the agency's timetable, which gives the ids
+that the live feed uses.
 
 ## Build and test
 
@@ -81,9 +82,9 @@ address and its key.
 Without `DEPARTSYNC_ACCESS_TOKEN_FILE` the server answers anyone who
 reaches it.  That suits a server that listens only on its own machine.
 Each request to the walk call makes one request to the Routes API,
-and each request to the setup call makes one to the Places API and
-one to the Routes API.  They count against the key's quota, so a
-server that others can reach needs the token.
+and each request to the setup call makes at most two to the Places
+API and one to the Routes API.  They count against the key's quota,
+so a server that others can reach needs the token.
 
 With the token, a request has to carry it in a header:
 
@@ -105,9 +106,10 @@ Authorization: Bearer <token>
 ## Behind a web server
 
 The server serves plain HTTP.  The access token travels in each
-request, and so do the places of a walk request and the position and
-the destination of a setup request.  A server that is reached over a
-network needs a web server in front of it that adds HTTPS.
+request, and so do the places of a walk request and the position, the
+origin and the destination of a setup request.  A server that is
+reached over a network needs a web server in front of it that adds
+HTTPS.
 
 With nginx, inside a `server` block that has a certificate:
 
@@ -236,20 +238,24 @@ Content-Type: application/json
 
 | Field | Meaning |
 |---|---|
-| `from` | The watch's position, in degrees. |
+| `from` | The watch's position, in degrees.  The place searches prefer places near it.  Without `origin` the ways start there. |
+| `origin` | Optional.  What the user calls the place where the ways start: a name or an address, at most 200 bytes.  With it the targets are for a user who is at that place, not at `from`. |
 | `destination` | What the user calls the destination: a name or an address, at most 200 bytes. |
-| `to` | Optional.  The destination's position, when the watch knows it.  With it the server makes no place search, and `destination` is only the name that the dial shows. |
+| `to` | Optional.  The destination's position, when the watch knows it.  With it the server makes no place search for the destination, and `destination` is only the name that the dial shows. |
 
-The three are in the body for the same reason as the places of a walk
+The four are in the body for the same reason as the places of a walk
 request.  This server writes none of them to its own output.
 
 The server makes the targets in these steps:
 
-1. It asks the Places API for the place that `destination` names.
-   The search prefers places within 50 km of `from`.  The server
-   takes the first place of the answer.
-2. It asks the Routes API for the ways from `from` to that place by
-   public transit that leave now, with alternatives.
+1. It asks the Places API for the place that `destination` names,
+   and for the place that `origin` names when the request has one.
+   The two searches are made at the same time.  Each prefers places
+   within 50 km of `from`, and the server takes the first place of
+   its answer.
+2. It asks the Routes API for the ways by public transit from the
+   origin's place, or from `from` without one, to the destination's
+   place.  It asks for the ways that leave now, with alternatives.
 3. Of each way it takes the first ride: the agency, the line, and the
    places where the user gets on and off.
 4. It looks the ride up in the timetable of the agency.  The agency
@@ -289,6 +295,7 @@ The answer:
 
 | Field | Meaning |
 |---|---|
+| `origin` | Only with `origin` in the request: the place where the ways start, with `name`, `address` and `place` as for `destination`.  A client that sent `origin` can tell by this field that the server took it: a server without the field in its answer made the targets from `from`. |
 | `destination` | The place that the targets lead to.  `name` and `address` are the Places API's, in English.  With `to` in the request, `place` is `to`, `name` is the request's `destination` and `address` is empty. |
 | `targets` | One target for each stop that a way starts at, in the order of the Routes API's ways.  A target has the form in which the watch app keeps its targets. |
 | `stop` | The stop's name in the timetable, on one or two rows for the dial.  A note in brackets at the end of the name is left out. |
@@ -313,15 +320,18 @@ that holds a sentence.
 
 | Status | Cause |
 |---|---|
-| 400 | The body is not JSON of the form above, the `Content-Type` is not `application/json`, a latitude or a longitude is out of range, or `destination` is empty or longer than 200 bytes. |
+| 400 | The body is not JSON of the form above, the `Content-Type` is not `application/json`, a latitude or a longitude is out of range, or `origin` or `destination` is empty or longer than 200 bytes. |
 | 401 | The server has an access token and the request does not carry it. |
-| 404 | The Places API found no place for the destination, the Routes API found no way there by public transit, or no way starts at a stop that the server has a timetable for.  The sentence says which. |
-| 502 | The Places API or the Routes API could not be reached, answered with an error or gave an answer that cannot be read.  The server writes the cause to its standard error.  It gives up on each of the two after 10 seconds, so this answer can take 20 seconds. |
+| 404 | The Places API found no place for the origin or for the destination, the Routes API found no way there by public transit, or no way starts at a stop that the server has a timetable for.  The sentence says which. |
+| 502 | The Places API or the Routes API could not be reached, answered with an error or gave an answer that cannot be read.  The server writes the cause to its standard error.  It gives up on the place searches after 10 seconds and on the Routes API after 10 seconds, so this answer can take 20 seconds. |
 | 503 | The server was started without the settings of the setup call, or it has fetched no timetable yet. |
 
-Each request sends the destination and the watch's position to
-Google.  The two requests do not go through a proxy from the
-environment.
+When the search for the origin and the search for the destination
+both fail, the answer tells the failure of the search for the origin.
+
+Each request sends the watch's position to Google, and with it the
+origin and the destination that the server searches for.  The
+requests do not go through a proxy from the environment.
 
 ## Timetables
 
@@ -422,11 +432,14 @@ The answer:
   start of another and `lines` does not tell them apart.
 - The walk call keeps no copy of an answer.  Two requests for the
   same places make two requests to the Routes API.  The same holds
-  for the setup call and its two requests.
+  for the setup call and its requests.
 - The setup call asks for the ways that leave at the time of the
   request.  A line that does not run then gets no target.
 - The setup call takes the first place that the Places API gives for
   the words.  It offers no choice among several places.
+- When the search for the origin finds no place, the search for the
+  destination has been made as well, because the two are made at the
+  same time.
 - A target holds each line whose way starts at its stop, also a line
   that takes the user only a part of the way.
 - A ride gets no target when the Routes API and the timetable differ

@@ -5,6 +5,7 @@ mod common;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -40,6 +41,9 @@ const JACK_LONDON: (f64, f64) = (37.7949, -122.2764);
 
 /// The place that the place search finds for `Richmond`.
 const RICHMOND: (f64, f64) = (37.9368, -122.3531);
+
+/// The place that the place search finds for `Main Library`.
+const MAIN_LIBRARY: (f64, f64) = (37.8011, -122.2634);
 
 /// The point that the Routes API gives for the station 19th Street Oakland.
 const STATION_19TH: (f64, f64) = (37.8077665, -122.2689671);
@@ -85,7 +89,9 @@ async fn unused_address() -> SocketAddr {
 /// answer: `nowhere` finds no place, `error` gives an error status, `noise`
 /// a body that is not JSON, `off the map` a place with a latitude out of
 /// range, `nameless` a place without a name, `Richmond` the station there,
-/// and any other words Jack London Square.
+/// `Main Library` the library in Oakland, and any other words Jack London
+/// Square.  A search for `meanwhile` gets its answer only when another
+/// search has arrived as well.
 async fn place_search(
     State(asked): State<Asked>,
     headers: HeaderMap,
@@ -102,6 +108,17 @@ async fn place_search(
     }
     let words = body["textQuery"].as_str().unwrap_or_default().to_string();
     asked.lock().unwrap().push(body);
+    if words == "meanwhile" {
+        let another_arrives = async {
+            while asked.lock().unwrap().len() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let waited = tokio::time::timeout(Duration::from_secs(2), another_arrives).await;
+        if waited.is_err() {
+            return (StatusCode::INTERNAL_SERVER_ERROR, String::new());
+        }
+    }
     let found = |name: Option<&str>, address: &str, place: (f64, f64)| {
         let mut found = json!({
             "formattedAddress": address,
@@ -119,6 +136,11 @@ async fn place_search(
         "off the map" => found(Some("Off the map"), "", (137.0, -122.0)),
         "nameless" => found(None, "Oakland, CA 94607, USA", JACK_LONDON),
         "Richmond" => found(Some("Richmond"), "Richmond, CA 94801, USA", RICHMOND),
+        "Main Library" => found(
+            Some("Oakland Main Library"),
+            "125 14th St, Oakland, CA 94612, USA",
+            MAIN_LIBRARY,
+        ),
         _ => found(
             Some("Jack London Square"),
             "Oakland, CA 94607, USA",
@@ -448,6 +470,16 @@ fn request_for(destination: &str) -> Value {
     })
 }
 
+/// A setup request from Broadway at Grand Avenue for the ways from `origin`
+/// to `destination`.
+fn request_with_origin(origin: &str, destination: &str) -> Value {
+    json!({
+        "from": {"latitude": FROM.0, "longitude": FROM.1},
+        "origin": origin,
+        "destination": destination,
+    })
+}
+
 /// A setup request for a destination whose place the watch knows, at the
 /// latitude `to`.
 fn request_to(to: f64) -> Value {
@@ -620,6 +652,100 @@ async fn a_place_without_a_name_keeps_the_words_of_the_user() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(answer["destination"]["name"], "nameless");
     assert_eq!(answer["targets"][0]["destination"], "nameless");
+
+    let request = request_with_origin(" nameless ", "Jack London Square");
+    let (status, answer) = post_setup(started.server, request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["origin"]["name"], "nameless");
+    assert_eq!(answer["destination"]["name"], "Jack London Square");
+}
+
+#[tokio::test]
+async fn with_an_origin_the_ways_start_at_the_place_that_it_names() {
+    let started = start().await;
+    let request = request_with_origin(" Main Library\n", "Jack London Square");
+    let (status, answer) = post_setup(started.server, request).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        answer["origin"],
+        json!({
+            "name": "Oakland Main Library",
+            "address": "125 14th St, Oakland, CA 94612, USA",
+            "place": {"latitude": MAIN_LIBRARY.0, "longitude": MAIN_LIBRARY.1},
+        })
+    );
+    assert_eq!(answer["destination"]["name"], "Jack London Square");
+    assert_eq!(answer["targets"][0], bus_target());
+
+    // The searches are made at the same time, so either can arrive first.
+    let search = |words: &str| {
+        json!({
+            "textQuery": words,
+            "pageSize": 1,
+            "languageCode": "en",
+            "locationBias": {"circle": {
+                "center": {"latitude": FROM.0, "longitude": FROM.1},
+                "radius": 50000.0,
+            }},
+        })
+    };
+    let mut searched = started.places_asked.lock().unwrap().clone();
+    searched.sort_by_key(|body| body["textQuery"].as_str().map(str::to_string));
+    assert_eq!(
+        searched,
+        [search("Jack London Square"), search("Main Library")]
+    );
+    assert_eq!(
+        *started.routes_asked.lock().unwrap(),
+        [json!({
+            "origin": {"location": lat_lng(MAIN_LIBRARY)},
+            "destination": {"location": lat_lng(JACK_LONDON)},
+            "travelMode": "TRANSIT",
+            "computeAlternativeRoutes": true,
+            "languageCode": "en",
+        })]
+    );
+}
+
+#[tokio::test]
+async fn an_origin_is_searched_for_also_when_the_watch_knows_the_destination() {
+    let started = start().await;
+    let request = json!({
+        "from": {"latitude": FROM.0, "longitude": FROM.1},
+        "origin": "Main Library",
+        "destination": "Work",
+        "to": {"latitude": RICHMOND.0, "longitude": RICHMOND.1},
+    });
+    let (status, answer) = post_setup(started.server, request).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(started.asked(), (1, 1));
+    assert_eq!(answer["origin"]["name"], "Oakland Main Library");
+    assert_eq!(answer["destination"]["name"], "Work");
+    let asked = started.routes_asked.lock().unwrap();
+    assert_eq!(
+        asked[0]["origin"],
+        json!({"location": lat_lng(MAIN_LIBRARY)})
+    );
+    assert_eq!(
+        asked[0]["destination"],
+        json!({"location": lat_lng(RICHMOND)})
+    );
+}
+
+#[tokio::test]
+async fn an_origin_that_is_null_is_no_origin() {
+    let started = start().await;
+    let mut request = request_for("Jack London Square");
+    request["origin"] = Value::Null;
+    let (status, answer) = post_setup(started.server, request).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(started.asked(), (1, 1));
+    assert_eq!(answer.get("origin"), None);
+    let asked = started.routes_asked.lock().unwrap();
+    assert_eq!(asked[0]["origin"], json!({"location": lat_lng(FROM)}));
 }
 
 #[tokio::test]
@@ -761,6 +887,12 @@ async fn a_request_that_cannot_be_read_is_refused_and_nothing_is_asked() {
         json!({"from": {"latitude": FROM.0}, "destination": "Jack London Square"}).to_string(),
         json!({"from": "Oakland", "destination": "Jack London Square"}).to_string(),
         json!({"from": {"latitude": FROM.0, "longitude": FROM.1}, "destination": 12}).to_string(),
+        json!({
+            "from": {"latitude": FROM.0, "longitude": FROM.1},
+            "origin": 12,
+            "destination": "Jack London Square",
+        })
+        .to_string(),
     ] {
         let (status, text) = post_text(started.server, body.clone()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -789,6 +921,13 @@ async fn a_request_that_cannot_be_read_is_refused_and_nothing_is_asked() {
         assert_error(&started, body, StatusCode::BAD_REQUEST, reason).await;
     }
 
+    // The limit counts bytes: 101 letters of two bytes each are too long.
+    let reason = "the origin is empty or too long";
+    for origin in ["", "  \n", &"a".repeat(201), &"é".repeat(101)] {
+        let body = request_with_origin(origin, "Jack London Square");
+        assert_error(&started, body, StatusCode::BAD_REQUEST, reason).await;
+    }
+
     assert_eq!(started.asked(), (0, 0));
 }
 
@@ -799,6 +938,18 @@ async fn a_destination_of_200_bytes_is_taken() {
 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(started.asked(), (1, 1));
+}
+
+#[tokio::test]
+async fn an_origin_of_200_bytes_is_taken() {
+    let started = start().await;
+    // The spaces around the words do not count.
+    let origin = format!("  {}\n", "é".repeat(100));
+    let request = request_with_origin(&origin, "Jack London Square");
+    let (status, _) = post_setup(started.server, request).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(started.asked(), (2, 1));
 }
 
 #[tokio::test]
@@ -823,6 +974,73 @@ async fn a_place_search_that_finds_nothing_or_fails_is_told() {
     }
     // Without a place there is nothing to ask the routing service.
     assert_eq!(started.asked(), (4, 0));
+}
+
+#[tokio::test]
+async fn a_search_for_the_origin_that_finds_nothing_or_fails_is_told() {
+    let started = start().await;
+
+    assert_error(
+        &started,
+        request_with_origin("nowhere", "Jack London Square"),
+        StatusCode::NOT_FOUND,
+        "no place was found for the start",
+    )
+    .await;
+    // With neither place found, the answer names the first of the two.
+    assert_error(
+        &started,
+        request_with_origin("nowhere", "nowhere"),
+        StatusCode::NOT_FOUND,
+        "no place was found for the start",
+    )
+    .await;
+    assert_error(
+        &started,
+        request_with_origin("Main Library", "nowhere"),
+        StatusCode::NOT_FOUND,
+        "no place was found for the destination",
+    )
+    .await;
+    for words in ["error", "noise", "off the map"] {
+        assert_error(
+            &started,
+            request_with_origin(words, "Jack London Square"),
+            StatusCode::BAD_GATEWAY,
+            "the place search could not be asked",
+        )
+        .await;
+    }
+    // When both searches fail, the answer tells the origin's failure.
+    assert_error(
+        &started,
+        request_with_origin("nowhere", "error"),
+        StatusCode::NOT_FOUND,
+        "no place was found for the start",
+    )
+    .await;
+    assert_error(
+        &started,
+        request_with_origin("error", "nowhere"),
+        StatusCode::BAD_GATEWAY,
+        "the place search could not be asked",
+    )
+    .await;
+    // Each request made both searches.  Without both places there is
+    // nothing to ask the routing service.
+    assert_eq!(started.asked(), (16, 0));
+}
+
+#[tokio::test]
+async fn the_two_place_searches_are_made_at_the_same_time() {
+    let started = start().await;
+    // The stand-in answers each of these searches only when the other
+    // has arrived.
+    let request = request_with_origin("meanwhile", "meanwhile");
+    let (status, _) = post_setup(started.server, request).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(started.asked(), (2, 1));
 }
 
 #[tokio::test]

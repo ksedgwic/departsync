@@ -27,9 +27,10 @@ use crate::walk::{Place, Walk, WalkError, WalkSource};
 /// letters; the limit leaves room for the codes of other sources.
 const MAX_AGENCY_LEN: usize = 8;
 
-/// The longest destination that the setup call takes, in bytes.  A name or
-/// an address that a user says is much shorter.
-const MAX_DESTINATION_LEN: usize = 200;
+/// The longest origin or destination that the setup call takes, in bytes.
+/// Each is what a user calls a place: a name or an address.  One that a
+/// user says is much shorter.
+const MAX_PLACE_NAME_LEN: usize = 200;
 
 /// What the setup call asks and reads.
 pub struct Setup {
@@ -136,10 +137,14 @@ struct WalkParams {
     to: Place,
 }
 
-/// The position of the watch and the destination of a setup request.
+/// The position of the watch, and the origin and the destination of a
+/// setup request.
 #[derive(Deserialize)]
 struct SetupParams {
     from: Place,
+    /// What the user called the place where the ways start.  Without it
+    /// they start at `from`.
+    origin: Option<String>,
     /// What the user called the destination.
     destination: String,
     /// Where the destination is, when the watch knows it.
@@ -148,6 +153,9 @@ struct SetupParams {
 
 #[derive(Serialize)]
 struct SetupAnswer {
+    /// The place where the ways start, when the request named one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<FoundPlace>,
     destination: FoundPlace,
     targets: Vec<Target>,
     /// What is wrong with the timetables that the targets come from.
@@ -166,7 +174,8 @@ enum ApiError {
     BadRequest(&'static str),
     FeedUnavailable,
     NoAccess,
-    NoPlace,
+    NoDestination,
+    NoOrigin,
     NoStopCovered,
     NoTimetable,
     NoTransitRoute,
@@ -194,10 +203,11 @@ impl IntoResponse for ApiError {
                 StatusCode::UNAUTHORIZED,
                 "the request does not carry the access token",
             ),
-            ApiError::NoPlace => (
+            ApiError::NoDestination => (
                 StatusCode::NOT_FOUND,
                 "no place was found for the destination",
             ),
+            ApiError::NoOrigin => (StatusCode::NOT_FOUND, "no place was found for the start"),
             ApiError::NoStopCovered => (
                 StatusCode::NOT_FOUND,
                 "the ways to the destination start at no stop that this server has a timetable for",
@@ -326,9 +336,13 @@ async fn setup(
             "a latitude or a longitude is out of range",
         ));
     }
-    let words = params.destination.trim();
-    if words.is_empty() || words.len() > MAX_DESTINATION_LEN {
+    let destination_words = params.destination.trim();
+    if destination_words.is_empty() || destination_words.len() > MAX_PLACE_NAME_LEN {
         return Err(ApiError::BadRequest("the destination is empty or too long"));
+    }
+    let origin_words = params.origin.as_deref().map(str::trim);
+    if origin_words.is_some_and(|origin| origin.is_empty() || origin.len() > MAX_PLACE_NAME_LEN) {
+        return Err(ApiError::BadRequest("the origin is empty or too long"));
     }
     let setup = state.setup.as_ref().ok_or(ApiError::SetupNotSetUp)?;
     let covered = setup.timetables.covered();
@@ -338,37 +352,37 @@ async fn setup(
 
     // The log lines leave out the words and the places: they say where a
     // user is and where the user goes.
-    let destination = match params.to {
-        Some(place) => FoundPlace {
-            name: words.to_string(),
-            address: String::new(),
-            place,
-        },
-        None => setup
-            .places
-            .find(words, params.from)
-            .await
-            .map_err(|error| match error {
-                PlaceError::NoPlace => ApiError::NoPlace,
-                error => {
-                    let _ = writeln!(std::io::stderr(), "place search: {error}");
-                    ApiError::PlaceSearchUnavailable
-                }
-            })?,
+    //
+    // The two searches are made at the same time, so the two together
+    // take no longer than one timeout: a client waits for the answer.
+    let find_origin = async {
+        match origin_words {
+            Some(origin) => setup.places.find(origin, params.from).await.map(Some),
+            None => Ok(None),
+        }
     };
-    // The name goes onto the dial.  A place without one keeps the user's
-    // words.
-    let destination = FoundPlace {
-        name: if destination.name.trim().is_empty() {
-            words.to_string()
-        } else {
-            destination.name
-        },
-        ..destination
+    let find_destination = async {
+        match params.to {
+            Some(place) => Ok(FoundPlace {
+                name: destination_words.to_string(),
+                address: String::new(),
+                place,
+            }),
+            None => setup.places.find(destination_words, params.from).await,
+        }
     };
+    let (origin, destination) = tokio::join!(find_origin, find_destination);
+    // Both results are read before either error is returned: a failure
+    // of the second search is written to the output also when the answer
+    // tells the error of the first.
+    let origin = origin.map_err(|error| search_error(error, ApiError::NoOrigin));
+    let destination = destination.map_err(|error| search_error(error, ApiError::NoDestination));
+    let origin = origin?.map(|found| named(found, origin_words.unwrap_or_default()));
+    let destination = named(destination?, destination_words);
+    let start = origin.as_ref().map_or(params.from, |origin| origin.place);
     let rides = setup
         .transit
-        .first_rides(params.from, destination.place)
+        .first_rides(start, destination.place)
         .await
         .map_err(|error| {
             let _ = writeln!(std::io::stderr(), "transit routes: {error}");
@@ -401,10 +415,37 @@ async fn setup(
         .flat_map(|status| status.problems)
         .collect();
     Ok(Json(SetupAnswer {
+        origin,
         destination,
         targets,
         warnings,
     }))
+}
+
+/// The setup call's error for a place search that failed.  A search that
+/// found no place gives `none`.  Any other failure is written to the
+/// server's output, without the words that were searched for.
+fn search_error(error: PlaceError, none: ApiError) -> ApiError {
+    match error {
+        PlaceError::NoPlace => none,
+        error => {
+            let _ = writeln!(std::io::stderr(), "place search: {error}");
+            ApiError::PlaceSearchUnavailable
+        }
+    }
+}
+
+/// `found` under the user's `words` when the search gave it no name.  The
+/// destination's name goes onto the dial.
+fn named(found: FoundPlace, words: &str) -> FoundPlace {
+    if found.name.trim().is_empty() {
+        FoundPlace {
+            name: words.to_string(),
+            ..found
+        }
+    } else {
+        found
+    }
 }
 
 async fn timetables(
