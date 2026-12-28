@@ -87,6 +87,11 @@ The user and the departures move clockwise toward the stop.
   user waits that long at the stop.  `−1:30` leaves 1 minute 30
   seconds before it.  While the dial has no user's box, the time is
   the one to the departure, without a sign.
+- A time is written just inside its mark.  Where that place is taken,
+  it moves along the line, or toward the centre.  A time that finds no
+  free place is left out, and its mark stays.  The time of the first
+  departure after the user reaches the stop is placed first, so that
+  it is not the one that is left out.
 - The centre names the stop, the kind of transit and the destination.
 - The line has a gap after the top.  It ends 57 minutes from the stop,
   and departures further away are not drawn.

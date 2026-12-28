@@ -30,10 +30,11 @@ class DialLayoutTest {
                 Spot("16th Street", 200.0f, 168.2f),
                 Spot("Mission", 200.0f, 192.2f),
                 Spot("BART", 200.0f, 214.5f),
-                // The user is 11:11 from the stop.  Two trains leave before that.
+                // The user is 11:11 from the stop.  The time of the first train
+                // after that is placed first.  Two trains leave before that.
                 // Their marks overlap, so they have one time.
-                Spot("${MINUS}2:58", 109.1f, 130.5f),
                 Spot("+12:04", 123.7f, 298.0f),
+                Spot("${MINUS}2:58", 109.1f, 130.5f),
                 Spot("+14:38", 152.7f, 325.2f),
                 Spot("+23:02", 253.0f, 320.8f),
                 Spot("+32:04", 310.0f, 229.0f),
@@ -241,8 +242,9 @@ class DialLayoutTest {
             userSeconds = 300,
             departures = listOf(Departure(RED, 180), Departure(RED, 300), Departure(RED, 510)),
         )
-        // The last one is the user's own time.
-        assertEquals(listOf("${MINUS}2:00", "+0:00", "+3:30", "5:00"), layoutDial(scene, ESTIMATE).times())
+        // The first one is that of the first train after the user, which is
+        // placed first.  The last one is the user's own time.
+        assertEquals(listOf("+0:00", "${MINUS}2:00", "+3:30", "5:00"), layoutDial(scene, ESTIMATE).times())
     }
 
     @Test
@@ -323,6 +325,74 @@ class DialLayoutTest {
             assertTrue(touch(Label(200f, 339f + 0.36f * 24f, "30:00", 24f, 0).bounds(), othersMark))
             assertFalse(touch(shapes.time("30:00").bounds(), othersMark))
             assertTrue(pieces.none { touch(shapes.time(minutesAndSeconds(other)).bounds(), it) })
+        }
+    }
+
+    @Test
+    fun aTimeKeepsClearOfAMarkOnTheLeftHalfOfTheDial() {
+        // The user at 35:00, trains at 30:00 and 27:30.  The time of the train
+        // at 30:00 is placed first, so no other time is there to move it.
+        // Just inside its mark, at the bottom of the dial, a corner of it
+        // would touch the other train's mark, which is on the left half.
+        val scene = TRAINS.copy(
+            userSeconds = 35 * 60,
+            departures = listOf(Departure(RED, 30 * 60), Departure(YELLOW, 27 * 60 + 30)),
+        )
+        val shapes = layoutDial(scene, ESTIMATE)
+        val othersMark = shapes.pieces().single { it.colour == YELLOW.colour }
+        assertTrue(touch(Label(200f, 339f + 0.36f * 24f, "${MINUS}5:00", 24f, 0).bounds(), othersMark))
+        assertFalse(touch(shapes.time("${MINUS}5:00").bounds(), othersMark))
+    }
+
+    @Test
+    fun aTimeWithNoFreePlaceIsLeftOut() {
+        // The user at 3:30, one train at 2:30 and one at 0:30.  This near to
+        // the stop a time does not move along the line.  Between the user's
+        // mark and the centre's rows is room for one time, and the time of the
+        // train at 2:30 is placed first.
+        val scene = TRAINS.copy(userSeconds = 210, departures = listOf(Departure(RED, 30), Departure(YELLOW, 150)))
+        val shapes = layoutDial(scene, ESTIMATE)
+        assertEquals(listOf("${MINUS}1:00", "3:30"), shapes.times())
+        // The train without a time keeps its mark.
+        assertEquals(listOf(RED.colour, YELLOW.colour), shapes.pieces().map { it.colour })
+    }
+
+    @Test
+    fun theTimeOfTheFirstDepartureAfterTheUserIsPlacedFirst() {
+        // The user at 3:30, one train at 2:00 and one at 4:00.  Each of the
+        // two times takes a place that leaves none for the other.  The one
+        // that is written is that of the train the user can reach.
+        val scene = TRAINS.copy(userSeconds = 210, departures = listOf(Departure(RED, 120), Departure(YELLOW, 240)))
+        val shapes = layoutDial(scene, ESTIMATE)
+        assertEquals(listOf("+0:30", "3:30"), shapes.times())
+        assertEquals(2, shapes.pieces().size)
+    }
+
+    @Test
+    fun aTimeOfAnyDeparturesKeepsClearOfTheOtherTexts() {
+        val lines = listOf(RED, YELLOW, ORANGE, BUS, Line(0xFFBA68C8, "72M"))
+        val random = Random(20261230)
+        repeat(2000) {
+            // Up to 12 departures in a stretch of 1 to 57 minutes.  One scene in five has no user's mark.
+            val stretch = random.nextInt(60, DIAL_REACH_SECONDS + 1)
+            val departures = List(random.nextInt(1, 13)) { Departure(lines.random(random), random.nextInt(0, stretch) / 10 * 10) }
+            val user = if (random.nextInt(5) == 0) null else random.nextInt(0, DIAL_REACH_SECONDS + 1)
+            val shapes = layoutDial(TRAINS.copy(userSeconds = user, departures = departures), ESTIMATE)
+
+            // The layout keeps 2 units between a time and another text, and
+            // 10 units between two times side by side.  A tenth of a unit
+            // less is asked for here, for the rounding.
+            val texts = shapes.filterIsInstance<Label>().filter { !it.bold }
+            val times = texts.filter { ':' in it.text }.map { it.bounds() }
+            val rows = texts.filter { ':' !in it.text }.map { it.bounds() }
+            assertEquals(5, rows.size)
+            val usersMark = shapes.filterIsInstance<Box>().map { it.bounds() }
+            for (time in times) {
+                assertTrue((rows + usersMark).none { touch(time, it, 1.9f, 1.9f) })
+                assertTrue(times.none { it !== time && touch(time, it, 9.9f, 1.9f) })
+            }
+            // Every departure has its mark, with or without a time.
+            assertEquals(departures.size, shapes.pieces().size)
         }
     }
 
@@ -573,7 +643,7 @@ class DialLayoutTest {
     }
 
     @Test
-    fun everyGroupOfAnyTrainsHasOneTime() {
+    fun noGroupOfAnyTrainsHasMoreThanOneTime() {
         val lines = listOf(RED, YELLOW, ORANGE)
         val random = Random(20261229)
         repeat(2000) {
@@ -588,7 +658,8 @@ class DialLayoutTest {
             val groups = 1 + pieces.zipWithNext().count { (nearer, further) ->
                 (nearer.startDegrees - (further.startDegrees + further.sweepDegrees)) / UNIT > 2.01f
             }
-            assertEquals(groups, shapes.times().size)
+            // A group whose time found no free place has none.
+            assertTrue(shapes.times().size <= groups)
             // The time of a group is that of its first train: the first time
             // is that of the first train of all.
             assertEquals(minutesAndSeconds(departures.minOf { it.seconds }), shapes.times().first())
@@ -657,9 +728,9 @@ private fun Label.bounds(): Bounds {
     return Bounds(x - width / 2, y - size / 2, x + width / 2, y + size / 2)
 }
 
-/** Whether two boxes are closer than 2 units. */
-private fun touch(a: Bounds, b: Bounds) =
-    a.left < b.right + 2 && b.left < a.right + 2 && a.top < b.bottom + 2 && b.top < a.bottom + 2
+/** Whether two boxes are closer than [across] from side to side and closer than [down] from top to bottom. */
+private fun touch(a: Bounds, b: Bounds, across: Float = 2f, down: Float = 2f) =
+    a.left < b.right + across && b.left < a.right + across && a.top < b.bottom + down && b.top < a.bottom + down
 
 /** Whether a point within 2 units of the box [a] lies in [piece].  The points tried are half a unit apart. */
 private fun touch(a: Bounds, piece: RingPiece): Boolean {

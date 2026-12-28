@@ -238,19 +238,23 @@ fun layoutDial(scene: DialScene, textWidth: TextWidth): List<Shape> {
     // sign.  Without the user's mark there is no such moment, and the time is
     // the one to the departure, without a sign.
     //
-    // The times are placed after all marks are known: first the groups before
-    // the user, from the user toward the stop, then the ones after the user,
-    // outward.  A time that has to move tries the direction away from the
-    // user first.
+    // The times are placed after all marks are known.  A time that has to
+    // move tries the direction away from the user first.  A time that finds
+    // no free place is left out, and its mark stays.
+    //
+    // The first group after the user is placed first, so that its time is
+    // not the one that is left out: it is the first departure the user can
+    // reach.  Then come the groups before the user, from the user toward the
+    // stop, then the other ones after the user, outward.
     val userSeconds = user?.seconds
     val before = groups.filter { userSeconds != null && it.seconds < userSeconds }.sortedByDescending { it.seconds }
     val after = groups.filter { userSeconds == null || it.seconds >= userSeconds }.sortedBy { it.seconds }
-    for (group in before + after) {
+    for (group in after.take(1) + before + after.drop(1)) {
         val text = userSeconds?.let { signedMinutesAndSeconds(group.seconds - it) } ?: minutesAndSeconds(group.seconds)
         val width = textWidth.of(text, TIME_SIZE, false)
         val otherMarks = groups.filter { it !== group }.flatMap { it.pieces }
         val awayFromUser = if (group in before) 1 else -1
-        val spot = timeSpot(group, width, taken, otherMarks, times, awayFromUser)
+        val spot = timeSpot(group, width, taken, otherMarks, times, awayFromUser) ?: continue
         times += boundsOf(spot.x, spot.y, width, TIME_SIZE)
         shapes += label(spot.x, spot.y, text, TIME_SIZE, if (scene.old) WORD_GREY else WHITE)
     }
@@ -528,11 +532,11 @@ private fun atLeastApart(wanted: List<Float>, apart: Float): List<Float> {
 }
 
 /**
- * Where a group's time is written.  First just inside the mark of its first
- * departure.  If it touches one of [others], one of the [otherMarks] or one of
- * the [times] already written there: along the line in the direction
- * [awayFromUser] (1 is clockwise), up to 4 minutes; then the other way; last,
- * toward the centre.
+ * Where a group's time is written, or null when no place is free.  First just
+ * inside the mark of its first departure.  If it touches one of [others], one
+ * of the [otherMarks] or one of the [times] already written there: along the
+ * line in the direction [awayFromUser] (1 is clockwise), up to 4 minutes; then
+ * the other way; last, toward the centre.
  */
 private fun timeSpot(
     group: PlacedGroup,
@@ -541,7 +545,7 @@ private fun timeSpot(
     otherMarks: List<RingPiece>,
     times: List<Bounds>,
     awayFromUser: Int,
-): Point {
+): Point? {
     fun radiusAt(degrees: Float) =
         LINE_RADIUS - group.height / 2 - 5 - reach(degrees, width, TIME_SIZE)
 
@@ -564,11 +568,12 @@ private fun timeSpot(
         }
     }
 
+    // Closer than 40 units to the centre are the centre's rows.
     var radius = radiusAt(group.angle)
-    spot = pointAt(radius, group.angle)
-    while (radius > 40 && !clear(spot)) {
+    while (radius > 40) {
         radius -= 2
         spot = pointAt(radius, group.angle)
+        if (clear(spot)) return spot
     }
-    return spot
+    return null
 }

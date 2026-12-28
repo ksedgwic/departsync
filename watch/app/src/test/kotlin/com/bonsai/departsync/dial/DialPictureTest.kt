@@ -120,6 +120,13 @@ class DialPictureTest {
         TRAINS.copy(userSeconds = 543, departures = TRAINS.departures.drop(2) + listOf(Departure(TRAINS.departures[0].line, 493), Departure(TRAINS.departures[1].line, 595))),
     )
 
+    /** The user 3:30 from the stop, one train 0:30 from it and one 2:30.  The time of the first one has no free place. */
+    @Test
+    fun timeLeftOut() = draw(
+        "time-left-out",
+        TRAINS.copy(userSeconds = 210, departures = TRAINS.departures.drop(2) + listOf(Departure(TRAINS.departures[0].line, 30), Departure(TRAINS.departures[1].line, 150))),
+    )
+
     @Test
     fun roughUsersTime() = draw("rough-users-time", TRAINS.copy(userRough = true))
 
