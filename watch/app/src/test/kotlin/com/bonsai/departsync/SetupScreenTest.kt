@@ -1,12 +1,15 @@
 package com.bonsai.departsync
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -77,6 +80,9 @@ class SetupScreenTest {
 
     private val chosen = mutableListOf<Target>()
 
+    /** The agencies' logos that the app has. */
+    private val logos = mutableStateMapOf<String, ImageBitmap>()
+
     private val requests = SetupRequests(
         hear = { question ->
             questions += question
@@ -91,7 +97,9 @@ class SetupScreenTest {
 
     private fun show() {
         compose.mainClock.autoAdvance = false
-        compose.setContent { SetupScreen(requests, { compose.mainClock.currentTime }, fixes, onChosen = { chosen += it }) }
+        compose.setContent {
+            SetupScreen(requests, { compose.mainClock.currentTime }, fixes, logoOf = { logos[it] }, onChosen = { chosen += it })
+        }
         compose.mainClock.advanceTimeBy(100)
     }
 
@@ -566,6 +574,31 @@ class SetupScreenTest {
         assertEquals(2, questions.size)
         assertShown(LOOKING, "quay")
         assertEquals(emptyList<Target>(), chosen)
+    }
+
+    @Test
+    fun aStopsNameInTheOfferHasTheLogoOfItsAgency() {
+        // The ferry is another agency's, and the app has only that one's logo.
+        val byFerry = MALL_BY_FERRY.copy(agency = "FY")
+        logos["FY"] = plainLogo(80, 40, 0xFF0099D8)
+        answers += { MALL.copy(targets = listOf(MALL_BY_BUS, byFerry)) }
+        showAfter("harbor mall")
+        fixAt(LIBRARY)
+
+        assertShown("Library", "bus", "Quay", "ferry")
+        val logo = compose.onNodeWithContentDescription("ferry").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val quay = compose.onNodeWithText("Quay").fetchSemanticsNode().boundsInRoot
+        assertTrue(logo.right < quay.left)
+        assertEquals(quay.center.y, logo.center.y, 1f)
+        compose.onNodeWithContentDescription("bus").assertDoesNotExist()
+        picture("offer-logo")
+
+        // A logo that comes while the offer is shown.
+        logos["XX"] = plainLogo(40, 40, 0xFF006F53)
+        // The clock alone does not bring a change made here to the screen.
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithContentDescription("bus").assertIsDisplayed()
     }
 
     @Test

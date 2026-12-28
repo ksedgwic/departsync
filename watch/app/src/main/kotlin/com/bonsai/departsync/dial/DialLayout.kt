@@ -57,6 +57,18 @@ private const val DESTINATION_SIZE = 28f
 private const val SMALL_WORD_SIZE = 18f
 private const val ROW_GAP = 4f
 
+/** The white plate under the agency's logo is this high.  The logo keeps [LOGO_MARGIN] from its edges. */
+private const val LOGO_PLATE_HEIGHT = 34f
+private const val LOGO_PLATE_CORNER = 6f
+private const val LOGO_MARGIN = 4f
+
+/**
+ * A logo is at most this wide.  One that is wider at the plate's height is
+ * drawn less high.  With a wider plate the user's mark would lie on the
+ * plate when the user is about 53 minutes from the stop.
+ */
+private const val MAX_LOGO_WIDTH = 64f
+
 /** Two times on one row are at least this far apart, so that they do not read as one. */
 private const val TIME_GAP = 10f
 private const val TO = "to"
@@ -147,13 +159,24 @@ data class Label(
     val bold: Boolean = false,
 ) : Shape
 
+/**
+ * The place of the agency's logo, centred on ([x], [y]).  The picture is
+ * drawn as wide and as high as the place.
+ */
+data class LogoPlace(val x: Float, val y: Float, val width: Float, val height: Float) : Shape
+
 /** The width in units of [text] written at [size] units. */
 fun interface TextWidth {
     fun of(text: String, size: Float, bold: Boolean): Float
 }
 
-/** The shapes of the dial for [scene], in the order in which they are drawn. */
-fun layoutDial(scene: DialScene, textWidth: TextWidth): List<Shape> {
+/**
+ * The shapes of the dial for [scene], in the order in which they are drawn.
+ * With the agency's logo, [logoAspect] says how many times as wide as high
+ * the logo is.  The centre then has the logo in place of the word for the
+ * kind of transit.
+ */
+fun layoutDial(scene: DialScene, textWidth: TextWidth, logoAspect: Float? = null): List<Shape> {
     val shapes = mutableListOf<Shape>()
 
     // The time line, from its far end clockwise around to just past the stop.
@@ -183,7 +206,7 @@ fun layoutDial(scene: DialScene, textWidth: TextWidth): List<Shape> {
     val user = scene.userSeconds?.takeIf { it in 0..DIAL_REACH_SECONDS }?.let { userMark(it, scene.userRough, textWidth) }
     if (user != null) taken += user.bounds
 
-    centreRows(scene, textWidth, shapes, taken)
+    centreRows(scene, textWidth, logoAspect, shapes, taken)
 
     // A departure is a piece of the ring on the time line, in its line's
     // colour.  It looks the same whether it leaves before or after the user
@@ -375,17 +398,35 @@ private fun label(x: Float, y: Float, text: String, size: Float, colour: Long, b
 /**
  * The centre of the dial: the stop on one or two rows, the kind of transit,
  * then "to" and the destination on one row, then the notice if there is one.
+ *
+ * With [logoAspect] the agency's logo stands above the stop, on a white
+ * plate, and the kind of transit is not written: the logo stands in its
+ * place.  The logos are made for a light ground, so the plate is white on
+ * the black dial.
  */
 private fun centreRows(
     scene: DialScene,
     textWidth: TextWidth,
+    logoAspect: Float?,
     shapes: MutableList<Shape>,
     taken: MutableList<Bounds>,
 ) {
     val stopSize = if (scene.stop.size == 1) 22f else 20f
-    val sizes = scene.stop.map { stopSize } + SMALL_WORD_SIZE + DESTINATION_SIZE +
+    val aspect = logoAspect?.takeIf { it > 0 && it.isFinite() }
+    val sizes = listOfNotNull(aspect).map { LOGO_PLATE_HEIGHT } + scene.stop.map { stopSize } +
+        (if (aspect == null) listOf(SMALL_WORD_SIZE) else emptyList()) + DESTINATION_SIZE +
         listOfNotNull(scene.notice).map { SMALL_WORD_SIZE }
     var top = CENTRE - (sizes.sum() + ROW_GAP * (sizes.size - 1)) / 2
+
+    if (aspect != null) {
+        val y = top + LOGO_PLATE_HEIGHT / 2
+        val height = min(LOGO_PLATE_HEIGHT - 2 * LOGO_MARGIN, MAX_LOGO_WIDTH / aspect)
+        val width = height * aspect
+        shapes += Box(CENTRE, y, width + 2 * LOGO_MARGIN, LOGO_PLATE_HEIGHT, LOGO_PLATE_CORNER, WHITE)
+        shapes += LogoPlace(CENTRE, y, width, height)
+        taken += boundsOf(CENTRE, y, width + 2 * LOGO_MARGIN, LOGO_PLATE_HEIGHT)
+        top += LOGO_PLATE_HEIGHT + ROW_GAP
+    }
 
     fun row(text: String, size: Float, colour: Long) {
         val y = top + size / 2
@@ -395,7 +436,7 @@ private fun centreRows(
     }
 
     scene.stop.forEach { row(it, stopSize, WHITE) }
-    row(scene.via, SMALL_WORD_SIZE, WORD_GREY)
+    if (aspect == null) row(scene.via, SMALL_WORD_SIZE, WORD_GREY)
 
     // "to" is smaller than the destination and stands on the same baseline.
     val y = top + DESTINATION_SIZE / 2

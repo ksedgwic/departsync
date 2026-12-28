@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -23,7 +24,8 @@ import kotlinx.coroutines.flow.filterNotNull
  * [fixes] and moves by the clock once a second.  Each time it comes to the
  * screen, it asks once with [route] for the walking route from the user's
  * position to the target's entrance.  [clockMillis] is a clock that the
- * system's time setting does not move; the fixes carry its time.
+ * system's time setting does not move; the fixes carry its time.  [logo] is
+ * the logo of the target's agency, or null while the app has none.
  */
 @Composable
 fun DialScreen(
@@ -32,6 +34,7 @@ fun DialScreen(
     route: suspend (from: Position) -> WalkAnswer,
     clockMillis: () -> Long,
     fixes: Flow<Fix>,
+    logo: ImageBitmap?,
 ) {
     var departures by remember { mutableStateOf(Departures()) }
     var fix by remember { mutableStateOf<Fix?>(null) }
@@ -79,5 +82,5 @@ fun DialScreen(
         }
     }
 
-    Dial(sceneAt(target, departures, fix, walkSecondsPerMetre, clock))
+    Dial(sceneAt(target, departures, fix, walkSecondsPerMetre, clock), logo = logo)
 }

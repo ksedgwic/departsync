@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -13,6 +15,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -23,6 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
 /**
  * The activity with several targets: it gives the app's targets and the
@@ -41,6 +45,7 @@ class MainActivitySelectionTest {
     val severalTargetsAndThePermissions = object : ExternalResource() {
         override fun before() {
             app.builtTargets = FOUR_TARGETS
+            app.logoFiles = mapOf(TO_HARBOR.agency to plainLogoFile(80, 40, 0xFF0099D8))
             shadowOf(app).grantPermissions(
                 Manifest.permission.ACCESS_FINE_LOCATION,
                 Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -83,6 +88,22 @@ class MainActivitySelectionTest {
         fixAt(MARKET, readers = 2)
         compose.onNodeWithText("Hills").assertIsDisplayed()
         assertTrue(notifications().isEmpty())
+    }
+
+    @Test
+    fun theLogosComeFromTheAppAndAreKeptInItsStorage() {
+        fixAt(MARKET)
+        compose.onNodeWithText("Hills").assertIsDisplayed()
+
+        // The app reads its kept copy on another thread, and then it asks.
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("bus").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithContentDescription("bus").onFirst().assertIsDisplayed()
+        // The stops of the chooser have one agency, and its logo is asked for once.
+        assertEquals(listOf(TO_HARBOR.agency), app.logosAsked)
+        // The app shows the logo first and writes its copy after that, on another thread.
+        val kept = File(app.filesDir, "logos/${TO_HARBOR.agency}.png")
+        compose.waitUntil(5_000) { kept.isFile }
+        assertArrayEquals(app.logoFiles[TO_HARBOR.agency], kept.readBytes())
     }
 
     private fun offTheScreenAndBack() {

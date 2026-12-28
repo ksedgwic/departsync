@@ -26,7 +26,20 @@ internal suspend fun answerBody(
     accessToken: String,
     post: String? = null,
     readTimeoutMillis: Int = READ_TIMEOUT_MILLIS,
-): String = withContext(Dispatchers.IO) {
+): String = answerBytes(connection, accessToken, post, readTimeoutMillis).decodeToString()
+
+/**
+ * The body of the server's answer as [answerBody] gives it, in bytes.  A
+ * body of more than [maxBytes] is not read to its end: it is an
+ * IOException.
+ */
+internal suspend fun answerBytes(
+    connection: HttpURLConnection,
+    accessToken: String,
+    post: String? = null,
+    readTimeoutMillis: Int = READ_TIMEOUT_MILLIS,
+    maxBytes: Int? = null,
+): ByteArray = withContext(Dispatchers.IO) {
     // Cancelling the coroutine does not end a connection that waits for
     // the network.  Closing the connection does.  The closer runs at once
     // up to its wait, so that it is waiting before the request is made.
@@ -53,9 +66,18 @@ internal suspend fun answerBody(
         }
         val status = connection.responseCode
         if (status != HttpURLConnection.HTTP_OK) {
-            throw StatusException(status, connection.errorStream?.use { startOf(it) }.orEmpty())
+            throw StatusException(
+                status,
+                connection.errorStream?.use { startOf(it, MAX_ERROR_BYTES).decodeToString() }.orEmpty(),
+            )
         }
-        connection.inputStream.use { it.readBytes() }.decodeToString()
+        connection.inputStream.use { stream ->
+            if (maxBytes == null) return@use stream.readBytes()
+            // One byte more than the limit shows that the body is longer.
+            val start = startOf(stream, maxBytes + 1)
+            if (start.size > maxBytes) throw IOException("the server's answer has more than $maxBytes bytes")
+            start
+        }
     } catch (e: IOException) {
         // A request that was cancelled has not failed.
         ensureActive()
@@ -65,23 +87,21 @@ internal suspend fun answerBody(
     }
 }
 
-/**
- * The first [MAX_ERROR_BYTES] bytes of [stream] as text.  The server's
- * errors are one short sentence; more than that is not read.
- */
-private fun startOf(stream: InputStream): String {
-    val start = ByteArray(MAX_ERROR_BYTES)
+/** The first [count] bytes of [stream], or all of them when it has fewer. */
+private fun startOf(stream: InputStream, count: Int): ByteArray {
+    val start = ByteArray(count)
     var length = 0
     while (length < start.size) {
-        val count = stream.read(start, length, start.size - length)
-        if (count < 0) break
-        length += count
+        val read = stream.read(start, length, start.size - length)
+        if (read < 0) break
+        length += read
     }
-    return start.decodeToString(0, length)
+    return start.copyOf(length)
 }
 
 private const val CONNECT_TIMEOUT_MILLIS = 10_000
 
+// The server's errors are one short sentence; more than that is not read.
 private const val MAX_ERROR_BYTES = 2_000
 
 // The server gives up on its feed source or its routing service after 10

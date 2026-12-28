@@ -1,5 +1,6 @@
 package com.bonsai.departsync.dial
 
+import com.bonsai.departsync.plainLogo
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -12,7 +13,9 @@ import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -129,6 +132,36 @@ class DialPictureTest {
 
     @Test
     fun roughUsersTime() = draw("rough-users-time", TRAINS.copy(userRough = true))
+
+    /** The made-up logo is a blue rectangle, twice as wide as high. */
+    @Test
+    fun logo() {
+        captureRoboImage("build/outputs/roborazzi/dial-logo.png") { Dial(TRAINS, logo = plainLogo(80, 40, 0xFF0099D8)) }
+        val assertColour = colourCheckOf(ImageIO.read(File("build/outputs/roborazzi/dial-logo.png")))
+
+        // The plate's middle is 40 units above the dial's.  The logo is 52
+        // units wide and 26 high, and the plate 4 units more on each side.
+        assertColour(0x0099D8, 40f, 0f)
+        assertColour(0x0099D8, 40f + 11f, 0f)
+        assertColour(0x0099D8, 40f - 11f, 0f)
+        assertColour(0xFFFFFF, 40f + 15f, 0f)
+        assertColour(0xFFFFFF, 40f - 15f, 0f)
+        assertColour(0x000000, 40f + 19f, 0f)
+        // Beside the logo, at the height of its middle: 24 and 28 units to the right, then outside the plate.
+        for ((across, colour) in listOf(24f to 0x0099D8, 28f to 0xFFFFFF, 32f to 0x000000)) {
+            assertColour(colour, hypot(across, 40f), Math.toDegrees(atan2(across.toDouble(), 40.0)).toFloat())
+            assertColour(colour, hypot(across, 40f), -Math.toDegrees(atan2(across.toDouble(), 40.0)).toFloat())
+        }
+    }
+
+    /** A logo that is higher than wide, and one that is much wider than high. */
+    @Test
+    fun logosOfOtherShapes() {
+        captureRoboImage("build/outputs/roborazzi/dial-high-logo.png") { Dial(BUSES, logo = plainLogo(20, 40, 0xFF006F53)) }
+        captureRoboImage("build/outputs/roborazzi/dial-wide-logo.png") {
+            Dial(GROUPS.copy(old = true, notice = "old data"), logo = plainLogo(400, 40, 0xFF006F53))
+        }
+    }
 
     /** A check that the picture has a colour at a place: so many units from the centre, at so many degrees clockwise from the top. */
     private fun colourCheckOf(picture: BufferedImage): (expected: Int, radius: Float, degrees: Float) -> Unit =

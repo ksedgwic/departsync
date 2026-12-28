@@ -39,7 +39,10 @@ data class Departure(val line: Line, val seconds: Int)
 data class DialScene(
     /** The stop's name, on one or two rows. */
     val stop: List<String>,
-    /** The kind of transit, such as "BART" or "bus". */
+    /**
+     * The kind of transit, such as "BART" or "bus".  The dial writes it when
+     * it has no logo of the agency.
+     */
     val via: String,
     val destination: String,
     /** The user's time to the stop in seconds, or null when it is not known. */

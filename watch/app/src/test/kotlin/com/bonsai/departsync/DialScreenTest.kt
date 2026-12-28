@@ -2,6 +2,7 @@ package com.bonsai.departsync
 
 import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.lifecycle.Lifecycle
@@ -66,7 +67,7 @@ class DialScreenTest {
         show(Lifecycle.State.STARTED)
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides screen) {
-                DialScreen(target, fetch, { WalkAnswer(804) }, clock, fixes)
+                DialScreen(target, fetch, { WalkAnswer(804) }, clock, fixes, logo = null)
             }
         }
 
@@ -203,6 +204,20 @@ class DialScreenTest {
     }
 
     @Test
+    fun withTheLogoOfTheTargetsAgencyTheCentreHasItOnAPlate() {
+        logo = plainLogo(80, 40, 0xFF0099D8)
+        showWithoutDepartures()
+
+        // The plate of 34 units, the stop's two rows of 20, the destination's
+        // of 28 and the notice's of 18, 4 units apart: the logo's middle is
+        // 51 units above the dial's.
+        assertEquals(0x0099D8, colourAboveTheMiddle(51f))
+        // The plate is white around the logo, which is 26 units high.
+        assertEquals(WHITE, colourAboveTheMiddle(51f + 15f))
+        assertEquals(BLACK, colourAboveTheMiddle(51f + 19f))
+    }
+
+    @Test
     fun eachTimeTheDialComesToTheScreenItAsksForTheWalkingRouteOnce() {
         val askedFrom = mutableListOf<Position>()
         val secondAnswer = CompletableDeferred<WalkAnswer>()
@@ -263,15 +278,27 @@ class DialScreenTest {
      */
     private val aQuarterOfAnHourAway = north(entrance, 804.0)
 
+    /** The logo of the target's agency, when the app has it. */
+    private var logo: ImageBitmap? = null
+
     private fun showWithoutDepartures(route: suspend (Position) -> WalkAnswer = { WalkAnswer(804) }) {
         compose.mainClock.autoAdvance = false
         show(Lifecycle.State.STARTED)
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides screen) {
-                DialScreen(target, { throw IOException("no server") }, route, { compose.mainClock.currentTime }, fixes)
+                DialScreen(target, { throw IOException("no server") }, route, { compose.mainClock.currentTime }, fixes, logo)
             }
         }
         compose.mainClock.advanceTimeBy(1_000)
+    }
+
+    /** The colour of the picture [units] above the dial's middle. */
+    private fun colourAboveTheMiddle(units: Float): Int {
+        val file = File("build/outputs/roborazzi/screen-probe.png")
+        compose.onRoot().captureRoboImage(file.path)
+        val picture = ImageIO.read(file)
+        val y = ((DIAL_SIZE / 2 - units) * picture.height / DIAL_SIZE).toInt()
+        return picture.getRGB(picture.width / 2, y) and 0xFFFFFF
     }
 
     /**

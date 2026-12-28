@@ -1,12 +1,17 @@
 package com.bonsai.departsync
 
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import com.bonsai.departsync.dial.Line
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -45,21 +50,140 @@ class ChooserTest {
 
     private lateinit var list: ScalingLazyListState
 
+    /** The agencies' logos that the app has. */
+    private val logos = mutableStateMapOf<String, ImageBitmap>()
+
+    /** How the text [text] is laid out on the screen: its rows, and whether it is cut off. */
+    private fun layoutOf(text: String): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(text).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        return layouts.single()
+    }
+
+    /** The text ends in an ellipsis in place of its last part. */
+    private fun TextLayoutResult.isCutOff() = (0 until lineCount).any(::isLineEllipsized)
+
     private fun show(targets: List<Target>) = compose.setContent {
         list = rememberChooserList(targets)
-        Chooser(targets, list, onChoose = { chosen += it }, onNew = { news++ }, canEdit = { it in saved }, onEdit = { edited += it })
+        Chooser(
+            targets,
+            list,
+            logoOf = { logos[it] },
+            onChoose = { chosen += it },
+            onNew = { news++ },
+            canEdit = { it in saved },
+            onEdit = { edited += it },
+        )
     }
 
     @Test
     fun theTargetsOfOneStopAreOneGroup() {
         val (richmond, sf, jackLondon) = SAMPLE_TARGETS
-        val oakland = StopGroup("19th Street Oakland", listOf(richmond, sf))
-        val broadway = StopGroup("Broadway & 17th St", listOf(jackLondon))
+        val oakland = StopGroup("BA", "19th Street Oakland", listOf(richmond, sf))
+        val broadway = StopGroup("AC", "Broadway & 17th St", listOf(jackLondon))
 
         assertEquals(listOf(oakland, broadway), groupedByStop(listOf(richmond, sf, jackLondon)))
         // Also when another stop's target is between them in the list.
         assertEquals(listOf(oakland, broadway), groupedByStop(listOf(richmond, jackLondon, sf)))
         assertEquals(listOf(broadway, oakland.copy(targets = listOf(sf, richmond))), groupedByStop(listOf(jackLondon, sf, richmond)))
+    }
+
+    @Test
+    fun twoAgenciesStopsOfOneNameAreTwoGroups() {
+        val (byTrain, _, jackLondon) = SAMPLE_TARGETS
+        val byBus = jackLondon.copy(stop = byTrain.stop)
+
+        assertEquals(
+            listOf(StopGroup("BA", "19th Street Oakland", listOf(byTrain)), StopGroup("AC", "19th Street Oakland", listOf(byBus))),
+            groupedByStop(listOf(byTrain, byBus)),
+        )
+    }
+
+    @Test
+    fun aStopsNameHasTheLogoOfItsAgencyBeforeIt() {
+        // Twice as wide as high.
+        logos["BA"] = plainLogo(80, 40, LOGO_BLUE)
+        show(SAMPLE_TARGETS)
+
+        // A screen reader says the kind of transit for the logo.
+        val logo = compose.onNodeWithContentDescription("BART").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val name = compose.onNodeWithText("19th Street Oakland").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        // 12 dp high, on a screen with two pixels for each dp.
+        assertEquals(24f, logo.height, 0.5f)
+        assertEquals(48f, logo.width, 0.5f)
+        assertTrue(logo.right < name.left)
+        assertEquals(name.center.y, logo.center.y, 1f)
+
+        // The other stop's agency has no logo, and its name stands alone.
+        compose.onNodeWithContentDescription("bus").assertDoesNotExist()
+        compose.onNodeWithText("Broadway & 17th St").assertIsDisplayed()
+
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/chooser-logo.png")
+        val picture = ImageIO.read(File("build/outputs/roborazzi/chooser-logo.png"))
+        fun colourAt(x: Float, y: Float) = picture.getRGB(x.toInt(), y.toInt()) and 0xFFFFFF
+        assertEquals(LOGO_BLUE.toInt() and 0xFFFFFF, colourAt(logo.center.x, logo.center.y))
+        // The logo is on a white plate, which is 2 dp wider on each side and higher.  Outside it the screen is black.
+        for ((dx, dy) in listOf(-2 to 0, 2 to 0, 0 to -2, 0 to 2)) {
+            val x = logo.center.x + dx * (logo.width / 4 + 1)
+            val y = logo.center.y + dy * (logo.height / 4 + 1)
+            assertEquals("$dx, $dy", 0xFFFFFF, colourAt(x, y))
+            assertEquals("$dx, $dy", 0x000000, colourAt(x + dx * 3, y + dy * 3))
+        }
+    }
+
+    @Test
+    fun aLogoThatComesLaterIsShownThen() {
+        show(SAMPLE_TARGETS)
+        compose.onNodeWithContentDescription("BART").assertDoesNotExist()
+        compose.onNodeWithText("19th Street Oakland").assertIsDisplayed()
+
+        logos["BA"] = plainLogo(80, 40, LOGO_BLUE)
+
+        compose.onNodeWithContentDescription("BART").assertIsDisplayed()
+        compose.onNodeWithText("19th Street Oakland").assertIsDisplayed()
+    }
+
+    @Test
+    fun aWideLogoIsDrawnLessHighAndLeavesTheNameItsRoom() {
+        // Ten times as wide as high.  At 12 dp high it would be 120 dp wide.
+        logos["BA"] = plainLogo(400, 40, LOGO_BLUE)
+        show(SAMPLE_TARGETS)
+
+        val logo = compose.onNodeWithContentDescription("BART").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        // 48 dp wide, and a tenth of that high.
+        assertEquals(96f, logo.width, 0.5f)
+        assertEquals(9.6f, logo.height, 1f)
+        compose.onNodeWithText("19th Street Oakland").assertIsDisplayed()
+        // The name has no room beside this logo in one row.  It goes on in a second row and is whole.
+        val name = layoutOf("19th Street Oakland")
+        assertEquals(2, name.lineCount)
+        assertFalse(name.isCutOff())
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/chooser-wide-logo.png")
+    }
+
+    @Test
+    fun aNameInTwoRowsIsBrokenNearItsMiddle() {
+        val bus = SAMPLE_TARGETS.last()
+        // 3.7 times as wide as high, as a wide logo of an agency is.
+        logos[bus.agency] = plainLogo(148, 40, LOGO_BLUE)
+        show(listOf(bus))
+
+        val name = layoutOf("Broadway & 17th St")
+        assertEquals(2, name.lineCount)
+        assertFalse(name.isCutOff())
+        // Not "Broadway & 17th" and "St".
+        assertEquals("Broadway", "Broadway & 17th St".substring(0, name.getLineEnd(0, visibleEnd = true)))
+    }
+
+    @Test
+    fun aNameThatHasRoomBesideTheLogoIsOnOneRow() {
+        logos["BA"] = plainLogo(80, 40, LOGO_BLUE)
+        show(SAMPLE_TARGETS)
+
+        for (text in listOf("19th Street Oakland", "Broadway & 17th St")) {
+            assertEquals(text, 1, layoutOf(text).lineCount)
+            assertFalse(text, layoutOf(text).isCutOff())
+        }
     }
 
     @Test

@@ -20,9 +20,12 @@ minutes.
   near, it shows that target's dial.  With several near, or none, it
   shows the chooser.
 - The chooser lists every target under the name of its stop, and the
-  stop of the nearest target comes first.  A target's button shows
-  the destination and the lines.  A tap on it opens the target's
-  dial.  The last button, `New target`, opens the setup of a target.
+  stop of the nearest target comes first.  The logo of the stop's
+  agency stands before the name.  A name that has no room beside the
+  logo goes on in a second row.  Two agencies' stops of one name are
+  listed apart.  A target's button shows the destination and the
+  lines.  A tap on it opens the target's dial.  The last button,
+  `New target`, opens the setup of a target.
 - A swipe to the right on the dial goes to the chooser.  A swipe to
   the right on the chooser leaves the app.
 - The app waits up to 5 seconds for a position and shows a notice
@@ -92,7 +95,10 @@ The user and the departures move clockwise toward the stop.
   free place is left out, and its mark stays.  The time of the first
   departure after the user reaches the stop is placed first, so that
   it is not the one that is left out.
-- The centre names the stop, the kind of transit and the destination.
+- The centre names the stop and the destination.  Above the stop's
+  name it has the logo of the stop's agency.  While the app has no
+  logo of the agency, it writes the kind of transit under the stop's
+  name instead.
 - The line has a gap after the top.  It ends 57 minutes from the stop,
   and departures further away are not drawn.
 
@@ -219,12 +225,13 @@ the one to the other.
   so that the user sees a wrong place before a tap.  With a start
   place that the user named, it names that place first, under `From`,
   and the destination under `To`.  Under each stop's name there is a
-  button for each target that leaves from it.  The button shows the
-  kind of transit and the lines.  A tap on it saves the target and
+  button for each target that leaves from it.  The name has the logo
+  of the stop's agency before it, as in the chooser.  The button shows
+  the kind of transit and the lines.  A tap on it saves the target and
   opens its dial.  That dial stays as one that the user chose in the
   chooser.  The chooser lists the new target first, until the app
-  comes back to the screen and has a position: then the nearest
-  target is first again.
+  comes back to the screen and has a position: then the nearest target
+  is first again.
 - The server's warnings follow the buttons, such as a timetable that
   has ended.  The last button, `Ask again`, goes back to the first
   screen.  The start place is kept there.
@@ -264,6 +271,42 @@ The setup says what it cannot go on from:
 When Android ends the app while the recognizer is open, the words are
 lost, and the app opens as it does at any start.
 
+## The agencies' logos
+
+The chooser, the setup's answer and the dial show a stop with the logo
+of its agency.  The logos come from the server's `/v1/logo` call.  The
+app holds none, so the logo of another agency needs no new app.
+
+- The app asks for an agency's logo when a screen shows one of the
+  agency's stops.  It keeps the file in its own storage on the watch,
+  and the next time it draws from that copy at once.
+- It asks again when its copy is a day old.  So a logo that the
+  server got or changed since is on the watch within a day.  Until
+  the answer comes, and without the server, the app draws the copy
+  that it has.
+- For an agency without a logo at the server, the app keeps an empty
+  file and asks once a day as well.  The chooser then shows the
+  stop's name alone, and the dial writes the kind of transit.
+- A request that failed is made again a minute later, while the
+  screen with the stop is in front.
+- A logo is drawn on a white plate, because the agencies' logos are
+  made for a light ground.  It is 12 dp high before a stop's name and
+  26 of the dial's 400 units high in the dial's centre.  On a screen
+  of 384 pixels both are about 25 pixels.
+- A wide logo is drawn less high: before a stop's name it is at most
+  48 dp wide, and in the dial at most 64 units.  With a wider one the
+  user's box could lie on the logo.
+- The app takes a file of at most 65536 bytes with a picture of at
+  most 512 pixels on a side.  The server's files are PNG files; the
+  app draws any file that Android reads as a picture.  A file that
+  Android cannot read, or with a larger picture, counts as no logo:
+  the app writes a line in its log, shows none, and asks again a day
+  later.
+- The app scales a logo to its place in one step.  A file of about
+  twice the height of the place looks best: 32 to 48 pixels for a
+  screen of 384 pixels.  A picture with many more pixels is drawn
+  with rough edges.
+
 ## The targets
 
 The app's targets are those it was built with and those that the
@@ -284,11 +327,13 @@ belong in the repository.
 Each target has:
 
 - `stop`: the stop's name, on one or two rows.  The chooser lists the
-  targets with the same name under one heading.
-- `via`: the kind of transit, such as "BART" or "bus".
+  targets with the same name and agency under one heading.
+- `via`: the kind of transit, such as "BART" or "bus".  The dial
+  writes it while the app has no logo of the agency.
 - `destination`: the destination's name.
 - `agency` and `stopId`: the agency's code and the stop's id, as the
-  server's departures call takes them.
+  server's departures call takes them.  The app asks for the agency's
+  logo by the code.
 - `lines`: the lines, each under its name in the agency's feed, with
   its colour as `#rrggbb`.  The chooser draws the line in this
   colour, and the dial does when the server sends no colour with a
@@ -426,10 +471,12 @@ In `app/src/main/kotlin/com/bonsai/departsync/`:
 - `PositionFixes.kt`: reads the watch's position.
 - `Departures.kt`: the server's answer, the loop that asks for it, and
   the dial's content at a given time.
-- `DeparturesClient.kt`, `WalkClient.kt` and `SetupClient.kt`: the
-  three requests to the server.  `Http.kt` holds what they share.
-- `DepartsyncApp.kt`: the app's object.  It holds the targets, and it
-  makes the requests to the server that the build names.
+- `DeparturesClient.kt`, `WalkClient.kt`, `SetupClient.kt` and
+  `LogoClient.kt`: the four requests to the server.  `Http.kt` holds
+  what they share.
+- `Logos.kt`: the app's copies of the agencies' logos.
+- `DepartsyncApp.kt`: the app's object.  It holds the targets and the
+  logos, and it makes the requests to the server that the build names.
 - `DialScreen.kt`: the dial with its loops: one asks for the
   departures, one reads the position, one moves the dial once a
   second.  A fourth part asks for the walking route.  They run only

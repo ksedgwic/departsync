@@ -66,6 +66,9 @@ private sealed interface Aside {
  * with [requestsFor]; [clockMillis] is the dial's clock.  [onDial] is told
  * the target whose dial is shown, and null when no dial is shown.
  *
+ * The chooser, the setup and the dial show a stop with the logo of its
+ * agency, which [logoOf] gives.
+ *
  * The chooser's last button opens the setup of a new target, which makes
  * its requests with [setup].  The target that the user taps there is saved
  * in [targets] and its dial is shown.  A long press on the button of a
@@ -81,6 +84,7 @@ fun AppScreen(
     setup: SetupRequests,
     clockMillis: () -> Long,
     fixes: Flow<Fix>,
+    logoOf: LogoOf,
     onDial: (Target?) -> Unit,
 ) {
     // With one target the dial needs no position to open, and without a target neither does the chooser.
@@ -149,13 +153,14 @@ fun AppScreen(
             Chooser(
                 shown.targets,
                 list,
+                logoOf,
                 onChoose = { selection = shown.chosen(it) },
                 onNew = { aside = Aside.Setup },
                 canEdit = targets::isSaved,
                 onEdit = { aside = Aside.Editing(it) },
             )
         } else {
-            Chooser(shown.targets, list, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
+            Chooser(shown.targets, list, logoOf, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
         }
     }
     val dial = shown.dial
@@ -164,7 +169,7 @@ fun AppScreen(
             if (behind) {
                 chooser(false)
             } else {
-                SetupScreen(setup, clockMillis, fixes, onChosen = {
+                SetupScreen(setup, clockMillis, fixes, logoOf, onChosen = {
                     targets.save(it)
                     selection = shown.withNew(it, targets.all)
                     aside = null
@@ -204,7 +209,7 @@ fun AppScreen(
                     if (behind) {
                         chooser(false)
                     } else {
-                        DialScreen(dial, requests.fetch, requests.route, clockMillis, fixes)
+                        DialScreen(dial, requests.fetch, requests.route, clockMillis, fixes, logoOf(dial.agency))
                     }
                 }
             }

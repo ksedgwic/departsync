@@ -108,7 +108,8 @@ private sealed interface Work {
  * The user names the places with [SetupRequests.hear].  After the
  * destination, the setup reads the watch's position from [fixes] and asks
  * the server with [SetupRequests.find].  Then it shows the places that the
- * server found and a button for each target that leads to the destination.
+ * server found and a button for each target that leads to the destination,
+ * under its stop's name with the logo of the stop's agency from [logoOf].
  * [onChosen] gets the target of the button that the user taps.
  *
  * The server needs the watch's position also with a start place that the
@@ -125,6 +126,7 @@ fun SetupScreen(
     requests: SetupRequests,
     clockMillis: () -> Long,
     fixes: Flow<Fix>,
+    logoOf: LogoOf,
     onChosen: (Target) -> Unit,
 ) {
     var step by remember { mutableStateOf<Step>(Step.Places()) }
@@ -227,7 +229,7 @@ fun SetupScreen(
             // The server refuses some words each time, such as words that are too long.
             button(R.string.ask_again, backToPlaces)
         }
-        is Step.Offer -> Offer(shown.found, onChosen, backToPlaces)
+        is Step.Offer -> Offer(shown.found, logoOf, onChosen, backToPlaces)
     }
 }
 
@@ -242,10 +244,11 @@ private fun noAnswer(destination: String, e: Exception): Step {
  * The server's answer: the name and the address of each place, so that the
  * user sees a wrong place before a tap, and under each stop's name a button
  * for each target that leaves from it.  The buttons name the kind of
- * transit: the destination is the same on all of them.
+ * transit: the destination is the same on all of them.  A stop's name has
+ * the logo of its agency from [logoOf], as in the chooser.
  */
 @Composable
-private fun Offer(found: SetupAnswer.Found, onChosen: (Target) -> Unit, onBackToPlaces: () -> Unit) {
+private fun Offer(found: SetupAnswer.Found, logoOf: LogoOf, onChosen: (Target) -> Unit, onBackToPlaces: () -> Unit) {
     val origin = found.origin
     // Without a start place the list opens with the first stop's name in the middle: the destination is above
     // it, the first button below.  With one it opens between the two places, and the stops are further down.
@@ -257,7 +260,7 @@ private fun Offer(found: SetupAnswer.Found, onChosen: (Target) -> Unit, onBackTo
         }
         place(found.destination)
         for (group in groupedByStop(found.targets)) {
-            item { BasicText(group.stop, style = STOP_STYLE, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            item { StopHeader(group, logoOf(group.agency)) }
             for (target in group.targets) {
                 item { TargetButton(target.via, target.lines.values, onClick = { onChosen(target) }) }
             }

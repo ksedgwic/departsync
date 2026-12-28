@@ -3,12 +3,15 @@ package com.bonsai.departsync
 import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -20,12 +23,15 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
+import com.bonsai.departsync.dial.DIAL_SIZE
+import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,6 +39,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import javax.imageio.ImageIO
 
 private const val NOTICE = "Reading the position"
 private const val NEW_TARGET = "New target"
@@ -58,6 +65,10 @@ class AppScreenTest {
     /** The targets whose requests the screen has taken, and what it has told about its dial. */
     private val requested = mutableListOf<Target>()
     private val dials = mutableListOf<Target?>()
+
+    /** The agencies' logos that the app has, and the agencies whose logos the screen has asked for. */
+    private val logos = mutableStateMapOf<String, ImageBitmap>()
+    private val logosAsked = mutableSetOf<String>()
 
     /** Where the app keeps the targets that the user sets up. */
     private val store = SavedTargets(File(ApplicationProvider.getApplicationContext<Application>().filesDir, "targets.json"))
@@ -105,6 +116,10 @@ class AppScreenTest {
                     setup = setup,
                     clockMillis = { compose.mainClock.currentTime },
                     fixes = fixes,
+                    logoOf = {
+                        logosAsked += it
+                        logos[it]
+                    },
                     onDial = { dials += it },
                 )
             }
@@ -136,6 +151,15 @@ class AppScreenTest {
     private fun scrollToTheEnd() = repeat(2) {
         compose.onRoot().performTouchInput { swipeUp() }
         compose.mainClock.advanceTimeBy(2_000)
+    }
+
+    /** The colour of the screen's picture [units] of the dial above its middle. */
+    private fun colourAboveTheMiddle(units: Float): Int {
+        val file = File("build/outputs/roborazzi/app-screen-probe.png")
+        compose.onRoot().captureRoboImage(file.path)
+        val picture = ImageIO.read(file)
+        val y = ((DIAL_SIZE / 2 - units) * picture.height / DIAL_SIZE).toInt()
+        return picture.getRGB(picture.width / 2, y) and 0xFFFFFF
     }
 
     /** The user scrolls to the end of the chooser and taps its last button. */
@@ -565,6 +589,50 @@ class AppScreenTest {
         fixAt(MARKET)
         assertShown("Market", "Hills", "Lake")
         assertNotShown("Pool")
+    }
+
+    @Test
+    fun theChooserAndTheDialShowTheLogoOfTheStopsAgency() {
+        val byTrain = TO_HILLS.copy(agency = "TR", via = "train")
+        logos["TR"] = plainLogo(80, 40, LOGO_BLUE)
+        show(listOf(TO_HARBOR, byTrain))
+        fixAt(FAR_FROM_ALL)
+
+        // The chooser: the market's name has the logo, and the library's has none.
+        assertEquals(setOf("XX", "TR"), logosAsked)
+        compose.onNodeWithContentDescription("train").assertIsDisplayed()
+        compose.onNodeWithContentDescription("bus").assertDoesNotExist()
+
+        // The dial of the target at the market.  Its centre has the plate of
+        // 34 units, the stop's row of 22 and the destination's of 28, 4
+        // units apart: the logo's middle is 29 units above the dial's.
+        tap("Hills")
+        assertEquals(LOGO_BLUE.toInt() and 0xFFFFFF, colourAboveTheMiddle(29f))
+        // The plate is white around the logo, which is 26 units high.
+        assertEquals(0xFFFFFF, colourAboveTheMiddle(29f + 15f))
+
+        // The dial of the other target has the word, and no plate.
+        swipeToTheRight()
+        tap("Harbor")
+        assertEquals(TO_HARBOR, dials.last())
+        assertEquals(0x000000, colourAboveTheMiddle(29f + 15f))
+    }
+
+    @Test
+    fun theSetupsOfferShowsTheLogoOfAStopsAgency() {
+        heard += Heard.Words("harbor mall")
+        found = MALL.copy(targets = listOf(MALL_BY_BUS, MALL_BY_FERRY.copy(agency = "FY")))
+        logos["FY"] = plainLogo(80, 40, LOGO_BLUE)
+        show(FOUR_TARGETS)
+        fixAt(MARKET)
+
+        openTheSetup()
+        askForTheDestination()
+        fixAt(north(LIBRARY, 100.0))
+
+        assertShown("Quay", "ferry")
+        assertTrue("FY" in logosAsked)
+        compose.onNodeWithContentDescription("ferry").assertIsDisplayed()
     }
 
     @Test

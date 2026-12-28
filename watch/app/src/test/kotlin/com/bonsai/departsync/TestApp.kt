@@ -27,6 +27,17 @@ class TestApp : DepartsyncApp() {
         return DialRequests(fetch = { awaitCancellation() }, route = { awaitCancellation() })
     }
 
+    /** The agencies whose logos the app has asked for. */
+    val logosAsked = mutableListOf<String>()
+
+    /** The server's logo files, each under its agency's code.  The request for another agency's logo does not end. */
+    var logoFiles: Map<String, ByteArray> = emptyMap()
+
+    override suspend fun logoFileOf(agency: String): ByteArray? {
+        logosAsked += agency
+        return logoFiles[agency] ?: awaitCancellation()
+    }
+
     /** The setup requests that an activity has made of the app: the destination and the user's place. */
     val setupsAsked = mutableListOf<Pair<String, Position>>()
 

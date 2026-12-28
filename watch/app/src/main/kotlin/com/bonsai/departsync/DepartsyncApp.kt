@@ -27,9 +27,9 @@ fun serverRequests(server: String, accessToken: String, target: Target): DialReq
 internal const val SAVED_TARGETS_FILE = "targets.json"
 
 /**
- * The app.  The activity takes the targets, the position and the requests
- * to the server from it, so that the unit tests can run the activity in an
- * app with targets of their own, whose requests are not sent.
+ * The app.  The activity takes the targets, the logos, the position and the
+ * requests to the server from it, so that the unit tests can run the
+ * activity in an app with targets of their own, whose requests are not sent.
  */
 open class DepartsyncApp : Application() {
     /**
@@ -41,6 +41,13 @@ open class DepartsyncApp : Application() {
 
     /** The app's targets: those of the build, and those that the user set up on the watch. */
     val targets: TargetList by lazy { TargetList(builtTargets, SavedTargets(File(filesDir, SAVED_TARGETS_FILE))) }
+
+    /** The agencies' logos, which the app keeps in its own storage. */
+    val logos: Logos by lazy { Logos(File(filesDir, LOGOS_DIRECTORY), ::logoFileOf) }
+
+    /** The logo file of [agency] from the server the app was built for; see [LogoClient.fetch]. */
+    open suspend fun logoFileOf(agency: String): ByteArray? =
+        LogoClient(BuildConfig.SERVER, BuildConfig.ACCESS_TOKEN).fetch(agency)
 
     /** The watch's position; see [positionFixes]. */
     open fun fixes(): Flow<Fix> = positionFixes(this)

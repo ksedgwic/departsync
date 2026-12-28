@@ -553,8 +553,8 @@ file.  It does not read the picture, so a client checks the picture
 that it gets.
 
 The watch app draws a logo about 25 pixels high, on a white ground.
-A picture of about 100 pixels in height is enough.  The app's README
-says which pictures the app takes.
+A picture of 32 to 48 pixels in height suits it.  The app's README
+says which pictures the app takes, and why a larger one looks worse.
 
 This repository holds no logo files.  An agency's logo is its
 trademark.  Whether a server may give it out is a matter between the

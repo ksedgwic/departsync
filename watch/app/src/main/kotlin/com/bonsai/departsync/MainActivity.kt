@@ -79,7 +79,15 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val fixes = remember(mayReadPosition) { if (mayReadPosition) app.fixes() else emptyFlow() }
-            AppScreen(targets, app::requestsFor, setup, SystemClock::elapsedRealtime, fixes, ::showsDial)
+            AppScreen(
+                targets,
+                app::requestsFor,
+                setup,
+                SystemClock::elapsedRealtime,
+                fixes,
+                logoOf = { logoFrom(app.logos, it) },
+                ::showsDial,
+            )
         }
     }
 

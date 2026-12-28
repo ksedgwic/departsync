@@ -377,7 +377,9 @@ class DialLayoutTest {
             val stretch = random.nextInt(60, DIAL_REACH_SECONDS + 1)
             val departures = List(random.nextInt(1, 13)) { Departure(lines.random(random), random.nextInt(0, stretch) / 10 * 10) }
             val user = if (random.nextInt(5) == 0) null else random.nextInt(0, DIAL_REACH_SECONDS + 1)
-            val shapes = layoutDial(TRAINS.copy(userSeconds = user, departures = departures), ESTIMATE)
+            // Every other scene has the agency's logo, as wide as it is high or up to five times as wide.
+            val logoAspect = if (it % 2 == 0) null else 1 + 4 * random.nextFloat()
+            val shapes = layoutDial(TRAINS.copy(userSeconds = user, departures = departures), ESTIMATE, logoAspect)
 
             // The layout keeps 2 units between a time and another text, and
             // 10 units between two times side by side.  A tenth of a unit
@@ -385,10 +387,13 @@ class DialLayoutTest {
             val texts = shapes.filterIsInstance<Label>().filter { !it.bold }
             val times = texts.filter { ':' in it.text }.map { it.bounds() }
             val rows = texts.filter { ':' !in it.text }.map { it.bounds() }
-            assertEquals(5, rows.size)
-            val usersMark = shapes.filterIsInstance<Box>().map { it.bounds() }
+            // The logo stands in place of the row with the kind of transit.
+            assertEquals(if (logoAspect == null) 5 else 4, rows.size)
+            // The user's mark, and with the logo its plate.
+            val boxes = shapes.filterIsInstance<Box>().map { it.bounds() }
+            assertEquals(listOfNotNull(user, logoAspect).size, boxes.size)
             for (time in times) {
-                assertTrue((rows + usersMark).none { touch(time, it, 1.9f, 1.9f) })
+                assertTrue((rows + boxes).none { touch(time, it, 1.9f, 1.9f) })
                 assertTrue(times.none { it !== time && touch(time, it, 9.9f, 1.9f) })
             }
             // Every departure has its mark, with or without a time.
@@ -663,6 +668,86 @@ class DialLayoutTest {
             // The time of a group is that of its first train: the first time
             // is that of the first train of all.
             assertEquals(minutesAndSeconds(departures.minOf { it.seconds }), shapes.times().first())
+        }
+    }
+
+    @Test
+    fun withTheLogoTheCentreHasItOnAPlateInPlaceOfTheKindOfTransit() {
+        val shapes = layoutDial(TRAINS, ESTIMATE, logoAspect = 2f)
+
+        // The plate of 34 units, then rows of 20, 20 and 28 units, 4 units
+        // apart, centred on the dial.  The logo is 26 units high and keeps 4
+        // units from the plate's edges.
+        assertEquals(listOf(LogoPlace(200f, 160f, 52f, 26f)), shapes.filterIsInstance<LogoPlace>())
+        val plate = shapes.filterIsInstance<Box>().single { it.y == 160f }
+        assertEquals(Box(200f, 160f, 60f, 34f, 6f, 0xFFFFFFFF), plate)
+        // The plate is drawn first, and the logo on it.
+        assertTrue(shapes.indexOf(plate) < shapes.indexOfFirst { it is LogoPlace })
+        assertEquals(
+            listOf(Spot("16th Street", 200.0f, 198.2f), Spot("Mission", 200.0f, 222.2f)),
+            shapes.labels().filter { it.x == 200.0f },
+        )
+        assertEquals(listOf(253.1f, 253.1f), shapes.labels().filter { it.text == "to" || it.text == "City" }.map { it.y })
+        assertTrue(shapes.filterIsInstance<Label>().none { it.text == "BART" })
+    }
+
+    @Test
+    fun withTheLogoANoticeIsStillTheLastRow() {
+        val shapes = layoutDial(TRAINS.copy(notice = "offline"), ESTIMATE, logoAspect = 2f)
+
+        // The plate of 34 units and rows of 20, 20, 28 and 18 units, 4 units apart, centred on the dial.
+        assertEquals(149f, shapes.filterIsInstance<LogoPlace>().single().y)
+        assertEquals(
+            listOf(Spot("16th Street", 200.0f, 187.2f), Spot("Mission", 200.0f, 211.2f), Spot("offline", 200.0f, 265.5f)),
+            shapes.labels().filter { it.x == 200.0f },
+        )
+    }
+
+    @Test
+    fun aLogoOfAnyShapeFillsThePlatesHeightOrTheLargestWidth() {
+        fun placeOf(aspect: Float) = layoutDial(TRAINS, ESTIMATE, aspect).filterIsInstance<LogoPlace>().single()
+        fun plateOf(aspect: Float) = layoutDial(TRAINS, ESTIMATE, aspect).filterIsInstance<Box>().single { it.height == 34f }
+
+        // BART's logo and AC Transit's have about these shapes.
+        assertEquals(listOf(42.6f, 26f), placeOf(1.64f).run { listOf(tenths(width), height) })
+        assertEquals(listOf(61.4f, 26f), placeOf(2.36f).run { listOf(tenths(width), height) })
+        // Wider than the limit of 64 units at the full height: the logo is
+        // 64 units wide and less high.  The plate keeps its height.
+        assertEquals(listOf(64f, 16f), placeOf(4f).run { listOf(width, height) })
+        assertEquals(listOf(64f, 8f), placeOf(8f).run { listOf(width, height) })
+        assertEquals(listOf(72f, 34f), plateOf(8f).run { listOf(width, height) })
+        // Higher than wide.
+        assertEquals(listOf(13f, 26f), placeOf(0.5f).run { listOf(width, height) })
+        assertEquals(21f, plateOf(0.5f).width)
+        // The row is as high for every logo, so the rows below stay where they are.
+        fun rowsBelow(aspect: Float) = layoutDial(TRAINS, ESTIMATE, aspect).labels().filter { ':' !in it.text }
+        assertEquals(rowsBelow(1.64f), rowsBelow(8f))
+    }
+
+    @Test
+    fun theUsersMarkStaysOffTheLogosPlate() {
+        // The widest plate.  A notice makes the centre higher, which brings
+        // the plate nearer to the user's mark.  The two come closest when
+        // the user is about 53 minutes from the stop.
+        for (notice in listOf(null, "offline")) {
+            for (seconds in 0..DIAL_REACH_SECONDS step 5) {
+                val scene = TRAINS.copy(userSeconds = seconds, departures = emptyList(), notice = notice)
+                val (plates, others) = layoutDial(scene, ESTIMATE, logoAspect = 8f).filterIsInstance<Box>().partition { it.height == 34f }
+                val plate = plates.single().bounds()
+                val usersBox = others.single().bounds()
+                assertTrue("$seconds s, $notice", !touch(plate, usersBox, across = 0f, down = 0f))
+            }
+        }
+    }
+
+    @Test
+    fun aShapeThatNoLogoHasGivesTheCentreWithoutALogo() {
+        val without = layoutDial(TRAINS, ESTIMATE)
+        assertTrue(without.none { it is LogoPlace })
+        assertTrue(without.filterIsInstance<Label>().any { it.text == "BART" })
+
+        for (aspect in listOf(0f, -2f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            assertEquals("$aspect", without, layoutDial(TRAINS, ESTIMATE, aspect))
         }
     }
 

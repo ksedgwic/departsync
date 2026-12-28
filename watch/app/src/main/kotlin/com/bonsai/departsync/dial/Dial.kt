@@ -10,6 +10,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -21,13 +22,20 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Draws [scene] as the dial, as large as the smaller side of the space allows. */
+/**
+ * Draws [scene] as the dial, as large as the smaller side of the space
+ * allows.  With [logo], the logo of the stop's agency, the centre has the
+ * logo in place of the word for the kind of transit.
+ */
 @Composable
-fun Dial(scene: DialScene, modifier: Modifier = Modifier) {
+fun Dial(scene: DialScene, modifier: Modifier = Modifier, logo: ImageBitmap? = null) {
     val measurer = rememberTextMeasurer()
     Canvas(modifier.fillMaxSize().background(Color.Black)) {
         val side = size.minDimension
@@ -41,11 +49,12 @@ fun Dial(scene: DialScene, modifier: Modifier = Modifier) {
             fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
         )
 
-        val shapes = layoutDial(scene) { text, size, bold ->
+        val textWidth = TextWidth { text, size, bold ->
             measurer.measure(text, style(size, bold), softWrap = false, maxLines = 1).size.width / scale
         }
+        val shapes = layoutDial(scene, textWidth, logoAspect = logo?.let { it.width.toFloat() / it.height })
         translate((size.width - side) / 2, (size.height - side) / 2) {
-            for (shape in shapes) draw(shape, scale, measurer, ::style)
+            for (shape in shapes) draw(shape, scale, measurer, ::style, logo)
         }
     }
 }
@@ -55,6 +64,7 @@ private fun DrawScope.draw(
     scale: Float,
     measurer: TextMeasurer,
     style: (size: Float, bold: Boolean) -> TextStyle,
+    logo: ImageBitmap?,
 ) {
     when (shape) {
         is Arc -> {
@@ -118,6 +128,17 @@ private fun DrawScope.draw(
             },
             Color(shape.colour),
         )
+
+        is LogoPlace -> if (logo != null) {
+            drawImage(
+                logo,
+                dstOffset = IntOffset(
+                    ((shape.x - shape.width / 2) * scale).roundToInt(),
+                    ((shape.y - shape.height / 2) * scale).roundToInt(),
+                ),
+                dstSize = IntSize((shape.width * scale).roundToInt(), (shape.height * scale).roundToInt()),
+            )
+        }
 
         is Label -> {
             val text = measurer.measure(shape.text, style(shape.size, shape.bold), softWrap = false, maxLines = 1)
