@@ -325,6 +325,9 @@ section holds the decisions behind them.
   As built, the server fetches the feed through the proxy on each
   request and keeps no copy.  The proxy's cache of 30 seconds bounds
   the requests to the feed provider.
+  The times and the lines of the answer come from the feed.  Since
+  2026-12-27 the server adds the colour that it keeps for each line;
+  see the point on a line's colour.
 
 - **Decided: the server runs behind the proxy, with HTTPS.**  (Ken,
   2026-12-26)
@@ -365,15 +368,40 @@ section holds the decisions behind them.
   The setup takes the entrance and the seconds from the routing
   answer's entrance step and saves them with the target.
 
-- **Decided: a line's colour comes from Google's routing answer at
-  setup and is saved with the target, for now.**  (Ken, 2026-12-25)
-  The live feed carries no colour.  When the routing answer gives
-  none, the server takes the timetable's colour, and grey without
-  one.
-  Open under it: what Google's terms allow an app to keep.  The
-  target also keeps the entrance's position and the seconds to the
-  platform from that answer, and the destination's name from the
-  place search.
+- **Decided: a line's colour comes from Google's routing answers,
+  and the server keeps it.**  (Ken, 2026-12-25 for the source,
+  2026-12-27 for the server's file)
+  The live feed carries no colour.  Google names a line's colour only
+  in an answer that rides the line.  AC Transit's timetable has 8
+  colours for its 123 lines.  So a line that an answer did not ride
+  had another colour than in a setup whose answer rode it.
+  The server keeps the colour of each line that an answer rides, in
+  a file.  The newest colour takes the place of the kept one.  Ken:
+  the file has to follow a colour that Google changes.  A line of a
+  new target gets the kept colour.  Without one it gets the
+  timetable's colour, and grey without that.
+  As built, a colour close to black is passed over, because the dial
+  draws on black.
+
+- **Decided: the dial takes a line's colour from the server with each
+  departure, and the chooser keeps the colours of the setup.**  (Ken,
+  2026-12-27)
+  The server sends the kept colour with each departure.  So the dial
+  follows a colour that changed after the target was set up.
+  Without one the dial uses the colour that is saved with the
+  target.
+  The chooser draws each target's lines in the saved colours.  Ken:
+  without reading glasses the colours tell him which target it is.
+  Not chosen: plain boxes in the chooser and no colour saved on the
+  watch.
+  A saved colour is not updated for now.  Ken: removing a target and
+  setting it up again gives the new colours, and that is good enough.
+
+- **Open: what Google's terms allow the app and the server to keep.**
+  The server's file keeps the lines' colours from Google's answers.
+  A target keeps a colour for each line, the entrance's position and
+  the seconds to the platform from the routing answer, and the
+  destination's name from the place search.
 
 - **Decided: the server takes the agencies' timetables through the
   proxy.**  (Ken, 2026-12-27)
@@ -382,6 +410,20 @@ section holds the decisions behind them.
   someone puts in a directory.  Ken: such files go out of date and
   nobody notices.  The server fetches each timetable when it starts
   and once a day, and compares its copy with the live feed.
+
+- **Decided: a new target gets its lines from the timetable.**  (Ken,
+  2026-12-27)
+  Google's answer holds a few ways, those that are best at the minute
+  of the setup, and it names one stop for each line.  A target with
+  the lines of the answer alone lacked a line that did not leave
+  soon.  A target now holds every line of the timetable that takes
+  riders on at its stop and sets them down within 300 m of a place
+  where one of Google's rides ends.  Not chosen: only the lines that
+  Google names.
+  As built, a way is left out when the walk at its end is more than
+  7 minutes longer than the shortest such walk among the ways.
+  A target that is saved on the watch keeps its lines until it is
+  set up again.
 
 - **Decided: two saved feeds are in the repository as test data.**
   (Ken, 2026-12-25)
