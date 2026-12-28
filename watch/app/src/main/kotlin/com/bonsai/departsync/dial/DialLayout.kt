@@ -224,7 +224,7 @@ fun layoutDial(scene: DialScene, textWidth: TextWidth): List<Shape> {
             shapes += pieces.last()
             if (named) {
                 val at = pointAt(LINE_RADIUS, middle)
-                shapes += label(at.x, at.y, line.name, LINE_NAME_SIZE, if (scene.old) line.colour else BLACK, bold = true)
+                shapes += label(at.x, at.y, line.name, LINE_NAME_SIZE, if (scene.old) line.colour else textColourOn(line.colour), bold = true)
             }
         }
         PlacedGroup(group.marks.first().departure.seconds, pieces)

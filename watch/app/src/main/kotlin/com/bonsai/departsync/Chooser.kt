@@ -32,13 +32,14 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import com.bonsai.departsync.dial.Line
+import com.bonsai.departsync.dial.textColourOn
 
 private val BUTTON_GREY = Color(0xFF2B2B2B)
 internal val WORD_GREY = Color(0xFFBDBDBD)
 
 internal val STOP_STYLE = TextStyle(color = WORD_GREY, fontSize = 12.sp)
 internal val DESTINATION_STYLE = TextStyle(color = Color.White, fontSize = 15.sp)
-private val LINE_NAME_STYLE = TextStyle(color = Color.Black, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+private val LINE_NAME_STYLE = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.Bold)
 
 /** The targets of one stop, as the chooser lists them under the stop's name. */
 data class StopGroup(val stop: String, val targets: List<Target>)
@@ -160,6 +161,8 @@ private fun LineBadge(line: Line) {
             .padding(horizontal = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
-        if (line.name.isNotEmpty()) BasicText(line.name, style = LINE_NAME_STYLE, maxLines = 1)
+        if (line.name.isNotEmpty()) {
+            BasicText(line.name, style = LINE_NAME_STYLE.copy(color = Color(textColourOn(line.colour))), maxLines = 1)
+        }
     }
 }

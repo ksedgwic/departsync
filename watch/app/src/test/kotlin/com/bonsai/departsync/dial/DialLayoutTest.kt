@@ -372,6 +372,19 @@ class DialLayoutTest {
     }
 
     @Test
+    fun aLinesNameIsWhiteOnADarkColourAndBlackOnALightOne() {
+        fun nameOn(colour: Long, old: Boolean = false): Label {
+            val scene = BUSES.copy(departures = listOf(Departure(Line(colour, "72M"), 20 * 60)), old = old)
+            return layoutDial(scene, ESTIMATE).filterIsInstance<Label>().single { it.text == "72M" }
+        }
+
+        assertEquals(0xFFFFFFFF, nameOn(0xFF6A1B9A).colour)
+        assertEquals(0xFF000000, nameOn(0xFFBA68C8).colour)
+        // An old mark is an outline on black, and its name has the line's colour.
+        assertEquals(0xFF6A1B9A, nameOn(0xFF6A1B9A, old = true).colour)
+    }
+
+    @Test
     fun aRoughTimeOutlinesTheUsersBox() {
         fun List<Shape>.usersBox() = filterIsInstance<Box>().single { it.height == 30f }
 

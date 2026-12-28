@@ -86,13 +86,28 @@ class DialPictureTest {
         assertColour(0x000000, 172f - 19, 162f)
 
         // Two buses 21 minutes away, at 234 degrees: the 51A and the 72M, clockwise from the 72M.
-        assertColour(0xBA68C8, 172f, 234f - 2.7f)
+        assertColour(0x6A1B9A, 172f, 234f - 2.7f)
         assertColour(0xC0CA33, 172f, 234f + 2.7f)
 
         // A bus alone 53 minutes away, at 42 degrees.  Its name is on the
         // line, so the mark's colour is looked for beside the name.
         assertColour(0xC0CA33, 172f + 12, 42f)
         assertColour(0xC0CA33, 172f - 12, 42f)
+
+        // The 72M alone 27 minutes away, at 198 degrees.  Its colour is dark,
+        // so its name is white: the mark's middle has white points and no
+        // black ones.  The 51A's colour is light, and its name is black.
+        val picture = ImageIO.read(File("build/outputs/roborazzi/dial-groups.png"))
+        fun coloursAround(degrees: Float): List<List<Int>> {
+            val a = Math.toRadians(degrees.toDouble())
+            val x = ((200 + 172 * sin(a)) * picture.width / DIAL_SIZE).toInt()
+            val y = ((200 - 172 * cos(a)) * picture.height / DIAL_SIZE).toInt()
+            return (-10..10).flatMap { dx -> (-4..4).map { dy -> listOf(16, 8, 0).map { picture.getRGB(x + dx, y + dy) shr it and 0xFF } } }
+        }
+        assertTrue(coloursAround(198f).any { parts -> parts.all { it >= 0xE0 } })
+        assertTrue(coloursAround(198f).none { parts -> parts.all { it <= 0x20 } })
+        assertTrue(coloursAround(42f).any { parts -> parts.all { it <= 0x20 } })
+        assertTrue(coloursAround(42f).none { parts -> parts.all { it >= 0xE0 } })
     }
 
     @Test

@@ -8,14 +8,19 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
+import com.bonsai.departsync.dial.Line
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import javax.imageio.ImageIO
 
 /**
  * The chooser on a round screen of 192 dp.  The tests also write its picture
@@ -85,6 +90,36 @@ class ChooserTest {
         for (text in listOf("Broadway & 17th St", "Jack London Sq", "12", "72", "72M")) {
             compose.onNodeWithText(text).assertIsDisplayed()
         }
+    }
+
+    @Test
+    fun aLinesNameIsWhiteOnADarkColourAndBlackOnALightOne() {
+        val light = 0x87D2DF
+        val dark = 0x6A1B9A
+        val lines = mapOf("12" to Line(0xFF000000 or light.toLong(), "12"), "72M" to Line(0xFF000000 or dark.toLong(), "72M"))
+        show(listOf(SAMPLE_TARGETS[2].copy(lines = lines)))
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/chooser-dark-line.png")
+        val picture = ImageIO.read(File("build/outputs/roborazzi/chooser-dark-line.png"))
+
+        // Whether the box of the line with [colour] holds a point that is
+        // nearly white, and one that is nearly black.  The box is the
+        // rectangle around the points of that colour.
+        fun whiteAndBlackIn(colour: Int): Pair<Boolean, Boolean> {
+            val points = (0 until picture.width).flatMap { x -> (0 until picture.height).map { y -> x to y } }
+            val box = points.filter { (x, y) -> picture.getRGB(x, y) and 0xFFFFFF == colour }
+            assertTrue("no point of the colour %06x".format(colour), box.isNotEmpty())
+            val inside = points.filter { (x, y) ->
+                x in box.minOf { it.first }..box.maxOf { it.first } && y in box.minOf { it.second }..box.maxOf { it.second }
+            }.map { (x, y) -> listOf(16, 8, 0).map { picture.getRGB(x, y) shr it and 0xFF } }
+            return inside.any { parts -> parts.all { it >= 0xE0 } } to inside.any { parts -> parts.all { it <= 0x20 } }
+        }
+
+        val (whiteOnDark, blackOnDark) = whiteAndBlackIn(dark)
+        assertTrue(whiteOnDark)
+        assertFalse(blackOnDark)
+        val (whiteOnLight, blackOnLight) = whiteAndBlackIn(light)
+        assertFalse(whiteOnLight)
+        assertTrue(blackOnLight)
     }
 
     @Test

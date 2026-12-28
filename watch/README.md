@@ -63,7 +63,10 @@ The user and the departures move clockwise toward the stop.
   target.
 - A bus line's number is written in the mark.  The number is upright,
   and the mark turns with the line.  A mark is as much longer or
-  higher as the name needs at its place.
+  higher as the name needs at its place.  The number is white on a
+  dark colour and black on a light one: the one of the two with the
+  higher contrast ratio to the colour.  The chooser writes it the
+  same way.
 - Departures whose marks would overlap form a group.  So do marks
   that would be closer than the gap between two marks of a group.  The
   departures of a group share the stretch of line that their marks
