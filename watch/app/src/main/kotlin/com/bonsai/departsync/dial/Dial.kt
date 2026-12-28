@@ -7,10 +7,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
@@ -19,6 +21,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.sin
 
 /** Draws [scene] as the dial, as large as the smaller side of the space allows. */
 @Composable
@@ -96,6 +101,14 @@ private fun DrawScope.draw(
             }
         }
 
+        is RingPiece -> {
+            drawRingPiece(shape, scale, Color(shape.colour), inset = 0f)
+            // A piece that is narrower than two outlines has no black inside.
+            if (shape.outline > 0 && shape.corner > shape.outline) {
+                drawRingPiece(shape, scale, Color.Black, inset = shape.outline)
+            }
+        }
+
         is Triangle -> drawPath(
             Path().apply {
                 moveTo(shape.x1 * scale, shape.y1 * scale)
@@ -118,4 +131,34 @@ private fun DrawScope.draw(
             )
         }
     }
+}
+
+/** Draws [piece] in [colour], with every edge [inset] units inside the piece's own. */
+private fun DrawScope.drawRingPiece(piece: RingPiece, scale: Float, colour: Color, inset: Float) {
+    // The piece is a path that lies its corner's radius inside the edge, filled
+    // and drawn with a line of twice that radius and round joins.  That gives
+    // the round corners.  On each of its two arcs the path ends the corner's
+    // radius before the piece's side, so the sides of the drawn piece point to
+    // the dial's centre.
+    val centre = Offset(DIAL_SIZE / 2 * scale, DIAL_SIZE / 2 * scale)
+    val outer = piece.radius + piece.height / 2 - piece.corner
+    val inner = piece.radius - piece.height / 2 + piece.corner
+    val outerSweep = max(piece.sweepDegrees - 2 * Math.toDegrees((piece.corner / outer).toDouble()).toFloat(), 0f)
+    val innerSweep = max(piece.sweepDegrees - 2 * Math.toDegrees((piece.corner / inner).toDouble()).toFloat(), 0f)
+    // arcTo counts its angles from 3 o'clock.
+    val middle = piece.startDegrees + piece.sweepDegrees / 2 - 90
+
+    val path = Path().apply {
+        arcTo(Rect(centre, outer * scale), middle - outerSweep / 2, outerSweep, forceMoveTo = true)
+        if (innerSweep > 0) {
+            arcTo(Rect(centre, inner * scale), middle + innerSweep / 2, -innerSweep, forceMoveTo = false)
+        } else {
+            // The shortest piece is as long as two corners at its inner edge.
+            val a = Math.toRadians(middle.toDouble())
+            lineTo(centre.x + inner * scale * cos(a).toFloat(), centre.y + inner * scale * sin(a).toFloat())
+        }
+        close()
+    }
+    drawPath(path, colour)
+    drawPath(path, colour, style = Stroke(2 * (piece.corner - inset) * scale, join = StrokeJoin.Round))
 }

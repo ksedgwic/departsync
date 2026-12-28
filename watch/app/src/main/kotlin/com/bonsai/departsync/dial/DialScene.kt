@@ -30,7 +30,7 @@ data class DialScene(
      */
     val userRough: Boolean = false,
     val departures: List<Departure>,
-    /** The departures' times are old.  Their squares are then drawn as outlines. */
+    /** The departures' times are old.  Their marks are then drawn as outlines. */
     val old: Boolean = false,
     /** A word or two for the last row of the centre, such as "offline". */
     val notice: String? = null,

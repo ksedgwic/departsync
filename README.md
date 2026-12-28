@@ -13,11 +13,13 @@ user does not know.
 ## What the watch shows
 
 - The dial.  The time line is a circle that covers one hour, with the
-  stop at the top.  A departure is a square in its line's colour, and
-  the user is a white box.  Both move clockwise toward the stop.  A
-  departure's time is counted from the moment the user reaches the
-  stop: `+4:10` leaves 4 minutes 10 seconds after that moment, and
-  `−1:30` leaves 1 minute 30 seconds before it.
+  stop at the top.  A departure is a mark in its line's colour, and
+  the user is a white box.  Both move clockwise toward the stop.
+  Departures that leave close together share a stretch of the line
+  and have one time.  A departure's time is counted from the moment
+  the user reaches the stop: `+4:10` leaves 4 minutes 10 seconds
+  after that moment, and `−1:30` leaves 1 minute 30 seconds before
+  it.
 - The chooser.  A target is one stop and the lines that take the user
   from it to one destination.  The app selects a target by the
   watch's position.  With several targets near, the user picks one.

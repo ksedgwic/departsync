@@ -54,12 +54,29 @@ top.  A thing that is t minutes from the stop sits where a minute hand
 stands t minutes before the hour, so 15 minutes away is at 9 o'clock.
 The user and the departures move clockwise toward the stop.
 
-- A departure is a square in its line's colour, with a time beside
-  it.  A bus line's number is written in the square.  The colour is
-  the one that the server sends with the departure, so the dial
-  follows a colour that changed after the target was set up.  When
-  the server sends none, it is the colour that is saved with the
+- A departure is a mark in its line's colour, with a time beside it.
+  The mark is a piece of a ring on the time line.  It is as long as
+  it is high, and it covers 1 minute 47 seconds of the line.  The
+  colour is the one that the server sends with the departure, so the
+  dial follows a colour that changed after the target was set up.
+  When the server sends none, it is the colour that is saved with the
   target.
+- A bus line's number is written in the mark.  The number is upright,
+  and the mark turns with the line.  A mark is as much longer or
+  higher as the name needs at its place.
+- Departures whose marks would overlap form a group.  So do marks
+  that would be closer than the gap between two marks of a group.  The
+  departures of a group share the stretch of line that their marks
+  cover, in the order of their times.  The border between two of them
+  is the middle of the stretch that both marks cover.  Two departures
+  at one time have half a mark each, in the order of the lines'
+  names.  Each departure keeps at least a third of a mark, so four at
+  one time make the group a third longer than a mark.
+- A group has one time, that of its first departure.  Each of the
+  others leaves less than two minutes after the one before it, or
+  less than three where a long name makes the marks longer.  A line's
+  name is written only where its share has the room for it.  In a
+  smaller share the colour alone tells the line.
 - The user is a white box with the user's time to the stop, and a
   pointer to the line.  The box is an outline while the time is rough.
 - A departure's time is counted from the moment the user reaches the
@@ -88,7 +105,7 @@ it.
   them.
 - A failed request keeps the last answer.
 - Predictions older than two and a half minutes are drawn as old: the
-  squares are outlines and the times are grey.  The centre then says
+  marks are outlines and the times are grey.  The centre then says
   `offline` when the latest request failed, and `old data` otherwise.
   It also says `offline` when no request has succeeded yet and the
   latest one failed.

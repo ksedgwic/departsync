@@ -8,6 +8,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
 import kotlin.math.abs
@@ -29,8 +30,87 @@ class DialPictureTest {
         draw("trains", TRAINS)
         val picture = ImageIO.read(File("build/outputs/roborazzi/dial-trains.png"))
         assertEquals(384, picture.width)
+        val assertColour = colourCheckOf(picture)
 
-        fun assertColour(expected: Int, radius: Float, degrees: Float) {
+        // The stop's mark at the top, and the time line just past it.
+        assertColour(0xFFFFFF, 172f, 0f)
+        assertColour(0x9A9A9A, 172f, 3f)
+        // The gap, and the far end of the line after it.
+        assertColour(0x000000, 172f, 12f)
+        assertColour(0x9A9A9A, 172f, 24f)
+        // The marks of the trains 54:13 and 43:15 away.
+        assertColour(0xFDD835, 172f, 360 - 325.3f)
+        assertColour(0xE53935, 172f, 360 - 259.5f)
+        // Inside the line, between the marks and the times.
+        assertColour(0x000000, 100f, 180f)
+    }
+
+    @Test
+    fun buses() = draw("buses", BUSES)
+
+    @Test
+    fun oldTrains() {
+        draw("old-trains", TRAINS.copy(old = true, notice = "offline"))
+        val assertColour = colourCheckOf(ImageIO.read(File("build/outputs/roborazzi/dial-old-trains.png")))
+
+        // The mark of the train 54:13 away is an outline 3 units wide, along
+        // the inside of its edge.  It is black inside, also where the time
+        // line runs under it.
+        assertColour(0xFDD835, 172f + 14.5f, 360 - 325.3f)
+        assertColour(0xFDD835, 172f - 14.5f, 360 - 325.3f)
+        assertColour(0x000000, 172f + 10, 360 - 325.3f)
+        assertColour(0x000000, 172f, 360 - 325.3f)
+        assertColour(0x000000, 172f - 10, 360 - 325.3f)
+    }
+
+    @Test
+    fun oldBuses() = draw("old-buses", BUSES.copy(old = true, notice = "old data"))
+
+    @Test
+    fun groups() {
+        draw("groups", GROUPS)
+        val assertColour = colourCheckOf(ImageIO.read(File("build/outputs/roborazzi/dial-groups.png")))
+
+        // Three buses 33 minutes away, which is at 162 degrees.  Each has a
+        // third of a mark, which is 3.6 degrees: the 12, the 72 and the 88,
+        // clockwise from the 88.
+        assertColour(0xFFB74D, 172f, 162f - 3.6f)
+        assertColour(0x66BB6A, 172f, 162f)
+        assertColour(0x90CAF9, 172f, 162f + 3.6f)
+        // The line on both sides of the three, and a mark's upper and lower edge.
+        assertColour(0x9A9A9A, 172f, 162f - 7f)
+        assertColour(0x9A9A9A, 172f, 162f + 7f)
+        assertColour(0x66BB6A, 172f + 13, 162f)
+        assertColour(0x66BB6A, 172f - 13, 162f)
+        assertColour(0x000000, 172f + 19, 162f)
+        assertColour(0x000000, 172f - 19, 162f)
+
+        // Two buses 21 minutes away, at 234 degrees: the 51A and the 72M, clockwise from the 72M.
+        assertColour(0xBA68C8, 172f, 234f - 2.7f)
+        assertColour(0xC0CA33, 172f, 234f + 2.7f)
+
+        // A bus alone 53 minutes away, at 42 degrees.  Its name is on the
+        // line, so the mark's colour is looked for beside the name.
+        assertColour(0xC0CA33, 172f + 12, 42f)
+        assertColour(0xC0CA33, 172f - 12, 42f)
+    }
+
+    @Test
+    fun oldGroups() = draw("old-groups", GROUPS.copy(old = true, notice = "old data"))
+
+    /** The user 9:03 from the stop, one train 50 seconds before that moment and one 52 seconds after it. */
+    @Test
+    fun groupAroundTheUser() = draw(
+        "group-around-the-user",
+        TRAINS.copy(userSeconds = 543, departures = TRAINS.departures.drop(2) + listOf(Departure(TRAINS.departures[0].line, 493), Departure(TRAINS.departures[1].line, 595))),
+    )
+
+    @Test
+    fun roughUsersTime() = draw("rough-users-time", TRAINS.copy(userRough = true))
+
+    /** A check that the picture has a colour at a place: so many units from the centre, at so many degrees clockwise from the top. */
+    private fun colourCheckOf(picture: BufferedImage): (expected: Int, radius: Float, degrees: Float) -> Unit =
+        { expected, radius, degrees ->
             val a = Math.toRadians(degrees.toDouble())
             val pixelsForAUnit = picture.width / DIAL_SIZE
             val x = ((200 + radius * sin(a)) * pixelsForAUnit).toInt()
@@ -39,31 +119,6 @@ class DialPictureTest {
             val apart = listOf(16, 8, 0).maxOf { abs((found shr it and 0xFF) - (expected shr it and 0xFF)) }
             assertTrue("at $radius units and $degrees degrees: %06x, not %06x".format(found and 0xFFFFFF, expected), apart <= 48)
         }
-
-        // The stop's mark at the top, and the time line just past it.
-        assertColour(0xFFFFFF, 172f, 0f)
-        assertColour(0x9A9A9A, 172f, 3f)
-        // The gap, and the far end of the line after it.
-        assertColour(0x000000, 172f, 12f)
-        assertColour(0x9A9A9A, 172f, 24f)
-        // The squares of the trains 54:13 and 43:15 away.
-        assertColour(0xFDD835, 172f, 360 - 325.3f)
-        assertColour(0xE53935, 172f, 360 - 259.5f)
-        // Inside the line, between the squares and the times.
-        assertColour(0x000000, 100f, 180f)
-    }
-
-    @Test
-    fun buses() = draw("buses", BUSES)
-
-    @Test
-    fun oldTrains() = draw("old-trains", TRAINS.copy(old = true, notice = "offline"))
-
-    @Test
-    fun oldBuses() = draw("old-buses", BUSES.copy(old = true, notice = "old data"))
-
-    @Test
-    fun roughUsersTime() = draw("rough-users-time", TRAINS.copy(userRough = true))
 
     private fun draw(name: String, scene: DialScene) {
         captureRoboImage("build/outputs/roborazzi/dial-$name.png") { Dial(scene) }
