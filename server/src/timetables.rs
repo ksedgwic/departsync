@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::feed::{AGENCY_PLACEHOLDER, FeedSource};
+use crate::feed::{AGENCY_PLACEHOLDER, FeedSource, is_agency_code};
 use crate::timetable::{Fit, Timetable};
 
 /// A copy is fetched again when it is this old.
@@ -35,9 +35,6 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 /// 2026.  A source that sends more is given up on, so that a broken or a
 /// false source cannot fill the server's memory.
 pub const MAX_ZIP_BYTES: usize = 64 * 1024 * 1024;
-
-/// The longest agency code.  The departures call has the same limit.
-const MAX_AGENCY_LEN: usize = 8;
 
 /// The longest word for the kind of transit.
 const MAX_VIA_CHARS: usize = 16;
@@ -236,10 +233,7 @@ impl Timetables {
                 Some((code, via)) => (code.trim(), Some(via.trim())),
                 None => (item, None),
             };
-            if code.is_empty()
-                || code.len() > MAX_AGENCY_LEN
-                || !code.chars().all(|c| c.is_ascii_alphanumeric())
-            {
+            if !is_agency_code(code) {
                 return Err(format!("{code:?} is not an agency code"));
             }
             if agencies.iter().any(|agency| agency.code == code) {

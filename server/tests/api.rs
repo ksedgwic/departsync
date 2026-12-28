@@ -15,6 +15,7 @@ use departsync_server::feed::FeedSource;
 use departsync_server::gtfs_rt::{
     FeedEntity, FeedHeader, FeedMessage, StopTimeEvent, StopTimeUpdate, TripDescriptor, TripUpdate,
 };
+use departsync_server::logos::Logos;
 use departsync_server::places::PlaceSource;
 use departsync_server::timetables::Timetables;
 use departsync_server::transit::TransitSource;
@@ -104,6 +105,7 @@ async fn start_with_feed_url(feed_url: String) -> SocketAddr {
         feeds: FeedSource::new(feed_url).unwrap(),
         walks: None,
         setup: None,
+        logos: Logos::default(),
         access: None,
         clock: bart_feed_time,
     };
@@ -128,6 +130,7 @@ async fn start_with_store() -> (SocketAddr, Arc<ColourStore>) {
             timetables: Arc::new(Timetables::new(Vec::new())),
             colours: store.clone(),
         }),
+        logos: Logos::default(),
         access: None,
         clock: bart_feed_time,
     };

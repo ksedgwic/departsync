@@ -6,6 +6,7 @@ pub mod colours;
 pub mod departures;
 pub mod feed;
 pub mod gtfs_rt;
+pub mod logos;
 pub mod places;
 pub mod setup;
 pub mod timetable;

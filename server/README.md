@@ -1,8 +1,9 @@
 # departsync server
 
-The server answers the watch app's requests.  It has four calls: the
+The server answers the watch app's requests.  It has five calls: the
 departures at one stop, the walking time between two places, the
-targets for a destination, and the state of its timetables.
+targets for a destination, the state of its timetables, and an
+agency's logo.
 
 The watch's dial shows the next hour at one stop.  A transit agency's
 live feed holds every trip of the agency: about 40 kB for BART and
@@ -22,6 +23,10 @@ transit.  The ways can also start at a place that the user names.
 Google names a stop by its position and a line by its name.  The
 server looks both up in the agency's timetable, which gives the ids
 that the live feed uses.
+
+A client shows an agency's logo with the name of a stop.  The server
+holds the logos as files, so a logo for another agency needs no new
+version of the client.
 
 ## Build and test
 
@@ -51,6 +56,7 @@ DEPARTSYNC_FEED_URL='https://feeds.example/tripupdates?agency={agency}' \
 | `DEPARTSYNC_TIMETABLE_URL` | Address of the agencies' timetables as GTFS zip files.  `{agency}` is replaced by an agency code of `DEPARTSYNC_AGENCIES`.  The setup call needs it. | not set: no setup call |
 | `DEPARTSYNC_AGENCIES` | The agencies that the setup call makes targets for: their codes at the feed source and the timetable source, separated by commas.  A code can be followed by `=` and the word that the dial shows for the agency's transit, as in `BA=BART,AC`.  Without the word the dial shows the kind of vehicle, such as `bus`. | required with `DEPARTSYNC_TIMETABLE_URL` |
 | `DEPARTSYNC_LINE_COLOURS_FILE` | A file in which the setup call keeps the colours of the lines.  The server writes it, and it writes a second file beside it, so it needs the right to write in the file's directory.  A server without the setup call does not read it.  "Line colours" describes the file. | not set: the colours are forgotten when the server stops |
+| `DEPARTSYNC_LOGO_DIR` | A directory that holds the agencies' logos: one PNG file for each agency, named by the agency's code, as in `BA.png`.  "An agency's logo" describes the files. | not set: no logos |
 | `DEPARTSYNC_ACCESS_TOKEN_FILE` | A file that holds the access token, and nothing else.  With it the server answers only the requests that carry the token. | not set: anyone may ask |
 
 The server does not start when `DEPARTSYNC_FEED_URL` is not set, has
@@ -64,7 +70,9 @@ are read once, at the start.  With `DEPARTSYNC_LINE_COLOURS_FILE` and
 the setup call it does not start when the file cannot be read, when
 it holds something other than line colours, or when it cannot be
 written.  A file that is not there yet is made, and a file without
-text holds no colours.
+text holds no colours.  With `DEPARTSYNC_LOGO_DIR` it does not start
+when the directory cannot be read, or when a logo file in it cannot
+be read, is no file, is no PNG file or has more than 65536 bytes.
 
 `DEPARTSYNC_TIMETABLE_URL` and `DEPARTSYNC_AGENCIES` belong together,
 and they need `DEPARTSYNC_GOOGLE_KEY_FILE`.  The server does not
@@ -512,6 +520,52 @@ The answer:
 | 401 | The server has an access token and the request does not carry it. |
 | 503 | The server was started without the settings of the setup call. |
 
+## An agency's logo
+
+```
+GET /v1/logo?agency=BA
+```
+
+| Parameter | Meaning |
+|---|---|
+| `agency` | The agency's code at the feed source: letters and digits, at most 8. |
+
+The answer is the agency's logo: the bytes of its file, with the
+header `Content-Type: image/png`.
+
+The errors of this call have a JSON body with one field, `error`,
+that holds a sentence.
+
+The logos are the files in the directory of `DEPARTSYNC_LOGO_DIR`.  A
+file is an agency's logo when its name is the agency's code and
+`.png`: `BA.png` is the logo of the agency `BA`.  The code has the
+letters of the feed source, so `ba.png` is not the logo of `BA`.  A
+file with another name is passed over.  A symbolic link to a file
+counts as the file.
+
+The server reads the directory once, at the start.  It then writes a
+line that names the agencies that have a logo.  A file that is added
+or changed later is served after the next start.
+
+A logo is a PNG file of at most 65536 bytes.  The server checks the
+size of a file and its first 8 bytes, which are the same in every PNG
+file.  It does not read the picture, so a client checks the picture
+that it gets.
+
+The watch app draws a logo about 25 pixels high, on a white ground.
+A picture of about 100 pixels in height is enough.  The app's README
+says which pictures the app takes.
+
+This repository holds no logo files.  An agency's logo is its
+trademark.  Whether a server may give it out is a matter between the
+agency and whoever runs the server.
+
+| Status | Cause |
+|---|---|
+| 400 | `agency` is missing or empty, is not an agency code, or is given twice. |
+| 401 | The server has an access token and the request does not carry it. |
+| 404 | The server has no logo for the agency.  A server without `DEPARTSYNC_LOGO_DIR` has none. |
+
 ## Limits
 
 - The answer holds what the feed holds.  The feed may list a trip
@@ -559,3 +613,6 @@ The answer:
 - The copies of the timetables are not saved.  A server that starts
   fetches them again, and the setup call answers with status 503
   until the first one has come.
+- The answer to the logo call does not say whether the logo has
+  changed or how long it holds.  A client that keeps a copy fetches
+  the whole file when it asks again.

@@ -6,6 +6,7 @@ use departsync_server::access::AccessToken;
 use departsync_server::api::{AppState, Setup, router, system_time};
 use departsync_server::colours::ColourStore;
 use departsync_server::feed::FeedSource;
+use departsync_server::logos::Logos;
 use departsync_server::places::{GOOGLE_PLACES_URL, PlaceSource};
 use departsync_server::timetables::{TimetableSource, Timetables};
 use departsync_server::transit::TransitSource;
@@ -33,6 +34,9 @@ const AGENCIES_VAR: &str = "DEPARTSYNC_AGENCIES";
 /// A file in which the setup call keeps the colours of the lines.  The
 /// server writes it.
 const LINE_COLOURS_FILE_VAR: &str = "DEPARTSYNC_LINE_COLOURS_FILE";
+
+/// A directory that holds the agencies' logos, one PNG file for each agency.
+const LOGO_DIR_VAR: &str = "DEPARTSYNC_LOGO_DIR";
 
 /// A file that holds the access token.  With it the server answers only
 /// the requests that carry the token.
@@ -67,6 +71,7 @@ async fn run() -> Result<(), String> {
         }
     };
     let setup = setup(google_key, &feeds)?;
+    let logos = logos()?;
     let access = AccessToken::from_setting(env::var_os(ACCESS_TOKEN_FILE_VAR))
         .map_err(|error| format!("{ACCESS_TOKEN_FILE_VAR}: {error}"))?;
     if access.is_none() {
@@ -77,9 +82,12 @@ async fn run() -> Result<(), String> {
         .await
         .map_err(|error| format!("cannot listen on {listen}: {error}"))?;
     eprintln!("departsync-server: listening on {listen}");
-    axum::serve(listener, router(AppState::new(feeds, walks, setup, access)))
-        .await
-        .map_err(|error| format!("the server stopped: {error}"))
+    axum::serve(
+        listener,
+        router(AppState::new(feeds, walks, setup, logos, access)),
+    )
+    .await
+    .map_err(|error| format!("the server stopped: {error}"))
 }
 
 /// The key in the file at `key_file`.
@@ -87,6 +95,24 @@ fn google_key(key_file: &str) -> Result<String, String> {
     let key = std::fs::read_to_string(key_file)
         .map_err(|error| format!("{GOOGLE_KEY_FILE_VAR}: the file cannot be read: {error}"))?;
     Ok(key.trim().to_string())
+}
+
+/// The agencies' logos.  A line at the start names the agencies that have
+/// one, because a file with another name is passed over without a word.
+fn logos() -> Result<Logos, String> {
+    let logos = Logos::from_setting(env::var_os(LOGO_DIR_VAR))
+        .map_err(|error| format!("{LOGO_DIR_VAR}: {error}"))?;
+    let Some(logos) = logos else {
+        eprintln!("departsync-server: no logos: {LOGO_DIR_VAR} is not set");
+        return Ok(Logos::default());
+    };
+    let agencies: Vec<&str> = logos.agencies().collect();
+    if agencies.is_empty() {
+        eprintln!("departsync-server: no logos: the directory holds no logo file");
+    } else {
+        eprintln!("departsync-server: logos of {}", agencies.join(", "));
+    }
+    Ok(logos)
 }
 
 /// What the setup call needs, when the settings ask for the call.  It also

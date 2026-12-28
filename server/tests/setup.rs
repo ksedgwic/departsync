@@ -15,6 +15,7 @@ use departsync_server::access::AccessToken;
 use departsync_server::api::{AppState, Setup, router};
 use departsync_server::colours::{ColourStore, LineColours};
 use departsync_server::feed::FeedSource;
+use departsync_server::logos::Logos;
 use departsync_server::places::PlaceSource;
 use departsync_server::setup::{Agency, colours_in_answer, stop_rows, targets};
 use departsync_server::timetable::Timetable;
@@ -592,6 +593,7 @@ async fn start_server(setup: Option<Setup>, clock: fn() -> i64, token: Option<&s
         feeds: FeedSource::new("http://127.0.0.1:9/feed?agency={agency}".to_string()).unwrap(),
         walks: None,
         setup,
+        logos: Logos::default(),
         access: token.map(|token| AccessToken::new(token.to_string()).unwrap()),
         clock,
     };

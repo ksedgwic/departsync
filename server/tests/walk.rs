@@ -10,6 +10,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use departsync_server::api::{AppState, router};
 use departsync_server::feed::FeedSource;
+use departsync_server::logos::Logos;
 use departsync_server::walk::{Place, Walk, WalkSource};
 use serde_json::{Value, json};
 
@@ -79,6 +80,7 @@ async fn start_with(walks: Option<WalkSource>) -> SocketAddr {
         feeds: FeedSource::new("http://127.0.0.1:9/feed?agency={agency}".to_string()).unwrap(),
         walks,
         setup: None,
+        logos: Logos::default(),
         access: None,
         clock: || 0,
     };

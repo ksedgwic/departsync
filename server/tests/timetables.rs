@@ -20,6 +20,7 @@ use departsync_server::feed::FeedSource;
 use departsync_server::gtfs_rt::{
     FeedEntity, FeedHeader, FeedMessage, StopTimeUpdate, TripDescriptor, TripUpdate,
 };
+use departsync_server::logos::Logos;
 use departsync_server::places::PlaceSource;
 use departsync_server::timetable::{Fit, Share, Timetable};
 use departsync_server::timetables::{
@@ -605,6 +606,7 @@ async fn start_server(timetables: Option<Timetables>, clock: fn() -> i64) -> Soc
         feeds: FeedSource::new(format!("http://{unused}/feed?agency={{agency}}")).unwrap(),
         walks: None,
         setup,
+        logos: Logos::default(),
         access: None,
         clock,
     };

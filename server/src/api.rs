@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Query, Request, State};
-use axum::http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -17,16 +17,13 @@ use serde::{Deserialize, Serialize};
 use crate::access::AccessToken;
 use crate::colours::ColourStore;
 use crate::departures::{Departure, departures_at_stop, set_colours};
-use crate::feed::FeedSource;
+use crate::feed::{FeedSource, is_agency_code};
+use crate::logos::Logos;
 use crate::places::{FoundPlace, PlaceError, PlaceSource};
 use crate::setup::{Agency, Target, colours_in_answer, targets};
 use crate::timetables::{TimetableStatus, Timetables};
 use crate::transit::TransitSource;
 use crate::walk::{Place, Walk, WalkError, WalkSource};
-
-/// The longest agency code that is accepted.  511.org's codes have two
-/// letters; the limit leaves room for the codes of other sources.
-const MAX_AGENCY_LEN: usize = 8;
 
 /// The longest origin or destination that the setup call takes, in bytes.
 /// Each is what a user calls a place: a name or an address.  One that a
@@ -51,6 +48,8 @@ pub struct AppState {
     pub walks: Option<WalkSource>,
     /// `None` when the server is not set up for the setup call.
     pub setup: Option<Setup>,
+    /// The agencies' logos.  Empty when the server has none.
+    pub logos: Logos,
     /// The token that each request must carry.  `None` when the server
     /// does not limit who uses it.
     pub access: Option<AccessToken>,
@@ -64,12 +63,14 @@ impl AppState {
         feeds: FeedSource,
         walks: Option<WalkSource>,
         setup: Option<Setup>,
+        logos: Logos,
         access: Option<AccessToken>,
     ) -> Self {
         Self {
             feeds,
             walks,
             setup,
+            logos,
             access,
             clock: system_time,
         }
@@ -91,6 +92,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/walk", post(walk))
         .route("/v1/setup", post(setup))
         .route("/v1/timetables", get(timetables))
+        .route("/v1/logo", get(logo))
         .with_state(state.clone());
     // The check stands in front of the calls as a whole.  As a layer on
     // the calls it would let their router add a call's methods to the
@@ -121,6 +123,11 @@ struct DeparturesParams {
     stop: Option<String>,
     /// The asked lines, separated by commas.
     lines: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LogoParams {
+    agency: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -179,6 +186,7 @@ enum ApiError {
     FeedUnavailable,
     NoAccess,
     NoDestination,
+    NoLogo,
     NoOrigin,
     NoStopCovered,
     NoTimetable,
@@ -210,6 +218,10 @@ impl IntoResponse for ApiError {
             ApiError::NoDestination => (
                 StatusCode::NOT_FOUND,
                 "no place was found for the destination",
+            ),
+            ApiError::NoLogo => (
+                StatusCode::NOT_FOUND,
+                "this server has no logo for the agency",
             ),
             ApiError::NoOrigin => (StatusCode::NOT_FOUND, "no place was found for the start"),
             ApiError::NoStopCovered => (
@@ -263,16 +275,7 @@ async fn departures(
     // A parameter that is given twice ends here.
     let Query(params) =
         params.map_err(|_| ApiError::BadRequest("the parameters cannot be read"))?;
-    let agency = params
-        .agency
-        .filter(|agency| !agency.is_empty())
-        .ok_or(ApiError::BadRequest("the agency parameter is missing"))?;
-    // The agency's code becomes part of the feed's address.
-    if agency.len() > MAX_AGENCY_LEN || !agency.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Err(ApiError::BadRequest(
-            "the agency parameter is not an agency code",
-        ));
-    }
+    let agency = agency_code(params.agency)?;
     let stop = params
         .stop
         .filter(|stop| !stop.is_empty())
@@ -305,6 +308,31 @@ async fn departures(
         feed_time: feed.header.and_then(|header| header.timestamp),
         departures,
     }))
+}
+
+/// The agency's code of a request, from its `agency` parameter.
+fn agency_code(agency: Option<String>) -> Result<String, ApiError> {
+    let agency = agency
+        .filter(|agency| !agency.is_empty())
+        .ok_or(ApiError::BadRequest("the agency parameter is missing"))?;
+    if !is_agency_code(&agency) {
+        return Err(ApiError::BadRequest(
+            "the agency parameter is not an agency code",
+        ));
+    }
+    Ok(agency)
+}
+
+async fn logo(
+    State(state): State<Arc<AppState>>,
+    params: Result<Query<LogoParams>, QueryRejection>,
+) -> Result<Response, ApiError> {
+    // A parameter that is given twice ends here.
+    let Query(params) =
+        params.map_err(|_| ApiError::BadRequest("the parameters cannot be read"))?;
+    let agency = agency_code(params.agency)?;
+    let logo = state.logos.of(&agency).ok_or(ApiError::NoLogo)?;
+    Ok(([(CONTENT_TYPE, "image/png")], logo).into_response())
 }
 
 async fn walk(

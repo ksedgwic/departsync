@@ -12,6 +12,7 @@ use axum::{Json, Router};
 use departsync_server::access::AccessToken;
 use departsync_server::api::{AppState, router};
 use departsync_server::feed::FeedSource;
+use departsync_server::logos::Logos;
 use departsync_server::walk::WalkSource;
 use serde_json::{Value, json};
 
@@ -78,6 +79,7 @@ async fn start(token: Option<&str>) -> Started {
             WalkSource::new(format!("http://{service}/routes"), "key".to_string()).unwrap(),
         ),
         setup: None,
+        logos: Logos::default(),
         access: token.map(|token| AccessToken::new(token.to_string()).unwrap()),
         clock: || BART_FEED_TIME,
     };

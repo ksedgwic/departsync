@@ -10,6 +10,19 @@ use crate::gtfs_rt::FeedMessage;
 /// The place in the feed address that is replaced by the agency's code.
 pub const AGENCY_PLACEHOLDER: &str = "{agency}";
 
+/// The longest agency code.  511.org's codes have two letters; the limit
+/// leaves room for the codes of other sources.
+const MAX_AGENCY_LEN: usize = 8;
+
+/// Whether `code` can be an agency's code at the feed source: letters and
+/// digits, at most [`MAX_AGENCY_LEN`].  A code is put into the feed's
+/// address as it is, so it holds no other character.
+pub fn is_agency_code(code: &str) -> bool {
+    !code.is_empty()
+        && code.len() <= MAX_AGENCY_LEN
+        && code.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
 /// A client waits for the answer while the feed is fetched, so a slow
 /// source is given up on.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -92,8 +105,8 @@ impl FeedSource {
 
     /// Fetches and decodes the feed of `agency`.
     ///
-    /// `agency` is put into the address as it is.  The caller checks that
-    /// it holds only letters and digits.
+    /// `agency` is put into the address as it is.  The caller checks it
+    /// with [`is_agency_code`].
     pub async fn fetch(&self, agency: &str) -> Result<FeedMessage, FeedError> {
         let url = self.url_template.replace(AGENCY_PLACEHOLDER, agency);
         // The address is left out of the errors: it can hold a key.
