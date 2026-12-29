@@ -21,10 +21,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.AutoCenteringParams
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumnDefaults
 import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import kotlinx.coroutines.flow.Flow
@@ -245,25 +245,31 @@ private fun noAnswer(destination: String, e: Exception): Step {
  * user sees a wrong place before a tap, and under each stop's name a button
  * for each target that leaves from it.  The buttons name the kind of
  * transit: the destination is the same on all of them.  A stop's name has
- * the logo of its agency from [logoOf], as in the chooser.
+ * the logo of its agency from [logoOf], and a border goes around the name
+ * and the stop's buttons, as in the chooser.
  */
 @Composable
 private fun Offer(found: SetupAnswer.Found, logoOf: LogoOf, onChosen: (Target) -> Unit, onBackToPlaces: () -> Unit) {
     val origin = found.origin
+    val groups = groupedByStop(found.targets)
+    // The rows above the stops: with a start place its label, that place and the destination's label, then the destination.
+    val rowsOfStart = if (origin == null) 0 else 2 + rows(origin)
+    val rowsAbove = rowsOfStart + rows(found.destination)
     // Without a start place the list opens with the first stop's name in the middle: the destination is above
     // it, the first button below.  With one it opens between the two places, and the stops are further down.
-    SetupList(opensAt = if (origin == null) rows(found.destination) else 1 + rows(origin), reset = found) {
+    SetupList(
+        opensAt = if (origin == null) rows(found.destination) else 1 + rows(origin),
+        reset = found,
+        stops = rowsOfStops(groups, firstRow = rowsAbove),
+    ) {
         if (origin != null) {
             detail(R.string.from_label)
             place(origin)
             detail(R.string.to_label)
         }
         place(found.destination)
-        for (group in groupedByStop(found.targets)) {
-            item { StopHeader(group, logoOf(group.agency)) }
-            for (target in group.targets) {
-                item { TargetButton(target.via, target.lines.values, onClick = { onChosen(target) }) }
-            }
+        for (group in groups) {
+            stopRows(group, logoOf) { target -> TargetButton(target.via, target.lines.values, onClick = { onChosen(target) }) }
         }
         for (warning in found.warnings) detail(warning)
         button(R.string.ask_again, onBackToPlaces)
@@ -277,15 +283,23 @@ private val DETAIL_STYLE = TextStyle(color = WORD_GREY, fontSize = 12.sp, textAl
  * A list of the setup screen or the edit screen, which opens with the
  * item [opensAt] in the middle.  A short list names a middle row there, so
  * that its rows are around the middle of the round screen.  A list for
- * another [reset] opens there again.
+ * another [reset] opens there again.  Each of [stops] is the rows of one
+ * stop from [rowsOfStops], and gets a border around it.  A list with stops
+ * draws its rows at their full size, as the chooser does.
  */
 @Composable
-internal fun SetupList(opensAt: Int = 0, reset: Any? = null, content: ScalingLazyListScope.() -> Unit) = key(reset) {
+internal fun SetupList(
+    opensAt: Int = 0,
+    reset: Any? = null,
+    stops: List<IntRange> = emptyList(),
+    content: ScalingLazyListScope.() -> Unit,
+) = key(reset) {
+    val list = rememberScalingLazyListState(opensAt)
     ScalingLazyColumn(
-        modifier = Modifier.fillMaxSize().background(Color.Black),
-        state = rememberScalingLazyListState(opensAt),
-        // The round screen cuts into a row that is wider than this.
-        contentPadding = PaddingValues(horizontal = 14.dp),
+        modifier = Modifier.fillMaxSize().background(Color.Black).stopBorders(list, stops),
+        state = list,
+        contentPadding = PaddingValues(horizontal = LIST_MARGIN),
+        scalingParams = if (stops.isEmpty()) ScalingLazyColumnDefaults.scalingParams() else FULL_SIZE_ROWS,
         // The first row can be scrolled down to the middle of the screen.
         autoCentering = AutoCenteringParams(itemIndex = 0),
         content = content,

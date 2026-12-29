@@ -809,7 +809,8 @@ class AppScreenTest {
         assertEquals(listOf(MALL_BY_FERRY), store.read())
 
         tap("Save")
-        assertShown("Harbor", "Quay", "Pier", NEW_TARGET)
+        // The chooser again.  Its last button is below the screen.
+        assertShown("Harbor", "Quay", "Pier")
         assertNotShown("Harbor Mall", "Save")
         assertNull(dials.last())
         assertEquals(listOf(TO_HARBOR, renamed), targets.all)
@@ -933,7 +934,8 @@ class AppScreenTest {
         longPress("Harbor")
         tap(RENAME)
         tap("Save")
-        assertShown("Docks", "Harbor", "Harbor Mall")
+        // The other saved target, to Harbor Mall, is further down in the list.
+        assertShown("Docks", "Harbor", "Quay")
         assertEquals(listOf(TO_HARBOR, withOtherLines.copy(destination = "Docks"), MALL_BY_FERRY), targets.all)
         // The build target has no edit screen, as before.
         longPress("Harbor")

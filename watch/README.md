@@ -26,6 +26,11 @@ minutes.
   listed apart.  A target's button shows the destination and the
   lines.  A tap on it opens the target's dial.  The last button,
   `New target`, opens the setup of a target.
+- A border goes around a stop's name and its targets.  It is one
+  line, as wide as the list.  The rows keep their size at the top
+  and the bottom of the screen, where a Wear list otherwise draws a
+  row smaller, and the round screen cuts into the border and the
+  rows there.
 - A swipe to the right on the dial goes to the chooser.  A swipe to
   the right on the chooser leaves the app.
 - The app waits up to 5 seconds for a position and shows a notice
@@ -226,7 +231,8 @@ the one to the other.
   place that the user named, it names that place first, under `From`,
   and the destination under `To`.  Under each stop's name there is a
   button for each target that leaves from it.  The name has the logo
-  of the stop's agency before it, as in the chooser.  The button shows
+  of the stop's agency before it, and a border goes around the name
+  and the stop's buttons, as in the chooser.  The button shows
   the kind of transit and the lines.  A tap on it saves the target and
   opens its dial.  That dial stays as one that the user chose in the
   chooser.  The chooser lists the new target first, until the app

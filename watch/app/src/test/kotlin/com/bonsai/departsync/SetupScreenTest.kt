@@ -47,6 +47,9 @@ internal val MALL = SetupAnswer.Found(FoundPlace("Harbor Mall", "1 Water St, Por
 /** The server's answer to a request with the start "city hall". */
 internal val MALL_FROM_CITY_HALL = MALL.copy(origin = FoundPlace("City Hall", "2 Main St, Portside"))
 
+/** A stop's name has 6 dp above it in its row, for the border.  So it is 3 dp below the row's middle, in pixels. */
+private const val NAME_BELOW_ITS_ROWS_MIDDLE = 6f
+
 /**
  * The setup screen on a round screen of 192 dp.  The tests also write its
  * pictures to build/outputs/roborazzi/, for looking at.
@@ -132,17 +135,29 @@ class SetupScreenTest {
 
     private fun assertNotShown(vararg texts: String) = texts.forEach { compose.onNodeWithText(it).assertDoesNotExist() }
 
-    /** The row with [text] is in the middle of the screen, where a list opens. */
-    private fun assertInTheMiddle(text: String) {
-        val row = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
+    /** Where [text] is on the screen, in pixels.  For a button's word it is the button. */
+    private fun boundsOf(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
+
+    /**
+     * The row with [text] is in the middle of the screen, where a list opens.  The text is [below] the row's
+     * middle, in pixels.
+     */
+    private fun assertInTheMiddle(text: String, below: Float = 0f) {
+        val row = boundsOf(text)
         val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
-        assertTrue("$text at ${row.center.y} of ${screen.height}", kotlin.math.abs(row.center.y - screen.center.y) <= 2f)
+        assertTrue("$text at ${row.center.y} of ${screen.height}", kotlin.math.abs(row.center.y - below - screen.center.y) <= 2f)
     }
 
     /** No row of the list is empty. */
     private fun assertNoEmptyRow() = compose.onAllNodesWithText("").assertCountEquals(0)
 
     private fun picture(name: String) = compose.onRoot().captureRoboImage("build/outputs/roborazzi/setup-$name.png")
+
+    /** The screen's picture, which is also written as [name], as the colour at a place in pixels. */
+    private fun pictureAs(name: String): (Int, Int) -> Int {
+        picture(name)
+        return coloursOf("build/outputs/roborazzi/setup-$name.png")
+    }
 
     @Test
     fun itOpensWithTheCurrentLocationAsTheStartAndAsksNothing() {
@@ -354,7 +369,7 @@ class SetupScreenTest {
         assertShown("Harbor Mall", "1 Water St, Portside", "Library", "bus", "Quay", "ferry")
         // Without a start place the answer has no rows for one.
         assertNotShown(LOOKING, "From", "To")
-        assertInTheMiddle("Library")
+        assertInTheMiddle("Library", below = NAME_BELOW_ITS_ROWS_MIDDLE)
         // The position is read no longer.
         assertEquals(0, position.subscriptionCount.value)
         picture("offer")
@@ -561,7 +576,7 @@ class SetupScreenTest {
         fixAt(LIBRARY)
         // A place without an address has no empty row.
         assertShown("Harbor Mall", "Library", "bus")
-        assertInTheMiddle("Library")
+        assertInTheMiddle("Library", below = NAME_BELOW_ITS_ROWS_MIDDLE)
         assertNoEmptyRow()
 
         compose.onRoot().performTouchInput { swipeUp() }
@@ -574,6 +589,85 @@ class SetupScreenTest {
         assertEquals(2, questions.size)
         assertShown(LOOKING, "quay")
         assertEquals(emptyList<Target>(), chosen)
+    }
+
+    @Test
+    fun aBorderGoesAroundEachStopOfTheOffer() {
+        answers += { MALL }
+        showAfter("harbor mall")
+        fixAt(LIBRARY)
+
+        // The first stop's name is in the middle of the screen, at its full size.
+        val above = boundsOf("Library").top.toInt()
+        val address = boundsOf("1 Water St, Portside")
+        val bus = boundsOf("bus").center.y.toInt()
+        var colourAt = pictureAs("offer-border")
+        // The border's upper edge is 6 dp above the name, and the place's address is outside it.
+        for (dy in 9..12) assertEquals("$dy above the name", BORDER_COLOUR, colourAt(192, above - dy))
+        assertEquals(SCREEN_COLOUR, colourAt(192, above - 15))
+        for (x in LEFT_LINE + RIGHT_LINE) assertEquals("at $x", SCREEN_COLOUR, colourAt(x, address.center.y.toInt()))
+        // Its sides are beside the stop's button.
+        for (x in LEFT_LINE + RIGHT_LINE) assertEquals("at $x", BORDER_COLOUR, colourAt(x, bus))
+        // The second stop's name is near the bottom of the screen.  The list draws it as large as the first one.
+        val quay = boundsOf("Quay")
+        assertTrue("$quay", quay.top > 320f && quay.bottom < 384f)
+        assertEquals(boundsOf("Library").height, quay.height, 0.5f)
+
+        // The second stop has its own border, which ends above the button to ask again.
+        compose.onRoot().performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(2_000)
+        val ferry = boundsOf("ferry").center.y.toInt()
+        val askAgain = boundsOf(ASK_AGAIN).top.toInt()
+        colourAt = pictureAs("offer-border-end")
+        for (x in LEFT_LINE + RIGHT_LINE) {
+            assertEquals("at $x", BORDER_COLOUR, colourAt(x, ferry))
+            assertEquals("at $x", SCREEN_COLOUR, colourAt(x, askAgain - 3))
+        }
+    }
+
+    @Test
+    fun withAStartPlaceTheBordersAreAroundTheStopsAsWell() {
+        answers += { MALL_FROM_CITY_HALL }
+        showWithStart("city hall")
+        heard += Heard.Words("harbor mall")
+        tap(WHERE_TO)
+        fixAt(LIBRARY)
+
+        // The list opens between the two places.  The destination's rows are outside the first stop's border.
+        val address = boundsOf("1 Water St, Portside")
+        var colourAt = pictureAs("offer-from-border")
+        for (x in LEFT_LINE + RIGHT_LINE) assertEquals("at $x", SCREEN_COLOUR, colourAt(x, address.center.y.toInt()))
+        assertEquals(SCREEN_COLOUR, colourAt(72, address.top.toInt() + 2))
+
+        compose.onRoot().performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(2_000)
+        val ferry = boundsOf("ferry").center.y.toInt()
+        val askAgain = boundsOf(ASK_AGAIN).top.toInt()
+        colourAt = pictureAs("offer-from-border-end")
+        for (x in LEFT_LINE + RIGHT_LINE) {
+            assertEquals("at $x", BORDER_COLOUR, colourAt(x, ferry))
+            assertEquals("at $x", SCREEN_COLOUR, colourAt(x, askAgain - 3))
+        }
+    }
+
+    @Test
+    fun theBordersAreAroundTheStopsWhenTheTwoPlacesHaveRowsOfDifferentNumbers() {
+        // The start place has no address and one row.  The destination has two.
+        answers += { MALL.copy(origin = FoundPlace("City Hall", "")) }
+        showWithStart("city hall")
+        heard += Heard.Words("harbor mall")
+        tap(WHERE_TO)
+        fixAt(LIBRARY)
+
+        compose.onRoot().performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(2_000)
+        val ferry = boundsOf("ferry").center.y.toInt()
+        val askAgain = boundsOf(ASK_AGAIN).top.toInt()
+        val colourAt = pictureAs("offer-from-short-border-end")
+        for (x in LEFT_LINE + RIGHT_LINE) {
+            assertEquals("at $x", BORDER_COLOUR, colourAt(x, ferry))
+            assertEquals("at $x", SCREEN_COLOUR, colourAt(x, askAgain - 3))
+        }
     }
 
     @Test

@@ -1,7 +1,14 @@
 package com.bonsai.departsync
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -12,7 +19,10 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import com.bonsai.departsync.dial.Line
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
@@ -26,6 +36,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import javax.imageio.ImageIO
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * The chooser on a round screen of 192 dp.  The tests also write its picture
@@ -63,8 +75,21 @@ class ChooserTest {
     /** The text ends in an ellipsis in place of its last part. */
     private fun TextLayoutResult.isCutOff() = (0 until lineCount).any(::isLineEllipsized)
 
-    private fun show(targets: List<Target>) = compose.setContent {
-        list = rememberChooserList(targets)
+    /** Where [text] is on the screen, in pixels.  For a button's word it is the button. */
+    private fun boundsOf(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
+
+    /** The chooser's picture, which is also written as [name], as the colour at a place in pixels. */
+    private fun pictureAs(name: String): (Int, Int) -> Int {
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
+        return coloursOf("build/outputs/roborazzi/$name.png")
+    }
+
+    /**
+     * The chooser for [targets].  Its list opens as in the app, or with the row [opensAt] in the middle.  It fills
+     * the screen, or the place that [modifier] gives it.
+     */
+    private fun show(targets: List<Target>, opensAt: Int? = null, modifier: Modifier = Modifier) = compose.setContent {
+        list = if (opensAt == null) rememberChooserList(targets) else rememberScalingLazyListState(opensAt)
         Chooser(
             targets,
             list,
@@ -73,6 +98,7 @@ class ChooserTest {
             onNew = { news++ },
             canEdit = { it in saved },
             onEdit = { edited += it },
+            modifier = modifier,
         )
     }
 
@@ -187,13 +213,267 @@ class ChooserTest {
     }
 
     @Test
-    fun withThreeTargetsAtTheFirstStopItOpensWithTheSecondOneInTheMiddle() {
+    fun theRowsOfAStopAreItsNameAndItsTargets() {
+        // Two targets at the first stop, one at the second.
+        val groups = groupedByStop(SAMPLE_TARGETS)
+
+        assertEquals(listOf(0..2, 3..4), rowsOfStops(groups, firstRow = 0))
+        // In a list with two rows above the stops.
+        assertEquals(listOf(2..4, 5..6), rowsOfStops(groups, firstRow = 2))
+        assertEquals(emptyList<IntRange>(), rowsOfStops(emptyList(), firstRow = 0))
+    }
+
+    @Test
+    fun aBorderGoesAroundAStopsNameAndItsTargets() {
+        // The second stop's one button is in the middle of the screen, at its full size.
+        show(SAMPLE_TARGETS, opensAt = 4)
+        val button = boundsOf("Jack London Sq")
+        val colourAt = pictureAs("chooser-border")
+        val y = button.center.y.toInt()
+
+        // The line is 2 dp wide and 14 dp from the screen's edge, as the list is.  Beside it the screen is black.
+        for (x in LEFT_LINE + RIGHT_LINE) assertEquals("at $x", BORDER_COLOUR, colourAt(x, y))
+        for (x in listOf(LEFT_LINE.first - 1, RIGHT_LINE.last + 1)) assertEquals("at $x", SCREEN_COLOUR, colourAt(x, y))
+        for (x in listOf(LEFT_LINE.last + 1, RIGHT_LINE.first - 1)) assertEquals("at $x", SCREEN_COLOUR, colourAt(x, y))
+        // The button keeps 5 dp from the border's outer edge, so 3 dp are free between the line and the button.
+        assertEquals(38f, button.left, 0.5f)
+        assertEquals(346f, button.right, 0.5f)
+        assertEquals(BUTTON_COLOUR, colourAt(button.left.toInt() + 4, y))
+
+        // The border's lower edge is under the stop's last button, with the same room.
+        val under = button.bottom.toInt()
+        assertEquals(SCREEN_COLOUR, colourAt(192, under + 5))
+        for (dy in 6..9) assertEquals("$dy under the button", BORDER_COLOUR, colourAt(192, under + dy))
+        // The button for a new target is outside the border: 4 dp under it, and no line beside it.
+        val newTarget = boundsOf("New target")
+        assertEquals(under + 18f, newTarget.top, 0.5f)
+        for (dy in listOf(10, 17)) assertEquals("$dy under the button", SCREEN_COLOUR, colourAt(192, under + dy))
+        for (x in LEFT_LINE + RIGHT_LINE) assertTrue("at $x", colourAt(x, newTarget.center.y.toInt()) != BORDER_COLOUR)
+    }
+
+    @Test
+    fun aBordersUpperEdgeIsAboveTheStopsName() {
+        // The second stop's name is in the middle of the screen, at its full size.
+        show(SAMPLE_TARGETS, opensAt = 3)
+        val above = boundsOf("Broadway & 17th St").top.toInt()
+        val colourAt = pictureAs("chooser-border-name")
+
+        // The line's outer edge is 6 dp above the name.
+        for (dy in 9..12) assertEquals("$dy above the name", BORDER_COLOUR, colourAt(192, above - dy))
+        assertEquals(SCREEN_COLOUR, colourAt(192, above - 8))
+        // Above it are 4 dp without a line, then the first stop's border.
+        for (dy in listOf(13, 20)) assertEquals("$dy above the name", SCREEN_COLOUR, colourAt(192, above - dy))
+        for (dy in 21..24) assertEquals("$dy above the name", BORDER_COLOUR, colourAt(192, above - dy))
+        assertEquals(SCREEN_COLOUR, colourAt(192, above - 25))
+
+        // A corner is a quarter of a circle of 20 dp.  Its middle is about 7 dp to the right of the left side and
+        // as far under the upper edge, and where the two would meet the screen is black.
+        val edge = above - 12
+        assertEquals(BORDER_COLOUR, colourAt(LEFT_LINE.first + 13, edge + 13))
+        assertEquals(SCREEN_COLOUR, colourAt(LEFT_LINE.first + 1, edge + 1))
+    }
+
+    @Test
+    fun aLongNameKeepsItsRoomFromTheBorder() {
+        show(listOf(SAMPLE_TARGETS.last().copy(stop = listOf("Ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz"))), opensAt = 0)
+
+        // The name fills its rows.  They end 8 dp from the border's outer edge: 3 dp more than the buttons do.
+        val name = compose.onNodeWithText("Ab cd", substring = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("$name", name.left >= 44f && name.right <= 340f)
+        assertTrue("$name", name.width > 260f)
+        assertTheUpperCornersAreWhole(pictureAs("chooser-border-long-name"))
+    }
+
+    @Test
+    fun aLogoAndANameThatTakeTheWholeWidthAreClearOfTheBordersCorners() {
+        val bus = SAMPLE_TARGETS.last()
+        show(listOf(bus), opensAt = 0)
+        // The widest logo that leaves this name its one row beside it, in a place of 148 dp: 296 pixels.
+        logos[bus.agency] = plainLogo(296 - layoutOf("Broadway & 17th St").size.width - 8 - 10, 24, LOGO_BLUE)
+
+        val logo = compose.onNodeWithContentDescription("bus").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val name = boundsOf("Broadway & 17th St")
+        assertTrue(logo.right < name.left)
+        assertEquals(44f, logo.left - 4, 0.5f)
+        assertTheUpperCornersAreWhole(pictureAs("chooser-border-wide-header"))
+    }
+
+    /**
+     * The two upper corners of the first border from the top are drawn whole, with nothing over them, in a
+     * picture of the chooser.  A corner's line is 2 dp wide, around a quarter of a circle of 20 dp.
+     */
+    private fun assertTheUpperCornersAreWhole(colourAt: (Int, Int) -> Int) {
+        val edge = (0..383).first { colourAt(192, it) == BORDER_COLOUR }
+        // In pixels: the middle of the left side's line is at 30, and the circle's centre is 40 to the right of it
+        // and 40 under the middle of the upper edge's line.
+        for (degrees in 0..90 step 5) {
+            // One pixel inside each edge of the line, which is 4 pixels wide.
+            for (radius in listOf(39.0, 41.0)) {
+                val dx = radius * cos(Math.toRadians(degrees.toDouble()))
+                val y = (edge + 42 - radius * sin(Math.toRadians(degrees.toDouble()))).toInt()
+                assertEquals("left, $degrees degrees, $radius", BORDER_COLOUR, colourAt((70 - dx).toInt(), y))
+                assertEquals("right, $degrees degrees, $radius", BORDER_COLOUR, colourAt((314 + dx).toInt(), y))
+            }
+        }
+    }
+
+    @Test
+    fun aBordersEdgesAreSharpWithLargerText() {
+        // With larger text a row's height is an odd number of pixels at some sizes.
+        var textSize by mutableStateOf(1f)
+        val bus = SAMPLE_TARGETS.last()
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(2f, textSize)) {
+                Chooser(listOf(bus), rememberScalingLazyListState(0), logoOf = { null }, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
+            }
+        }
+
+        val heights = mutableSetOf<Int>()
+        for (size in listOf(1f, 1.06f, 1.12f, 1.18f, 1.24f, 1.3f)) {
+            textSize = size
+            compose.waitForIdle()
+            val name = boundsOf("Broadway & 17th St")
+            val button = boundsOf("Jack London Sq")
+            val colourAt = pictureAs("chooser-border-text-$size")
+            heights += (button.top - name.top).toInt()
+            // Above the name and under the button: the line of 2 dp, and the black screen on both sides of it.
+            val above = (1..16).map { colourAt(192, name.top.toInt() - it) }
+            val under = (0..15).map { colourAt(192, button.bottom.toInt() + it) }
+            for (colours in listOf(above, under)) {
+                assertEquals("$size: $colours", 4, colours.count { it == BORDER_COLOUR })
+                assertEquals("$size: $colours", 12, colours.count { it == SCREEN_COLOUR })
+            }
+        }
+        // The sizes gave rows of odd and of even heights.
+        assertTrue("$heights", heights.any { it % 2 == 1 } && heights.any { it % 2 == 0 })
+    }
+
+    @Test
+    fun onlyTheLastButtonOfAStopHasRoomUnderItForTheBorder() {
+        // A stop with three targets, as the chooser opens: its buttons are at their full size.
         show(listOf(TO_HILLS, TO_LAKE, targetTo("Depot", "Market", MARKET), TO_HARBOR))
+        val (hills, lake, depot) = listOf("Hills", "Lake", "Depot").map(::boundsOf)
+
+        // Two buttons of a stop are 4 dp apart, as two rows of the list are.
+        assertEquals(8f, lake.top - hills.bottom, 0.5f)
+        assertEquals(8f, depot.top - lake.bottom, 0.5f)
+    }
+
+    @Test
+    fun aStopThatIsNotOnTheScreenHasNoBorderThere() {
+        // Four stops with one target each.  The first stop's button is in the middle of the screen.
+        show(listOf(TO_HARBOR, TO_HILLS, TO_DEPOT, targetTo("Zoo", "Park", POOL)), opensAt = 1)
+        compose.onNodeWithText("Park").assertDoesNotExist()
+        val above = boundsOf("Library").top.toInt()
+        val colourAt = pictureAs("chooser-border-first")
+
+        // Above the first stop's border the screen is black.
+        for (x in LEFT_LINE + RIGHT_LINE) assertEquals("at $x", SCREEN_COLOUR, colourAt(x, above - 20))
+    }
+
+    @Test
+    fun aBorderIsDrawnInTheListsPlaceAlone() {
+        // The list begins 40 dp under the top of the screen.  The stop's name is above the list's upper edge.
+        val six = listOf("Hills", "Lake", "Depot", "Mill", "Quay", "Zoo").map { targetTo(it, "Market", MARKET) }
+        show(six, opensAt = 3, modifier = Modifier.padding(top = 40.dp))
+        compose.onNodeWithText("Market").assertDoesNotExist()
+        val colourAt = pictureAs("chooser-border-place")
+
+        for (x in LEFT_LINE + RIGHT_LINE) {
+            for (y in 0 until 80) assertTrue("at $x, $y", colourAt(x, y) != BORDER_COLOUR)
+            for (y in 80 until 384) assertEquals("at $x, $y", BORDER_COLOUR, colourAt(x, y))
+        }
+    }
+
+    @Test
+    fun theRowsKeepTheirSizeAtTheTopAndTheBottomOfTheScreen() {
+        // The first stop's third button is in the middle of the screen.  Its first button is at the top of the
+        // screen, and the second stop's button is at the bottom.
+        show(listOf(TO_HILLS, TO_LAKE, targetTo("Depot", "Market", MARKET), TO_HARBOR), opensAt = 3)
+        val (hills, depot, harbor) = listOf("Hills", "Depot", "Harbor").map(::boundsOf)
+        val colourAt = pictureAs("chooser-border-edges")
+
+        // A Wear list draws a row at the top or at the bottom smaller.  Here the buttons there are as wide as the
+        // one in the middle, and the round screen cuts into them.
+        assertEquals(depot.width, hills.width, 0.5f)
+        assertEquals(depot.width, harbor.width, 0.5f)
+        assertEquals(depot.height, harbor.height, 0.5f)
+        // The sides of the first stop's border are straight lines from the top of the screen to the third button.
+        for (y in 0..depot.top.toInt()) {
+            for (x in LEFT_LINE + RIGHT_LINE) assertEquals("at $x, $y", BORDER_COLOUR, colourAt(x, y))
+        }
+        // The second stop's border is as wide beside its button.
+        for (x in LEFT_LINE + RIGHT_LINE) assertEquals("at $x", BORDER_COLOUR, colourAt(x, harbor.center.y.toInt()))
+    }
+
+    @Test
+    fun aStopsNameAndItsLogoKeepTheirSizeAtTheTopOfTheScreen() {
+        // Twice as wide as high.
+        logos["BA"] = plainLogo(80, 40, LOGO_BLUE)
+        // The first stop's second button is in the middle of the screen, and the stop's name is at the top.
+        show(SAMPLE_TARGETS, opensAt = 2)
+
+        val logo = compose.onNodeWithContentDescription("BART").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val name = boundsOf("19th Street Oakland")
+        assertTrue("$name", name.top < 30f)
+        // 12 dp high, as in the middle of the screen.
+        assertEquals(24f, logo.height, 0.5f)
+        assertEquals(48f, logo.width, 0.5f)
+        // The other stop's name is further from the edge, and both names are of one height.
+        assertEquals(boundsOf("Broadway & 17th St").height, name.height, 0.5f)
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/chooser-name-at-the-top.png")
+    }
+
+    @Test
+    fun theBorderOfAStopThatIsHigherThanTheScreenGoesToTheScreensEdges() {
+        // Six targets at one stop, and the third button is in the middle of the screen.
+        show(listOf("Hills", "Lake", "Depot", "Mill", "Quay", "Zoo").map { targetTo(it, "Market", MARKET) }, opensAt = 3)
+        compose.onNodeWithText("Market").assertDoesNotExist()
+        compose.onNodeWithText("Zoo").assertDoesNotExist()
+        val colourAt = pictureAs("chooser-border-high")
+
+        // The sides go from the top of the screen to its bottom.  The upper edge and the lower edge are not on the screen.
+        for (y in 0 until 384) {
+            for (x in LEFT_LINE + RIGHT_LINE) assertEquals("at $x, $y", BORDER_COLOUR, colourAt(x, y))
+            // Here a button has no text.
+            assertTrue("at 100, $y", colourAt(100, y) != BORDER_COLOUR)
+        }
+    }
+
+    @Test
+    fun withThreeTargetsAtTheFirstStopItOpensWithTheStopsBorderInTheMiddle() {
+        // Twice as wide as high.
+        logos["XX"] = plainLogo(80, 40, LOGO_BLUE)
+        show(listOf(TO_HILLS, TO_LAKE, targetTo("Depot", "Market", MARKET)))
 
         for (text in listOf("Market", "Hills", "Lake", "Depot")) compose.onNodeWithText(text).assertIsDisplayed()
-        // The items: the stop's name, then its three targets.
-        compose.runOnIdle { assertEquals(2 to 0, list.centerItemIndex to list.centerItemScrollOffset) }
-        compose.onRoot().captureRoboImage("build/outputs/roborazzi/chooser-one-stop.png")
+        // The items: the stop's name, then its three targets.  The second button is 12 dp below the middle.
+        compose.runOnIdle { assertEquals(2 to -24, list.centerItemIndex to list.centerItemScrollOffset) }
+        val colourAt = pictureAs("chooser-one-stop")
+        // The border's upper edge and its lower edge are on the screen, about as far from the screen's edges.
+        val upper = (0 until 192).first { colourAt(192, it) == BORDER_COLOUR }
+        val lower = (383 downTo 192).first { colourAt(192, it) == BORDER_COLOUR }
+        assertTrue("$upper $lower", upper > 16 && lower < 367)
+        assertEquals(upper.toFloat(), 383f - lower, 10f)
+        // The round screen does not cut into the logo before the stop's name.
+        val logo = compose.onNodeWithContentDescription("bus").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        fun isOnTheRoundScreen(x: Float, y: Float) = (x - 192) * (x - 192) + (y - 192) * (y - 192) < 192 * 192
+        assertTrue("$logo", isOnTheRoundScreen(logo.left, logo.top) && isOnTheRoundScreen(logo.right, logo.top))
+    }
+
+    @Test
+    fun withFourTargetsAtTheFirstStopTheSecondButtonIsBelowTheMiddleAsWell() {
+        show(listOf("Hills", "Lake", "Depot", "Mill").map { targetTo(it, "Market", MARKET) })
+
+        compose.runOnIdle { assertEquals(2 to -24, list.centerItemIndex to list.centerItemScrollOffset) }
+        compose.onNodeWithText("Market").assertIsDisplayed()
+    }
+
+    @Test
+    fun withFiveTargetsAtTheFirstStopItOpensWithTheThirdOneInTheMiddle() {
+        show(listOf("Hills", "Lake", "Depot", "Mill", "Quay").map { targetTo(it, "Market", MARKET) })
+
+        compose.runOnIdle { assertEquals(3 to 0, list.centerItemIndex to list.centerItemScrollOffset) }
     }
 
     @Test

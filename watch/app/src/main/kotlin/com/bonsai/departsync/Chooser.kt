@@ -22,8 +22,15 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -34,6 +41,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.AutoCenteringParams
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumnDefaults
+import androidx.wear.compose.foundation.lazy.ScalingLazyListItemInfo
+import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import com.bonsai.departsync.dial.Line
@@ -55,6 +65,44 @@ private val LOGO_MARGIN = 2.dp
 /** A logo is at most this wide.  One that is wider at [LOGO_HEIGHT] is drawn less high. */
 private val MAX_LOGO_WIDTH = 48.dp
 
+/** A list keeps this far from the screen's left and right edge.  The round screen cuts into a row that is wider. */
+internal val LIST_MARGIN = 14.dp
+
+/**
+ * The border around a stop's name and its targets is a line of
+ * [BORDER_WIDTH] with round corners.  It is as wide as the list, and the
+ * buttons inside keep [BORDER_ROOM] from its outer edge.
+ */
+private val BORDER_GREY = Color(0xFFD0D0D0)
+private val BORDER_WIDTH = 2.dp
+private val BORDER_CORNER = 20.dp
+private val BORDER_ROOM = 5.dp
+
+/**
+ * A stop's name and logo are further from the border's top edge and from
+ * its sides than [BORDER_ROOM], because the border's corners are round: a
+ * name or a logo that takes the whole width stays clear of them.
+ */
+private val BORDER_ROOM_ABOVE_NAME = 6.dp
+private val BORDER_ROOM_BESIDE_NAME = 8.dp
+
+/**
+ * A list that shows stops draws its rows at their full size at the top and
+ * the bottom of the screen as well, and the round screen cuts into them
+ * there.  A Wear list draws a row smaller there unless it is told this.  A
+ * stop's name and its buttons would then shrink inside their border, which
+ * keeps its width.  The rows are still dimmed there.
+ */
+internal val FULL_SIZE_ROWS = ScalingLazyColumnDefaults.scalingParams(edgeScale = 1f)
+
+/**
+ * With a stop's second button in the middle of the screen, the stop's name
+ * is at the top, where the round screen is much narrower than the name's
+ * row.  The list opens with that button this far below the middle.  The
+ * border of a stop with three targets is then in the middle of the screen.
+ */
+private val SECOND_BUTTON_BELOW_THE_MIDDLE = 12.dp
+
 /**
  * The targets of one stop, as the chooser lists them under the stop's
  * name.  [agency] is the code of the stop's agency.
@@ -73,10 +121,12 @@ fun groupedByStop(targets: List<Target>): List<StopGroup> =
 
 /**
  * How far the chooser's list for [targets] is scrolled.  The list opens with
- * the middle target of the first stop in the middle of the screen.  With up
- * to three targets, that stop's name and all its targets are then on the
- * screen.  Without a target the list holds the button for a new target
- * alone, in the middle of the screen.
+ * the middle target of the first stop in the middle of the screen.  With
+ * three or four targets that is the stop's second button, and the list
+ * opens [SECOND_BUTTON_BELOW_THE_MIDDLE] further down.  With up to three
+ * targets, that stop's name and all its targets are then on the screen.
+ * Without a target the list holds the button for a new target alone, in the
+ * middle of the screen.
  *
  * A list for other targets opens there again.  A new name of a target alone
  * leaves the list where it is: its rows are the same, and the user sees the
@@ -86,13 +136,15 @@ fun groupedByStop(targets: List<Target>): List<StopGroup> =
 fun rememberChooserList(targets: List<Target>): ScalingLazyListState = key(targets.map { it.copy(destination = "") }) {
     // The list's items: a stop's name, then its targets.  After the last target comes the button for a new one.
     val opensAt = groupedByStop(targets).firstOrNull()?.let { 1 + (it.targets.size - 1) / 2 } ?: 0
-    rememberScalingLazyListState(opensAt)
+    val below = if (opensAt == 2) with(LocalDensity.current) { SECOND_BUTTON_BELOW_THE_MIDDLE.roundToPx() } else 0
+    rememberScalingLazyListState(opensAt, -below)
 }
 
 /**
  * The chooser: each stop's name with the logo of its agency from [logoOf],
  * and under it a button for each of its targets with the destination and
- * the lines.  The stops are in the order of [targets].  [onChoose] gets the
+ * the lines.  A border goes around a stop's name and its targets.  The
+ * stops are in the order of [targets].  [onChoose] gets the
  * target of the button that the user taps.  A long press on the button of a
  * target that [canEdit] accepts gives the target to [onEdit].  The last
  * button is for a new target, and a tap on it calls [onNew].  [list] is
@@ -109,28 +161,97 @@ fun Chooser(
     onEdit: (Target) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val groups = groupedByStop(targets)
     ScalingLazyColumn(
-        modifier = modifier.fillMaxSize().background(Color.Black),
+        modifier = modifier.fillMaxSize().background(Color.Black).stopBorders(list, rowsOfStops(groups, firstRow = 0)),
         state = list,
-        // The round screen cuts into a button that is wider than this.
-        contentPadding = PaddingValues(horizontal = 14.dp),
+        contentPadding = PaddingValues(horizontal = LIST_MARGIN),
+        scalingParams = FULL_SIZE_ROWS,
         // The first stop's name can be scrolled down to the middle of the screen.
         autoCentering = AutoCenteringParams(itemIndex = 0),
     ) {
-        for (group in groupedByStop(targets)) {
-            item { StopHeader(group, logoOf(group.agency)) }
-            for (target in group.targets) {
-                item {
-                    TargetButton(
-                        target.destination,
-                        target.lines.values,
-                        onClick = { onChoose(target) },
-                        onLongClick = if (canEdit(target)) ({ onEdit(target) }) else null,
-                    )
-                }
+        for (group in groups) {
+            stopRows(group, logoOf) { target ->
+                TargetButton(
+                    target.destination,
+                    target.lines.values,
+                    onClick = { onChoose(target) },
+                    onLongClick = if (canEdit(target)) ({ onEdit(target) }) else null,
+                )
             }
         }
         item { WordButton(stringResource(R.string.new_target), onNew) }
+    }
+}
+
+/**
+ * The rows of [group] in a list: the stop's name with the logo of its
+ * agency from [logoOf], then [button] for each of its targets.  The rows
+ * leave room for the border that [stopBorders] draws around them.
+ */
+internal fun ScalingLazyListScope.stopRows(group: StopGroup, logoOf: LogoOf, button: @Composable (Target) -> Unit) {
+    item {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = BORDER_ROOM_BESIDE_NAME, top = BORDER_ROOM_ABOVE_NAME, end = BORDER_ROOM_BESIDE_NAME),
+            contentAlignment = Alignment.Center,
+        ) {
+            StopHeader(group, logoOf(group.agency))
+        }
+    }
+    for ((index, target) in group.targets.withIndex()) {
+        val below = if (index == group.targets.lastIndex) BORDER_ROOM else 0.dp
+        item {
+            Box(Modifier.padding(start = BORDER_ROOM, end = BORDER_ROOM, bottom = below)) { button(target) }
+        }
+    }
+}
+
+/**
+ * The rows that each of [groups] has in a list where the first group's
+ * name is row [firstRow] and nothing is between two groups: one row for
+ * the stop's name and one for each target, as [stopRows] adds them.
+ */
+internal fun rowsOfStops(groups: List<StopGroup>, firstRow: Int): List<IntRange> {
+    var row = firstRow
+    return groups.map { group -> (row..row + group.targets.size).also { row = it.last + 1 } }
+}
+
+/**
+ * Draws a border around each of [stops], which are rows of [list], under
+ * the rows.  The list fills the place that this is drawn in.
+ *
+ * A border is one piece, and it is as wide as the list at every row.
+ * The round screen cuts its corners off at the top and the bottom of the
+ * screen.  The list draws its rows with [FULL_SIZE_ROWS], so that they
+ * keep their place in the border there.
+ */
+internal fun Modifier.stopBorders(list: ScalingLazyListState, stops: List<IntRange>): Modifier = if (stops.isEmpty()) this else drawBehind {
+    // The rows that the list draws now, read here so that the borders are drawn again when the list moves.
+    val rows = list.layoutInfo.visibleItemsInfo
+    val line = BORDER_WIDTH.toPx()
+    val corner = BORDER_CORNER.toPx()
+    val left = LIST_MARGIN.toPx() + line / 2
+    // The list places a row by the row's middle, counted from the middle of the screen.  It counts both in
+    // whole pixels, and so does this: half a pixel off, a row of odd height would get a blurred edge.
+    fun topOf(row: ScalingLazyListItemInfo) = size.height.toInt() / 2 + row.offset - row.size / 2
+    clipRect {
+        for (stop in stops) {
+            if (rows.none { it.index in stop }) continue
+            val first = rows.firstOrNull { it.index == stop.first }
+            val last = rows.firstOrNull { it.index == stop.last }
+            // An edge whose row the list does not draw now is beyond the screen, with its corners.
+            val top = if (first != null) topOf(first) + line / 2 else -corner - line
+            val bottom = if (last != null) topOf(last) + last.size - line / 2 else size.height + corner + line
+            drawRoundRect(
+                color = BORDER_GREY,
+                topLeft = Offset(left, top),
+                size = Size(size.width - 2 * left, bottom - top),
+                cornerRadius = CornerRadius(corner),
+                style = Stroke(line),
+            )
+        }
     }
 }
 
