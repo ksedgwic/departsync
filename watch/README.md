@@ -23,10 +23,17 @@ minutes.
   stop of the nearest target comes first.  The logo of the stop's
   agency stands before the name.  When the name has no room beside
   the logo, the logo is in a row of its own and the name is under
-  it, in up to two rows, each in the middle.  Two agencies' stops of
-  one name are listed apart.  A target's button shows the
-  destination and the lines.  A tap on it opens the target's dial.
-  The last button, `New target`, opens the setup of a target.
+  it, in up to two rows, each in the middle.  Under the name the
+  word `to` is on a row of its own, and under it are the buttons of
+  the stop's targets.  Two agencies' stops of one name are listed
+  apart.  A target's button shows the destination and the lines.  A
+  tap on it opens the target's dial.  The last button, `New target`,
+  opens the setup of a target.
+- The chooser opens with the first button of the first stop in the
+  middle of the screen, and the stop's name and `to` above it.  With
+  three or more targets at that stop it opens 6 dp further up: the
+  name, `to` and three buttons are higher than the screen, and the
+  third button's destination then shows at the bottom.
 - A border goes around a stop's name and its targets.  It is one
   line, as wide as the list.  The rows keep their size at the top
   and the bottom of the screen, where a Wear list otherwise draws a

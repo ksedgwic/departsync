@@ -58,6 +58,9 @@ internal val WORD_GREY = Color(0xFFBDBDBD)
 private val STOP_STYLE =
     TextStyle(color = Color.White, fontSize = 13.sp, lineBreak = LineBreak.Heading, textAlign = TextAlign.Center)
 private val WORD_STYLE = TextStyle(color = WORD_GREY, fontSize = 14.sp)
+
+/** The word between a stop's name and its targets. */
+private val WORD_UNDER_NAME_STYLE = TextStyle(color = WORD_GREY, fontSize = 12.sp)
 internal val DESTINATION_STYLE = TextStyle(color = Color.White, fontSize = 15.sp)
 private val LINE_NAME_STYLE = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.Bold)
 
@@ -103,12 +106,13 @@ private val BORDER_ROOM_BESIDE_NAME = 8.dp
 internal val FULL_SIZE_ROWS = ScalingLazyColumnDefaults.scalingParams(edgeScale = 1f)
 
 /**
- * With a stop's second button in the middle of the screen, the stop's name
- * is at the top, where the round screen is much narrower than the name's
- * row.  The list opens with that button this far below the middle.  The
- * border of a stop with three targets is then in the middle of the screen.
+ * A stop's name, the word under it and three buttons are higher than the
+ * screen.  With three or more targets at the first stop the list opens with
+ * the first button this far above the middle, so that more of the third
+ * button shows.  The stop's name is then as high as the round screen has
+ * room for a name of the row's width.
  */
-private val SECOND_BUTTON_BELOW_THE_MIDDLE = 12.dp
+private val FIRST_BUTTON_ABOVE_THE_MIDDLE = 6.dp
 
 /**
  * The targets of one stop, as the chooser lists them under the stop's
@@ -128,12 +132,12 @@ fun groupedByStop(targets: List<Target>): List<StopGroup> =
 
 /**
  * How far the chooser's list for [targets] is scrolled.  The list opens with
- * the middle target of the first stop in the middle of the screen.  With
- * three or four targets that is the stop's second button, and the list
- * opens [SECOND_BUTTON_BELOW_THE_MIDDLE] further down.  With up to three
- * targets, that stop's name and all its targets are then on the screen.
- * Without a target the list holds the button for a new target alone, in the
- * middle of the screen.
+ * the first button of the first stop in the middle of the screen.  The
+ * stop's name and the word under it are above that button.  With one or two
+ * targets all of that stop is on the screen.  With more, the list opens
+ * [FIRST_BUTTON_ABOVE_THE_MIDDLE] further up, and the third button's
+ * destination shows at the bottom.  Without a target the list holds the
+ * button for a new target alone, in the middle of the screen.
  *
  * A list for other targets opens there again.  A new name of a target alone
  * leaves the list where it is: its rows are the same, and the user sees the
@@ -142,15 +146,16 @@ fun groupedByStop(targets: List<Target>): List<StopGroup> =
 @Composable
 fun rememberChooserList(targets: List<Target>): ScalingLazyListState = key(targets.map { it.copy(destination = "") }) {
     // The list's items: a stop's name, then its targets.  After the last target comes the button for a new one.
-    val opensAt = groupedByStop(targets).firstOrNull()?.let { 1 + (it.targets.size - 1) / 2 } ?: 0
-    val below = if (opensAt == 2) with(LocalDensity.current) { SECOND_BUTTON_BELOW_THE_MIDDLE.roundToPx() } else 0
-    rememberScalingLazyListState(opensAt, -below)
+    val first = groupedByStop(targets).firstOrNull()
+    val above = if (first != null && first.targets.size > 2) with(LocalDensity.current) { FIRST_BUTTON_ABOVE_THE_MIDDLE.roundToPx() } else 0
+    rememberScalingLazyListState(if (first == null) 0 else 1, above)
 }
 
 /**
  * The chooser: each stop's name with the logo of its agency from [logoOf],
- * and under it a button for each of its targets with the destination and
- * the lines.  A border goes around a stop's name and its targets.  The
+ * under it the word "to", and under that a button for each of its targets
+ * with the destination and the lines.  A border goes around a stop's name
+ * and its targets.  The
  * stops are in the order of [targets].  [onChoose] gets the
  * target of the button that the user taps.  A long press on the button of a
  * target that [canEdit] accepts gives the target to [onEdit].  The last
@@ -169,6 +174,8 @@ fun Chooser(
     modifier: Modifier = Modifier,
 ) {
     val groups = groupedByStop(targets)
+    // A stop's buttons name destinations: the stop's name, "to", then the buttons.
+    val to = stringResource(R.string.to_before_destinations)
     ScalingLazyColumn(
         modifier = modifier.fillMaxSize().background(Color.Black).stopBorders(list, rowsOfStops(groups, firstRow = 0)),
         state = list,
@@ -178,7 +185,7 @@ fun Chooser(
         autoCentering = AutoCenteringParams(itemIndex = 0),
     ) {
         for (group in groups) {
-            stopRows(group, logoOf) { target ->
+            stopRows(group, logoOf, wordUnderName = to) { target ->
                 TargetButton(
                     target.destination,
                     target.lines.values,
@@ -193,18 +200,27 @@ fun Chooser(
 
 /**
  * The rows of [group] in a list: the stop's name with the logo of its
- * agency from [logoOf], then [button] for each of its targets.  The rows
- * leave room for the border that [stopBorders] draws around them.
+ * agency from [logoOf], then [button] for each of its targets.  With
+ * [wordUnderName], that word is under the name on a row of its own.  It is
+ * part of the name's row of the list, so a stop has as many rows with it as
+ * without.  The rows leave room for the border that [stopBorders] draws
+ * around them.
  */
-internal fun ScalingLazyListScope.stopRows(group: StopGroup, logoOf: LogoOf, button: @Composable (Target) -> Unit) {
+internal fun ScalingLazyListScope.stopRows(
+    group: StopGroup,
+    logoOf: LogoOf,
+    wordUnderName: String? = null,
+    button: @Composable (Target) -> Unit,
+) {
     item {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = BORDER_ROOM_BESIDE_NAME, top = BORDER_ROOM_ABOVE_NAME, end = BORDER_ROOM_BESIDE_NAME),
-            contentAlignment = Alignment.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             StopHeader(group, logoOf(group.agency))
+            if (wordUnderName != null) BasicText(wordUnderName, style = WORD_UNDER_NAME_STYLE)
         }
     }
     for ((index, target) in group.targets.withIndex()) {

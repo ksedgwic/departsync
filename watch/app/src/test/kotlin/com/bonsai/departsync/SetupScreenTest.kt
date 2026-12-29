@@ -592,6 +592,19 @@ class SetupScreenTest {
     }
 
     @Test
+    fun theOfferHasNoWordBetweenAStopsNameAndItsButtons() {
+        answers += { MALL }
+        showAfter("harbor mall")
+        fixAt(LIBRARY)
+
+        // The chooser writes "to" under a stop's name, because its buttons name destinations.  The offer's
+        // buttons name kinds of transit.  A button is 4 dp under the stop's name, as under any row of the list.
+        assertShown("Library", "bus")
+        compose.onAllNodesWithText("to").assertCountEquals(0)
+        assertEquals(8f, boundsOf("bus").top - boundsOf("Library").bottom, 0.5f)
+    }
+
+    @Test
     fun aBorderGoesAroundEachStopOfTheOffer() {
         answers += { MALL }
         showAfter("harbor mall")
