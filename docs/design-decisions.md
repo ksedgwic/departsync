@@ -307,6 +307,20 @@ section holds the decisions behind them.
 - A walking request to a station gives the walk on the streets only.
   A request for a way by public transit has a step for the station's
   entrance, with the time from the entrance to the platform.
+- A timetable can name a station for a stop, as the stop's parent
+  station.  BART's and Caltrain's timetables name one for each
+  platform that a trip calls at.  The San Francisco Bay Ferry's
+  names one for the three gates of the Ferry Building.  The
+  timetables of AC Transit, Muni, SamTrans and the Golden Gate Ferry
+  name none.  (Timetables fetched on 2026-12-29.)
+- A feed lists a trip's call at its last stop, where the vehicle
+  arrives and takes nobody on.  At a ferry terminal the feed held a
+  line's departures and its arrivals under one stop and one line.
+  (Feeds fetched on 2026-12-29.)
+- The Golden Gate Ferry's feed at 511.org was empty in two samples,
+  on 2026-12-24 and on 2026-12-29.  On the second day its timetable
+  had 60 trips.  SamTrans's feed of 2026-12-29 held 40 of the 99
+  trips that started within the hour.
 
 ### Points
 
@@ -329,7 +343,9 @@ section holds the decisions behind them.
   the requests to the feed provider.
   The times and the lines of the answer come from the feed.  Since
   2026-12-27 the server adds the colour that it keeps for each line;
-  see the point on a line's colour.
+  see the point on a line's colour.  Since 2026-12-29 the call asks
+  the timetable where a trip ends; see the point on a trip's last
+  stop.
 
 - **Decided: the server runs behind the proxy, with HTTPS.**  (Ken,
   2026-12-26)
@@ -431,6 +447,62 @@ section holds the decisions behind them.
   7 minutes longer than the shortest such walk among the ways.
   A target that is saved on the watch keeps its lines until it is
   set up again.
+
+- **Decided: Muni, Caltrain and SamTrans are added with the setup as
+  it is.**  (Ken, 2026-12-29)
+  Ken's leaning: the setup as it is, without a language model, works
+  well and is taken as far as it goes.  The three agencies need no
+  change of the code.  Each is an entry in the server's list of
+  agencies and a logo file.  The ferries come after them.
+  Open under it: the departures where a feed has no live times, as
+  for the Golden Gate Ferry and for part of SamTrans's buses.  The
+  timetable's times would be new in the departures call.
+
+- **Decided: a target holds every platform or gate of its station
+  that serves the destination.**  (Ken, 2026-12-29)
+  Ken: going south from MacArthur, the trains of two platforms serve
+  his ride, and the gates of a ferry terminal are the same case.
+  Before, the setup made a target for each stop that one of Google's
+  rides started at.  A ride from MacArthur to San Francisco then had
+  two targets with one name, each with the trains of one platform.
+  A station is the stops with one parent station in the agency's
+  timetable.  The setup makes one target for a station.  It holds
+  each stop of the station from which a line goes on to the
+  destination, so the platform of the other direction is not in it.
+  The departures call takes several stops, and the dial shows their
+  departures in one list.
+  As built: a target with several stops has the station's name.  It
+  has one entrance and one time to the platform, those of the first
+  of Google's ways.  The departures call keeps each line that is
+  asked for at each stop that is asked for.  In the timetables of
+  BART, Caltrain and the San Francisco Bay Ferry no station's target
+  then lists a departure in another direction (checked on
+  2026-12-29).  A target that is saved on the watch keeps its one
+  stop until it is set up again.
+  Open under it: whether the dial says which platform or gate a
+  departure leaves from.
+
+- **Decided: a trip's call at its last stop is no departure.**  (Ken,
+  2026-12-29)
+  The departures call listed such a call: a boat that arrives at its
+  terminal, a train at the end of its line.  The server leaves the
+  entry out when the agency's timetable says that the trip ends at
+  that stop.
+  As built: the timetable decides, not the feed.  An entry stays when
+  the timetable does not hold its trip.  Some trips call at their
+  last stop earlier too, such as a trip round a loop.  For them the
+  feed's number of the call tells the two calls apart, and an entry
+  without a number stays.
+
+- **Decided: a station's target takes the place of a saved target
+  for one of its platforms.**  (Ken, 2026-12-29)
+  The app's list holds a destination once for a stop.  Two targets of
+  one agency with the same destination name and a stop in common are
+  one entry, and a target that is set up takes the place of a saved
+  one that is the same entry.  Ken: replace for now, until it is
+  known why that is bad.
+  Not chosen: one entry only for targets with the same stops.  The
+  station and its platform would then be two buttons with one name.
 
 - **Decided: the agencies' logos are files on the server.**  (Ken,
   2026-12-28)

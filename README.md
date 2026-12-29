@@ -20,9 +20,10 @@ user does not know.
   the user reaches the stop: `+4:10` leaves 4 minutes 10 seconds
   after that moment, and `−1:30` leaves 1 minute 30 seconds before
   it.
-- The chooser.  A target is one stop and the lines that take the user
-  from it to one destination.  The app selects a target by the
-  watch's position.  With several targets near, the user picks one.
+- The chooser.  A target is one stop, or the platforms or gates of
+  one station, and the lines that take the user from there to one
+  destination.  The app selects a target by the watch's position.
+  With several targets near, the user picks one.
 - The setup of a target.  The user says where to go, and where from
   when that is not the watch's position.  The app offers the stops
   and lines that lead there, and a tap saves one as a target.
@@ -32,8 +33,9 @@ user does not know.
 - [`watch/`](watch/README.md): the watch app, in Kotlin with Jetpack
   Compose.
 - [`server/`](server/README.md): the departsync server, in Rust.  It
-  answers the watch app's requests: the departures at one stop, the
-  walking time to the stop, and the targets for a destination.
+  answers the watch app's requests: the departures at a target's
+  stops, the walking time to the stop, and the targets for a
+  destination.
 - [`docs/`](docs/): the requirements and the design decisions.
 
 The app needs no app on the phone.  The watch reaches the server
@@ -48,16 +50,16 @@ through the phone's connection or through its own.
   front of it that adds HTTPS.
 - A source of the transit agencies' live feeds (GTFS-realtime trip
   updates) and timetables (GTFS).  The server has run with the feeds
-  that 511.org publishes for BART and AC Transit in the San Francisco
-  Bay Area.
+  that 511.org publishes for BART, AC Transit, Muni, Caltrain and
+  SamTrans in the San Francisco Bay Area.
 - A Google Maps Platform key on the server.  The walking time needs
   the Routes API, and the setup of a target needs the Routes API and
   the Places API (New).
 
 ## What the app sends
 
-- A departures request names the agency, the stop and the lines.  It
-  holds no position.
+- A departures request names the agency, the target's stops and the
+  lines.  It holds no position.
 - Each time a dial comes to the screen, the app sends the watch's
   position and the target's entrance to the server for the walking
   route, and the server sends both to Google's Routes API.  After a

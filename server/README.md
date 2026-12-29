@@ -150,7 +150,7 @@ GET /v1/departures?agency=BA&stop=900201,900203&lines=Red-N,Yellow-N
 
 | Parameter | Meaning |
 |---|---|
-| `agency` | The agency's code at the feed source: letters and digits, at most 8.  511.org uses `BA` for BART and `AC` for AC Transit. |
+| `agency` | The agency's code at the feed source: letters and digits, at most 8.  511.org uses `BA` for BART, `AC` for AC Transit, `SF` for Muni, `CT` for Caltrain and `SM` for SamTrans. |
 | `stop` | The stop's `stop_id` in the feed, or the ids of several stops, separated by commas: the stops of a target.  For BART an id names one platform.  For a bus it names the stop on one side of the street.  An id that holds a comma cannot be asked for. |
 | `lines` | Optional.  The lines to keep, as the feed names them in `route_id`, separated by commas.  Without it, or when it is empty, the answer has every line at the stops.  Each line is kept at each asked stop.  A name is escaped like any query value, so it may hold a space or a slash.  A name that holds a comma cannot be asked for. |
 
