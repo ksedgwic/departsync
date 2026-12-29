@@ -1,8 +1,9 @@
 # Design decisions
 
-Three questions about how departsync is built: whether the watch app
-needs a phone app, where the project is developed and tested, and
-how the server part is built.  State of 2026-12-27.
+Four questions about how departsync is built: whether the watch app
+needs a phone app, where the project is developed and tested, how
+the server part is built, and how the dial and the chooser show a
+stop and its departures.  State of 2026-12-29.
 
 - Each point is marked **Decided** or **Open**.  A decided point
   names who decided it and when.  Dates are UTC.
@@ -78,7 +79,8 @@ requirements discussion:
   (Ken, 2026-12-23)
   The decisions about a phone app and about a server waited for it.
   The dial was drawn in mockups on 2026-12-23 and 2026-12-24 and then
-  built; `watch/README.md` describes it.
+  built; `watch/README.md` describes it.  Section 4 has what Ken
+  changed after his first days of use.
 
 - **Decided: no phone app.**  (Ken, 2026-12-24, as a preference.  The
   app was then built without one, and Ken tried and committed each
@@ -397,11 +399,16 @@ section holds the decisions behind them.
   A saved colour is not updated for now.  Ken: removing a target and
   setting it up again gives the new colours, and that is good enough.
 
-- **Open: what Google's terms allow the app and the server to keep.**
-  The server's file keeps the lines' colours from Google's answers.
-  A target keeps a colour for each line, the entrance's position and
-  the seconds to the platform from the routing answer, and the
-  destination's name from the place search.
+- **Decided: the server keeps Google's line colours for now.**  (Ken,
+  2026-12-28)
+  Google's terms were not read for it.  Ken: if keeping the colours
+  turns out to be a problem, it is changed then.
+
+- **Open: what Google's terms allow a target to keep.**
+  A target on the watch keeps a colour for each line, the entrance's
+  position and the seconds to the platform from the routing answer,
+  and the destination's name from the place search.  The terms were
+  not read for it.
 
 - **Decided: the server takes the agencies' timetables through the
   proxy.**  (Ken, 2026-12-27)
@@ -425,6 +432,23 @@ section holds the decisions behind them.
   A target that is saved on the watch keeps its lines until it is
   set up again.
 
+- **Decided: the agencies' logos are files on the server.**  (Ken,
+  2026-12-28)
+  The watch shows a stop with the logo of its agency; see section 4.
+  The server has one file for each agency, named by the agency's
+  code at the feed provider, in a directory that a setting names.
+  The watch asks the server for the logo of a target's agency.  The
+  app holds no logo, so a logo for another agency needs no new
+  version of the app.
+  Not chosen: the icons that Google's routing answers name.  Of the
+  two agencies only BART has one of its own there, at 30 pixels.
+  As built: the logo files are not in this repository.  The watch
+  keeps a logo for a day.  A logo file that the server cannot use
+  stops the server's start.
+  Open under it: the agencies' terms for the use of their logos were
+  not read.  Ken: there may be a trademark question, and he does not
+  expect a problem at the project's present size.
+
 - **Decided: two saved feeds are in the repository as test data.**
   (Ken, 2026-12-25)
   One trip-update feed of BART and one of AC Transit, as 511.org
@@ -440,6 +464,157 @@ section holds the decisions behind them.
   install that does not need the build machine, and an access token
   for each watch.  The README at the top of the repository states
   what the app sends.
+  Named on 2026-12-28: what Google's terms allow a target to keep.
+
+## 4. The dial and the chooser
+
+`watch/README.md` describes the two screens.  This section holds the
+decisions that Ken made on 2026-12-28 and 2026-12-29, after his first
+days of use.
+
+### Facts
+
+- The list of the Wear OS Compose library draws a row smaller and
+  dimmer near the top and the bottom of the screen, each row by
+  itself.
+- The tests draw the screens for a round screen 192 dp across.  Near
+  the top and the bottom such a screen is narrower than a row of the
+  list, and it cuts the row's ends off.
+- The logos of BART and AC Transit are made for a light ground.
+  Parts of them are black or nearly black.
+- Google's routing answers name an icon for a line's agency.  For
+  BART it is a picture of BART's sign, 30 pixels on a side.  For AC
+  Transit it is a picture of a bus that stands for any bus agency.
+  (Answers and icons looked at on 2026-12-28.)
+
+### Points
+
+- **Decided: departures that leave close together share the line.**
+  (Ken, 2026-12-28)
+  Before, each departure was a square on the line, and the squares
+  of departures less than about two minutes apart lay on each other.
+  Ken's picture for it is a Venn diagram.  The part of the line that
+  one departure has alone is in its line's colour.  A part that two
+  share is divided between them by a radius of the dial.  Departures
+  at the same time are in the order of their lines' names and get
+  equal shares.
+  Two drawings were compared: upright squares cut along those
+  borders, and marks that are pieces of the ring.  Ken chose the
+  pieces of the ring.  Every share then has the same form.
+  As built: marks that would overlap, or nearly touch, form a group.
+  The border between two neighbours is in the middle of their
+  overlap.  Each departure keeps at least a third of a mark.  A
+  line's name is written in its share only where it fits.
+  Ken: no limit on the length of a group for now.  Trains that
+  follow each other closely for a long time form one long group.
+
+- **Decided: a group shows one time, that of its earliest
+  departure.**  (Ken, 2026-12-28)
+  The other departures of the group leave soon after it, and the
+  dial has less text.
+  Ken's reasons, from use: he keeps his own mark at the front edge of
+  the train that he wants, which leaves a minute or two to spare.
+  That works also when an earlier train of the group is ahead.  The
+  time at a later train tells him how long he has before he must
+  leave.
+  Not chosen: the time of the first departure of the group that the
+  user can still reach.
+
+- **Decided: a time that would end on the centre text is left out,
+  and the time of the first departure that the user can reach is
+  placed first.**  (Ken, 2026-12-28)
+  A time is written beside its mark, or further along the line, or
+  nearer the centre.  Before, a time that found no free place ended
+  on the centre text.  Now it is not written, and its mark stays.
+  The times are placed one after the other, so the one that is
+  placed first has the most free places.
+  Not chosen: no move toward the centre at all.  With random
+  timetables that left a time out about three to ten times as often
+  (5000 scenes for each of four sets of lines, with text widths
+  wider than the watch's font).
+  Not decided: more distance between a time and the centre text.
+
+- **Decided: a line's name is white on a dark colour.**  (Ken,
+  2026-12-28)
+  A black name was hard to read on a dark colour, such as the purple
+  of AC Transit's 72M.  The rule holds in the dial and in the
+  chooser.
+  As built, the name is white when white has more contrast with the
+  colour than black has, by the relative luminance of WCAG 2.
+
+- **Decided: a stop is shown with the logo of its agency.**  (Ken,
+  2026-12-28)
+  Ken's proposal is a graphic identity for a station or stop: the
+  agency's logo with the stop's name, above the stop's targets in the
+  chooser and in the centre of the dial.  His reasons: in the chooser
+  the stop's name was very small, and nothing showed that the targets
+  under it are of one kind, BART or AC Transit.  The setup's answer
+  shows a stop the same way.
+  The logo is on a white plate, because the logos are made for a
+  light ground.
+  As built: in the dial the logo stands in the place of the word for
+  the kind of transit, and a stop of an agency without a logo keeps
+  the word.  The stop's name in the chooser is white and a size
+  larger than before.  The chooser lists two agencies' stops of one
+  name apart.
+  Open under it: Ken's first point about the dial's centre, the sizes
+  and the line breaks of the stop's name there, was not looked at
+  apart from the logo.
+
+- **Decided: a border goes around a stop and its targets.**  (Ken,
+  2026-12-28)
+  In the chooser and in the setup's answer.  With it the rows of one
+  stop read as one group.  Ken asked for a more pronounced line than
+  the first drawing's.  Of four forms he chose a line 2 dp wide in
+  light grey.
+  Ken: the line has no steps, and its corners may leave the round
+  screen before the rows do, as other things in a list do.
+  As built: the border is one line for each stop, drawn under the
+  rows from the places that the list reports.  Its corners have a
+  radius of 20 dp.
+  Open under it: Android stretches a list's rows a little when the
+  list is pulled past its end.  Whether the border stays behind then
+  was not looked at on a watch.
+
+- **Decided: the rows of a list with stops keep their size, and the
+  round screen cuts them.**  (Ken, 2026-12-29)
+  The list drew a row smaller near the top and the bottom of the
+  screen.  Inside a border of one width, a stop's name and logo then
+  changed their size and their place as the list moved.  Ken, after
+  using it: that is not needed, and a good layout at the full width
+  that the edge of the screen cuts is better.
+  As built: the rows are still dimmed near the edge.  The rule holds
+  in the chooser and in the setup's answer.
+  Open under it: the other lists of the setup and the edit screen
+  still draw their rows smaller near the edge.
+
+- **Decided: a logo is above a stop's name that has no room beside
+  it.**  (Ken, 2026-12-29)
+  AC Transit's logo is wide.  A name beside it went on in a second
+  row, and the logo and the name stood left of the middle.  Now the
+  logo is in the middle on a row of its own, and the name is in the
+  middle under it.  A logo and a name that have room in one row stay
+  in one row, as for BART.
+
+- **Decided: the chooser writes "to" between a stop's name and its
+  targets.**  (Ken, 2026-12-29)
+  The word is on a row of its own.  The list then reads as the stop,
+  "to" and the destinations.  Ken: that is much easier to read.
+  As built: the word is written once for each stop, in grey and
+  smaller than the name.  The setup's answer has no such word,
+  because its buttons show the kind of transit.
+
+- **Decided, as built: how the chooser opens.**  (Committed by Ken,
+  2026-12-29)
+  The chooser opens with the first button of the first stop in the
+  middle of the screen, and the stop's name and "to" above it.  With
+  one or two targets all of that stop is on the screen.
+  A stop's name, "to" and three buttons are about 180 dp high.  A
+  round screen 192 dp across does not show that whole.  With three
+  or more targets at the first stop the list opens 6 dp further up.
+  It shows the name, the first two buttons and the destination of
+  the third.
+  Not chosen: all three buttons whole and the name cut at the top.
 
 ## Sources
 
