@@ -21,11 +21,12 @@ minutes.
   shows the chooser.
 - The chooser lists every target under the name of its stop, and the
   stop of the nearest target comes first.  The logo of the stop's
-  agency stands before the name.  A name that has no room beside the
-  logo goes on in a second row.  Two agencies' stops of one name are
-  listed apart.  A target's button shows the destination and the
-  lines.  A tap on it opens the target's dial.  The last button,
-  `New target`, opens the setup of a target.
+  agency stands before the name.  When the name has no room beside
+  the logo, the logo is in a row of its own and the name is under
+  it, in up to two rows, each in the middle.  Two agencies' stops of
+  one name are listed apart.  A target's button shows the
+  destination and the lines.  A tap on it opens the target's dial.
+  The last button, `New target`, opens the setup of a target.
 - A border goes around a stop's name and its targets.  It is one
   line, as wide as the list.  The rows keep their size at the top
   and the bottom of the screen, where a Wear list otherwise draws a
@@ -231,13 +232,13 @@ the one to the other.
   place that the user named, it names that place first, under `From`,
   and the destination under `To`.  Under each stop's name there is a
   button for each target that leaves from it.  The name has the logo
-  of the stop's agency before it, and a border goes around the name
-  and the stop's buttons, as in the chooser.  The button shows
-  the kind of transit and the lines.  A tap on it saves the target and
-  opens its dial.  That dial stays as one that the user chose in the
-  chooser.  The chooser lists the new target first, until the app
-  comes back to the screen and has a position: then the nearest target
-  is first again.
+  of the stop's agency before it or above it, and a border goes
+  around the name and the stop's buttons, as in the chooser.  The
+  button shows the kind of transit and the lines.  A tap on it saves
+  the target and opens its dial.  That dial stays as one that the
+  user chose in the chooser.  The chooser lists the new target first,
+  until the app comes back to the screen and has a position: then the
+  nearest target is first again.
 - The server's warnings follow the buttons, such as a timetable that
   has ended.  The last button, `Ask again`, goes back to the first
   screen.  The start place is kept there.

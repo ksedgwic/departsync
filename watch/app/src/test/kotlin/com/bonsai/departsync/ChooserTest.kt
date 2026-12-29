@@ -180,25 +180,93 @@ class ChooserTest {
         assertEquals(96f, logo.width, 0.5f)
         assertEquals(9.6f, logo.height, 1f)
         compose.onNodeWithText("19th Street Oakland").assertIsDisplayed()
-        // The name has no room beside this logo in one row.  It goes on in a second row and is whole.
+        // The name has no room beside this logo.  It is under the logo, in one row.
         val name = layoutOf("19th Street Oakland")
-        assertEquals(2, name.lineCount)
+        assertEquals(1, name.lineCount)
         assertFalse(name.isCutOff())
+        assertTrue(logo.bottom < boundsOf("19th Street Oakland").top)
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/chooser-wide-logo.png")
     }
 
     @Test
-    fun aNameInTwoRowsIsBrokenNearItsMiddle() {
+    fun aNameThatHasNoRoomBesideTheLogoIsUnderItAndBothAreInTheMiddle() {
         val bus = SAMPLE_TARGETS.last()
         // 3.7 times as wide as high, as a wide logo of an agency is.
         logos[bus.agency] = plainLogo(148, 40, LOGO_BLUE)
         show(listOf(bus))
 
-        val name = layoutOf("Broadway & 17th St")
+        val logo = compose.onNodeWithContentDescription("bus").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val name = boundsOf("Broadway & 17th St")
+        assertEquals(1, layoutOf("Broadway & 17th St").lineCount)
+        assertFalse(layoutOf("Broadway & 17th St").isCutOff())
+        assertEquals(192f, logo.center.x, 1f)
+        assertEquals(192f, name.center.x, 1f)
+        // The plate goes on for 2 dp under the logo, and the name is 2 dp under the plate.
+        assertEquals(8f, name.top - logo.bottom, 1f)
+        pictureAs("chooser-logo-above-name")
+    }
+
+    @Test
+    fun theLogoIsBeforeTheNameAsLongAsBothHaveRoomInOneRow() {
+        val bus = SAMPLE_TARGETS.last()
+        show(listOf(bus))
+        // A stop's name and logo have a place of 148 dp: 296 pixels.  The plate is
+        // 2 dp wider than the logo on each side, and the name is 5 dp from it.
+        val widest = 296 - layoutOf("Broadway & 17th St").size.width - 8 - 10
+        // This test needs a logo that is not drawn less high: at most 48 dp wide.
+        assertTrue("$widest", widest in 1..96)
+
+        logos[bus.agency] = plainLogo(widest, 24, LOGO_BLUE)
+        var logo = compose.onNodeWithContentDescription("bus").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        var name = boundsOf("Broadway & 17th St")
+        assertTrue(logo.right < name.left)
+        assertEquals(name.center.y, logo.center.y, 1f)
+        // The two take the whole width: the plate starts 22 dp from the screen's left, and the name ends as far from its right.
+        assertEquals(44f, logo.left - 4, 0.5f)
+        assertEquals(340f, name.right, 0.5f)
+
+        // One pixel wider, and the name goes under the logo.
+        logos[bus.agency] = plainLogo(widest + 1, 24, LOGO_BLUE)
+        logo = compose.onNodeWithContentDescription("bus").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        name = boundsOf("Broadway & 17th St")
+        assertTrue(logo.bottom < name.top)
+        assertEquals(192f, logo.center.x, 1f)
+        assertEquals(192f, name.center.x, 1f)
+    }
+
+    @Test
+    fun aLongNameUnderTheLogoHasTwoRowsAndEachIsInTheMiddle() {
+        val bus = SAMPLE_TARGETS.last().copy(stop = listOf("Telegraph Avenue", "& West Grand Avenue"))
+        logos[bus.agency] = plainLogo(148, 40, LOGO_BLUE)
+        show(listOf(bus))
+
+        val text = "Telegraph Avenue & West Grand Avenue"
+        val name = layoutOf(text)
         assertEquals(2, name.lineCount)
         assertFalse(name.isCutOff())
-        // Not "Broadway & 17th" and "St".
-        assertEquals("Broadway", "Broadway & 17th St".substring(0, name.getLineEnd(0, visibleEnd = true)))
+        // The rows are of about the same length: not all but the last word in the first one.
+        assertEquals("Telegraph Avenue &", text.substring(0, name.getLineEnd(0, visibleEnd = true)))
+        val left = boundsOf(text).left
+        for (row in 0..1) {
+            assertEquals("row $row", 192f, left + (name.getLineLeft(row) + name.getLineRight(row)) / 2, 1f)
+        }
+        val logo = compose.onNodeWithContentDescription("bus").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(192f, logo.center.x, 1f)
+        assertTrue(logo.bottom < boundsOf(text).top)
+        pictureAs("chooser-logo-above-long-name")
+    }
+
+    @Test
+    fun aNameInTwoRowsWithoutALogoHasEachRowInTheMiddle() {
+        val text = "Telegraph Avenue & West Grand Avenue"
+        show(listOf(SAMPLE_TARGETS.last().copy(stop = listOf("Telegraph Avenue", "& West Grand Avenue"))))
+
+        val name = layoutOf(text)
+        assertEquals(2, name.lineCount)
+        val left = boundsOf(text).left
+        for (row in 0..1) {
+            assertEquals("row $row", 192f, left + (name.getLineLeft(row) + name.getLineRight(row)) / 2, 1f)
+        }
     }
 
     @Test

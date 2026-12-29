@@ -30,12 +30,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,15 +54,20 @@ import com.bonsai.departsync.dial.textColourOn
 private val BUTTON_GREY = Color(0xFF2B2B2B)
 internal val WORD_GREY = Color(0xFFBDBDBD)
 
-/** A stop's name.  When it takes two rows, the rows are of about the same length. */
-private val STOP_STYLE = TextStyle(color = Color.White, fontSize = 13.sp, lineBreak = LineBreak.Heading)
+/** A stop's name.  When it takes two rows, the rows are of about the same length, and each is in the middle. */
+private val STOP_STYLE =
+    TextStyle(color = Color.White, fontSize = 13.sp, lineBreak = LineBreak.Heading, textAlign = TextAlign.Center)
 private val WORD_STYLE = TextStyle(color = WORD_GREY, fontSize = 14.sp)
 internal val DESTINATION_STYLE = TextStyle(color = Color.White, fontSize = 15.sp)
 private val LINE_NAME_STYLE = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.Bold)
 
-/** A logo beside a stop's name is this high, and it keeps [LOGO_MARGIN] from the edges of its plate. */
+/** A logo at a stop's name is this high, and it keeps [LOGO_MARGIN] from the edges of its plate. */
 private val LOGO_HEIGHT = 12.dp
 private val LOGO_MARGIN = 2.dp
+
+/** Between a logo's plate and the name: with the name beside the logo, and with the name under it. */
+private val LOGO_BEFORE_NAME = 5.dp
+private val LOGO_ABOVE_NAME = 2.dp
 
 /** A logo is at most this wide.  One that is wider at [LOGO_HEIGHT] is drawn less high. */
 private val MAX_LOGO_WIDTH = 48.dp
@@ -256,36 +263,64 @@ internal fun Modifier.stopBorders(list: ScalingLazyListState, stops: List<IntRan
 }
 
 /**
- * What stands above the targets of [group]: the stop's name, and before it
- * [logo], the logo of the stop's agency.  The name stands alone while the
- * app has no logo.  It has up to two rows.
- *
- * The logo is on a white plate, because the agencies' logos are made for a
- * light ground.
+ * What stands above the targets of [group]: the stop's name with [logo], the
+ * logo of the stop's agency.  The logo stands before the name when both
+ * have room in one row.  Otherwise the logo is in a row of its own and the
+ * name is under it, in up to two rows, and each row is in the middle.  The
+ * name stands alone while the app has no logo.
  */
 @Composable
 internal fun StopHeader(group: StopGroup, logo: ImageBitmap?) {
-    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (logo != null) {
-            val aspect = logo.width.toFloat() / logo.height
-            val height = minOf(LOGO_HEIGHT, MAX_LOGO_WIDTH / aspect)
-            Box(
-                modifier = Modifier
-                    .height(LOGO_HEIGHT + LOGO_MARGIN * 2)
-                    .background(Color.White, RoundedCornerShape(3.dp))
-                    .padding(horizontal = LOGO_MARGIN),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    bitmap = logo,
-                    // A screen reader says the kind of transit in place of the logo.
-                    contentDescription = group.targets.first().via,
-                    modifier = Modifier.size(height * aspect, height),
-                )
+    val name = @Composable { BasicText(group.stop, style = STOP_STYLE, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    if (logo == null) {
+        name()
+        return
+    }
+    Layout(
+        content = {
+            // A screen reader says the kind of transit in place of the logo.
+            LogoPlate(logo, says = group.targets.first().via)
+            name()
+        },
+    ) { (plateOfLogo, nameOfStop), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val plate = plateOfLogo.measure(loose)
+        val roomBeside = constraints.maxWidth - plate.width - LOGO_BEFORE_NAME.roundToPx()
+        if (nameOfStop.maxIntrinsicWidth(constraints.maxHeight) <= roomBeside) {
+            val text = nameOfStop.measure(loose.copy(maxWidth = roomBeside))
+            val height = maxOf(plate.height, text.height)
+            layout(constraints.maxWidth - roomBeside + text.width, height) {
+                plate.placeRelative(0, (height - plate.height) / 2)
+                text.placeRelative(constraints.maxWidth - roomBeside, (height - text.height) / 2)
+            }
+        } else {
+            val text = nameOfStop.measure(loose)
+            val width = maxOf(plate.width, text.width)
+            val below = plate.height + LOGO_ABOVE_NAME.roundToPx()
+            layout(width, below + text.height) {
+                plate.placeRelative((width - plate.width) / 2, 0)
+                text.placeRelative((width - text.width) / 2, below)
             }
         }
-        // A name that has no room beside the logo goes on in a second row.
-        BasicText(group.stop, style = STOP_STYLE, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * [logo] on a white plate, because the agencies' logos are made for a light
+ * ground.  A screen reader reads [says] for it.
+ */
+@Composable
+private fun LogoPlate(logo: ImageBitmap, says: String) {
+    val aspect = logo.width.toFloat() / logo.height
+    val height = minOf(LOGO_HEIGHT, MAX_LOGO_WIDTH / aspect)
+    Box(
+        modifier = Modifier
+            .height(LOGO_HEIGHT + LOGO_MARGIN * 2)
+            .background(Color.White, RoundedCornerShape(3.dp))
+            .padding(horizontal = LOGO_MARGIN),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(bitmap = logo, contentDescription = says, modifier = Modifier.size(height * aspect, height))
     }
 }
 
