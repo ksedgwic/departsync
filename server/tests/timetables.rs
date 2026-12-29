@@ -167,6 +167,7 @@ fn feed_with_stops(known: usize, unknown: usize, stops: &[&str]) -> Vec<u8> {
                     stop_time_update: stops
                         .iter()
                         .map(|stop| StopTimeUpdate {
+                            stop_sequence: None,
                             arrival: None,
                             departure: None,
                             stop_id: Some(stop.to_string()),

@@ -8,7 +8,7 @@ use departsync_server::gtfs_rt::{
 use departsync_server::timetable::{Fit, Share, Timetable, TimetableError, metres_between};
 use departsync_server::walk::Place;
 
-use common::{ac_transit, bart};
+use common::{ac_transit, bart, round_trips};
 
 /// The first second of 2027-01-10 in UTC, the last day of the BART
 /// timetable.
@@ -95,6 +95,7 @@ fn feed(trips: &[(&str, &str, &[&str])]) -> FeedMessage {
                     stop_time_update: stops
                         .iter()
                         .map(|stop| StopTimeUpdate {
+                            stop_sequence: None,
                             arrival: None,
                             departure: None,
                             stop_id: Some(stop.to_string()),
@@ -405,6 +406,189 @@ fn the_calls_of_a_trip_are_put_in_the_order_of_their_numbers() {
         boarding_stop(&timetable, "12", broadway_at_3rd, broadway_at_12th).as_deref(),
         Some("59393")
     );
+}
+
+#[test]
+fn the_last_call_of_a_trip_is_at_its_last_stop() {
+    let timetable = read(&bart());
+
+    // The trip `orange-n` ends at Richmond.  A feed's number for the call
+    // makes no difference.
+    assert!(timetable.is_last_call("orange-n", "904601", None));
+    assert!(timetable.is_last_call("orange-n", "904601", Some(4)));
+    assert!(timetable.is_last_call("orange-n", "904601", Some(1)));
+    // Its first call and a call on the way are not the last.
+    assert!(!timetable.is_last_call("orange-n", "900101", None));
+    assert!(!timetable.is_last_call("orange-n", "900301", Some(3)));
+    // The trip `orange-s` starts at Richmond, from the other platform.
+    assert!(!timetable.is_last_call("orange-s", "904602", None));
+    assert!(!timetable.is_last_call("orange-s", "904601", None));
+    // A stop that the trip does not call at, and one that is unknown.
+    assert!(!timetable.is_last_call("orange-n", "903101", None));
+    assert!(!timetable.is_last_call("orange-n", "", None));
+}
+
+#[test]
+fn the_last_call_is_the_one_with_the_largest_number() {
+    let timetable = read(&ac_transit());
+
+    // The file lists the call of trip `12-south` at Broadway & 3rd St
+    // first and the one at Alice St & 2nd St last.  The numbers give the
+    // same end here, so the rows are turned round for a second reading.
+    assert!(timetable.is_last_call("12-south", "50292", None));
+    assert!(!timetable.is_last_call("12-south", "57080", None));
+    let turned = read(&ac_transit().with(
+        "stop_times.txt",
+        "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+         12-south,09:12:00,09:12:00,50292,60\n\
+         12-south,09:08:00,09:08:00,57080,50\n\
+         12-south,09:00:00,09:00:00,53353,10\n",
+    ));
+    assert!(turned.is_last_call("12-south", "50292", None));
+    assert!(!turned.is_last_call("12-south", "53353", None));
+}
+
+#[test]
+fn a_trip_that_the_timetable_does_not_hold_has_no_last_call() {
+    let timetable = read(&bart());
+
+    assert!(!timetable.is_last_call("another-trip", "904601", None));
+    assert!(!timetable.is_last_call("", "904601", None));
+}
+
+#[test]
+fn a_trip_of_one_call_has_no_last_call() {
+    let timetable = read(&bart().with(
+        "stop_times.txt",
+        "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+         orange-n,08:00:00,08:00:00,900101,1\n\
+         orange-n,08:25:00,08:25:00,904601,4\n\
+         red-n,08:35:00,08:35:00,904601,4\n",
+    ));
+
+    assert!(timetable.is_last_call("orange-n", "904601", None));
+    assert!(!timetable.is_last_call("red-n", "904601", None));
+    // The file names the trip `red-s`, and no call of it.
+    assert!(!timetable.is_last_call("red-s", "900102", None));
+}
+
+#[test]
+fn a_trip_with_a_row_that_is_left_out_has_no_last_call() {
+    // The last row of `orange-n` is at a stop without a position, which the
+    // timetable does not hold, and the last row of `red-n` has a number
+    // that cannot be read.  Without those rows each trip would seem to end
+    // at MacArthur.  The trip `yellow-n` has all its rows.
+    let timetable = read(&bart().with(
+        "stop_times.txt",
+        "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+         orange-n,08:00:00,08:00:00,900101,1\n\
+         orange-n,08:05:00,08:05:00,900301,3\n\
+         orange-n,08:25:00,08:25:00,900200,4\n\
+         red-n,08:10:00,08:10:00,900101,1\n\
+         red-n,08:15:00,08:15:00,900301,3\n\
+         red-n,08:35:00,08:35:00,904601,last\n\
+         yellow-n,08:05:00,08:05:00,900103,1\n\
+         yellow-n,08:10:00,08:10:00,900303,3\n",
+    ));
+
+    assert!(!timetable.is_last_call("orange-n", "900301", None));
+    assert!(!timetable.is_last_call("red-n", "900301", None));
+    assert!(!timetable.is_last_call("red-n", "904601", None));
+    assert!(timetable.is_last_call("yellow-n", "900303", None));
+}
+
+#[test]
+fn a_trip_with_two_calls_of_one_number_has_no_last_call() {
+    // Which of the two calls with the number 4 comes last is not known.
+    let timetable = read(&bart().with(
+        "stop_times.txt",
+        "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+         orange-n,08:00:00,08:00:00,900101,1\n\
+         orange-n,08:05:00,08:05:00,900301,4\n\
+         orange-n,08:25:00,08:25:00,904601,4\n",
+    ));
+
+    assert!(!timetable.is_last_call("orange-n", "900301", None));
+    assert!(!timetable.is_last_call("orange-n", "904601", None));
+}
+
+#[test]
+fn a_trip_that_calls_at_its_last_stop_twice_ends_at_the_later_call() {
+    let timetable = read(&round_trips());
+
+    // The feed gives the last call the timetable's number, 8, or its place
+    // in the trip, 4.
+    assert!(timetable.is_last_call("12-north", "50292", Some(8)));
+    assert!(timetable.is_last_call("12-north", "50292", Some(4)));
+    // The first call has the number 2 or the place 1.  Riders get on there.
+    assert!(!timetable.is_last_call("12-north", "50292", Some(2)));
+    assert!(!timetable.is_last_call("12-north", "50292", Some(1)));
+    // A stop on the way.
+    assert!(!timetable.is_last_call("12-north", "52999", Some(6)));
+}
+
+#[test]
+fn of_three_calls_at_the_last_stop_only_the_third_is_the_last() {
+    let timetable = read(&ac_transit().with(
+        "stop_times.txt",
+        "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+         12-north,09:00:00,09:00:00,50292,1\n\
+         12-north,09:03:00,09:03:00,59393,2\n\
+         12-north,09:06:00,09:06:00,50292,3\n\
+         12-north,09:09:00,09:09:00,52999,4\n\
+         12-north,09:12:00,09:12:00,50292,5\n",
+    ));
+
+    assert!(!timetable.is_last_call("12-north", "50292", Some(1)));
+    assert!(!timetable.is_last_call("12-north", "50292", Some(3)));
+    assert!(timetable.is_last_call("12-north", "50292", Some(5)));
+}
+
+#[test]
+fn a_call_at_such_a_stop_without_a_number_is_not_known_to_be_the_last() {
+    let timetable = read(&round_trips());
+
+    assert!(!timetable.is_last_call("12-north", "50292", None));
+}
+
+#[test]
+fn the_place_of_the_earlier_call_counts_when_the_numbers_begin_at_0() {
+    // The trip's first call has the number 0 in the timetable.  A feed that
+    // numbers the calls by their place gives it the number 1.
+    let timetable = read(&ac_transit().with(
+        "stop_times.txt",
+        "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+         12-north,09:00:00,09:00:00,50292,0\n\
+         12-north,09:03:00,09:03:00,59393,1\n\
+         12-north,09:12:00,09:12:00,50292,2\n",
+    ));
+
+    assert!(!timetable.is_last_call("12-north", "50292", Some(0)));
+    assert!(!timetable.is_last_call("12-north", "50292", Some(1)));
+    assert!(timetable.is_last_call("12-north", "50292", Some(2)));
+    assert!(timetable.is_last_call("12-north", "50292", Some(3)));
+}
+
+#[test]
+fn a_number_that_fits_the_earlier_call_as_well_does_not_make_a_call_the_last() {
+    // The trip calls at Broadway & 3rd St with the number 20, as its
+    // second call, and ends there with the number 50, as its fifth call.
+    let timetable = read(&ac_transit().with(
+        "stop_times.txt",
+        "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+         12-north,09:00:00,09:00:00,50292,10\n\
+         12-north,09:03:00,09:03:00,59393,20\n\
+         12-north,09:07:00,09:07:00,52999,30\n\
+         12-north,09:09:00,09:09:00,52894,40\n\
+         12-north,09:12:00,09:12:00,59393,50\n",
+    ));
+
+    assert!(timetable.is_last_call("12-north", "59393", Some(50)));
+    // 5 is the place of the last call.  It is below 20, the timetable's
+    // number of the earlier call, so it could be a number of that call.
+    assert!(!timetable.is_last_call("12-north", "59393", Some(5)));
+    assert!(!timetable.is_last_call("12-north", "59393", Some(20)));
+    assert!(!timetable.is_last_call("12-north", "59393", Some(2)));
 }
 
 #[test]

@@ -183,9 +183,26 @@ Left out of the answer:
 
 - cancelled and deleted trips,
 - stops that a trip skips,
-- entries without a time.
+- entries without a time,
+- a trip's call at its last stop, when the server has the agency's
+  timetable.
 
 A stop that the feed does not know gets an empty list.
+
+A feed has an entry for the stop at which a trip ends.  The vehicle
+arrives there and takes nobody on.  The agency's timetable says where
+a trip ends.  The server has timetables with the settings of the
+setup call, for the agencies in `DEPARTSYNC_AGENCIES`; see
+"Timetables".  For another agency, and for a trip that the timetable
+does not hold, the entry stays in the answer.
+
+Some trips call at their last stop earlier as well, such as a trip
+round a loop, and riders get on at the earlier call.  The feed's
+`stop_sequence` then tells the two calls apart.  A feed numbers the
+calls of a trip as the timetable does or by their place in the trip;
+Muni's feed did both in December 2026.  The entry is left out when
+its number is above both numbers of the earlier call.  Without a
+number it stays in the answer.
 
 The errors of this call have a JSON body with one field, `error`,
 that holds a sentence.
@@ -448,10 +465,11 @@ timetable with a file that unpacks to more than 512 MB.  AC Transit's
 zip file had 8 MB in December 2026.
 
 A timetable must use the ids of the agency's live feed in `stop_id`
-and `route_id`, because the targets hold them.  An agency's own files
-can use other ids than the feed that a third party publishes for the
-agency.  The server cannot repair that; it checks each copy and tells
-what it finds:
+and `route_id`, because the targets hold them, and in `trip_id`,
+because the departures call looks up where a trip ends.  An agency's
+own files can use other ids than the feed that a third party
+publishes for the agency.  The server cannot repair that; it checks
+each copy and tells what it finds:
 
 - The days.  The first and the last day on which the timetable has a
   service come from `calendar.txt` and `calendar_dates.txt`, and from
@@ -571,9 +589,11 @@ agency and whoever runs the server.
 - The answer holds what the feed holds.  The feed may list a trip
   only some time before it starts, so the answer can end before the
   60 minutes do.
-- The filter does not know where a trip ends.  At the last stop of a
-  trip the feed gives an arrival, and the answer lists it as a
-  departure.  This matters when a stop is the end of one trip and the
+- Where a trip ends comes from the agency's timetable.  Without one
+  the answer lists the arrival at a trip's last stop as a departure:
+  on a server without the settings of the setup call, for an agency
+  that is not in `DEPARTSYNC_AGENCIES`, and until the first timetable
+  has come.  This matters when a stop is the end of one trip and the
   start of another and `lines` does not tell them apart.
 - The walk call keeps no copy of an answer.  Two requests for the
   same places make two requests to the Routes API.  The same holds

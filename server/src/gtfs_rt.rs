@@ -54,6 +54,9 @@ pub struct TripDescriptor {
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct StopTimeUpdate {
+    /// The number of the call in its trip.  Not every feed gives one.
+    #[prost(uint32, optional, tag = "1")]
+    pub stop_sequence: Option<u32>,
     #[prost(message, optional, tag = "2")]
     pub arrival: Option<StopTimeEvent>,
     #[prost(message, optional, tag = "3")]

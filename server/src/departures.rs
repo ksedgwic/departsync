@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use crate::colours::{LineColours, shows_on_black};
 use crate::gtfs_rt::{FeedMessage, STOP_SKIPPED, StopTimeUpdate, TRIP_CANCELED, TRIP_DELETED};
+use crate::timetable::Timetable;
 
 /// How far ahead the answer reaches, in seconds.  The watch's dial shows
 /// one hour.
@@ -31,11 +32,17 @@ pub struct Departure {
 /// `lines` limits the answer to those lines; an empty slice keeps every
 /// line.  Cancelled and deleted trips and stops that a trip skips are left
 /// out.
+///
+/// `timetable` is the agency's timetable, when there is one.  A feed also
+/// has an entry for the stop at which a trip ends.  The vehicle arrives
+/// there and takes nobody on, so the entry is left out when the timetable
+/// says that the call is the trip's last.
 pub fn departures_at_stop(
     feed: &FeedMessage,
     stop: &str,
     lines: &[String],
     now: i64,
+    timetable: Option<&Timetable>,
 ) -> Vec<Departure> {
     let mut found = Vec::new();
     for trip_update in feed.entity.iter().filter_map(|e| e.trip_update.as_ref()) {
@@ -52,8 +59,14 @@ pub fn departures_at_stop(
         if !lines.is_empty() && !lines.iter().any(|l| l == line) {
             continue;
         }
+        let trip_id = trip.trip_id.as_deref().unwrap_or_default();
         for update in &trip_update.stop_time_update {
             if update.stop_id.as_deref() != Some(stop) {
+                continue;
+            }
+            if timetable.is_some_and(|timetable| {
+                timetable.is_last_call(trip_id, stop, update.stop_sequence)
+            }) {
                 continue;
             }
             let Some(time) = departure_time(update) else {
@@ -65,7 +78,7 @@ pub fn departures_at_stop(
             found.push(Departure {
                 line: line.to_string(),
                 time,
-                trip: trip.trip_id.clone().unwrap_or_default(),
+                trip: trip_id.to_string(),
                 colour: None,
             });
         }
@@ -113,6 +126,7 @@ mod tests {
 
     fn stop_time(stop: &str, arrival: Option<i64>, departure: Option<i64>) -> StopTimeUpdate {
         StopTimeUpdate {
+            stop_sequence: None,
             arrival: arrival.and_then(event),
             departure: departure.and_then(event),
             stop_id: Some(stop.to_string()),
@@ -158,7 +172,7 @@ mod tests {
                 stop_time("B", None, Some(NOW + 120)),
             ],
         )]);
-        let found = departures_at_stop(&feed, "B", &[], NOW);
+        let found = departures_at_stop(&feed, "B", &[], NOW, None);
         assert_eq!(
             found,
             vec![Departure {
@@ -185,7 +199,7 @@ mod tests {
         colours.set("BA", "72", "#249870");
         colours.set("AC", "651", "#3f0000");
 
-        let mut found = departures_at_stop(&feed, "A", &[], NOW);
+        let mut found = departures_at_stop(&feed, "A", &[], NOW, None);
         set_colours(&mut found, "AC", &colours);
         let colours_found: Vec<Option<&str>> = found.iter().map(|d| d.colour.as_deref()).collect();
         assert_eq!(
@@ -201,9 +215,9 @@ mod tests {
             trip("t2", "72", vec![stop_time("A", None, Some(NOW + 120))]),
             trip("t3", "72M", vec![stop_time("A", None, Some(NOW + 180))]),
         ]);
-        let found = departures_at_stop(&feed, "A", &lines(&["12", "72M"]), NOW);
+        let found = departures_at_stop(&feed, "A", &lines(&["12", "72M"]), NOW, None);
         assert_eq!(times(&found), vec![NOW + 60, NOW + 180]);
-        let all = departures_at_stop(&feed, "A", &[], NOW);
+        let all = departures_at_stop(&feed, "A", &[], NOW, None);
         assert_eq!(all.len(), 3);
     }
 
@@ -214,7 +228,7 @@ mod tests {
             "72M",
             vec![stop_time("A", None, Some(NOW))],
         )]);
-        assert!(departures_at_stop(&feed, "A", &lines(&["72"]), NOW).is_empty());
+        assert!(departures_at_stop(&feed, "A", &lines(&["72"]), NOW, None).is_empty());
     }
 
     #[test]
@@ -223,7 +237,7 @@ mod tests {
             trip("late", "12", vec![stop_time("A", None, Some(NOW + 900))]),
             trip("early", "12", vec![stop_time("A", None, Some(NOW + 30))]),
         ]);
-        let found = departures_at_stop(&feed, "A", &[], NOW);
+        let found = departures_at_stop(&feed, "A", &[], NOW, None);
         assert_eq!(times(&found), vec![NOW + 30, NOW + 900]);
     }
 
@@ -237,14 +251,14 @@ mod tests {
                 vec![stop_time("A", Some(NOW + 100), Some(NOW + 130))],
             ),
         ]);
-        let found = departures_at_stop(&feed, "A", &[], NOW);
+        let found = departures_at_stop(&feed, "A", &[], NOW, None);
         assert_eq!(times(&found), vec![NOW + 50, NOW + 130]);
     }
 
     #[test]
     fn leaves_out_a_stop_without_a_time() {
         let feed = feed(vec![trip("t1", "12", vec![stop_time("A", None, None)])]);
-        assert!(departures_at_stop(&feed, "A", &[], NOW).is_empty());
+        assert!(departures_at_stop(&feed, "A", &[], NOW, None).is_empty());
     }
 
     #[test]
@@ -260,7 +274,7 @@ mod tests {
                 .unwrap()
                 .schedule_relationship = Some(relationship);
             let feed = feed(vec![removed]);
-            assert!(departures_at_stop(&feed, "A", &[], NOW).is_empty());
+            assert!(departures_at_stop(&feed, "A", &[], NOW, None).is_empty());
         }
     }
 
@@ -278,7 +292,7 @@ mod tests {
                 .unwrap()
                 .schedule_relationship = Some(relationship);
             let feed = feed(vec![running]);
-            assert_eq!(departures_at_stop(&feed, "A", &[], NOW).len(), 1);
+            assert_eq!(departures_at_stop(&feed, "A", &[], NOW, None).len(), 1);
         }
     }
 
@@ -287,7 +301,7 @@ mod tests {
         let mut skipped = stop_time("A", None, Some(NOW + 60));
         skipped.schedule_relationship = Some(STOP_SKIPPED);
         let feed = feed(vec![trip("t1", "12", vec![skipped])]);
-        assert!(departures_at_stop(&feed, "A", &[], NOW).is_empty());
+        assert!(departures_at_stop(&feed, "A", &[], NOW, None).is_empty());
     }
 
     #[test]
@@ -306,7 +320,7 @@ mod tests {
                 vec![stop_time("A", None, Some(NOW + HORIZON_SECS + 1))],
             ),
         ]);
-        let found = departures_at_stop(&feed, "A", &[], NOW);
+        let found = departures_at_stop(&feed, "A", &[], NOW, None);
         assert_eq!(times(&found), vec![NOW, NOW + HORIZON_SECS]);
     }
 
@@ -322,7 +336,7 @@ mod tests {
             .unwrap()
             .route_id = None;
         let feed = feed(vec![entity]);
-        assert!(departures_at_stop(&feed, "A", &lines(&["12"]), NOW).is_empty());
-        assert_eq!(departures_at_stop(&feed, "A", &[], NOW).len(), 1);
+        assert!(departures_at_stop(&feed, "A", &lines(&["12"]), NOW, None).is_empty());
+        assert_eq!(departures_at_stop(&feed, "A", &[], NOW, None).len(), 1);
     }
 }

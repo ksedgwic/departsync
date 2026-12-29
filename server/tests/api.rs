@@ -1,6 +1,8 @@
 //! The departures call over HTTP, with a local server in place of the feed
 //! source.
 
+mod common;
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -17,6 +19,7 @@ use departsync_server::gtfs_rt::{
 };
 use departsync_server::logos::Logos;
 use departsync_server::places::PlaceSource;
+use departsync_server::timetable::Timetable;
 use departsync_server::timetables::Timetables;
 use departsync_server::transit::TransitSource;
 use prost::Message;
@@ -58,6 +61,7 @@ fn feed_with_spaces_and_slashes() -> Vec<u8> {
                 route_id: Some(line.to_string()),
             }),
             stop_time_update: vec![StopTimeUpdate {
+                stop_sequence: None,
                 arrival: None,
                 departure: Some(StopTimeEvent {
                     time: Some(BART_FEED_TIME + seconds),
@@ -80,14 +84,56 @@ fn feed_with_spaces_and_slashes() -> Vec<u8> {
     .encode_to_vec()
 }
 
+/// A feed with the three trips of `common::round_trips`.  Each calls at
+/// stop 50292 first and last.  The feed gives the calls of `12-north` the
+/// numbers of the timetable and those of `72-north` their places in the
+/// trip, and it gives the calls of `12-south` no numbers.
+fn feed_with_round_trips() -> Vec<u8> {
+    let trip = |trip: &str, line: &str, minutes: i64, numbers: [Option<u32>; 4]| FeedEntity {
+        trip_update: Some(TripUpdate {
+            trip: Some(TripDescriptor {
+                trip_id: Some(trip.to_string()),
+                schedule_relationship: None,
+                route_id: Some(line.to_string()),
+            }),
+            stop_time_update: ["50292", "59393", "52999", "50292"]
+                .iter()
+                .zip(numbers)
+                .zip([0, 3, 7, 12])
+                .map(|((stop, number), later)| StopTimeUpdate {
+                    stop_sequence: number,
+                    arrival: Some(StopTimeEvent {
+                        time: Some(BART_FEED_TIME + (minutes + later) * 60),
+                    }),
+                    departure: None,
+                    stop_id: Some(stop.to_string()),
+                    schedule_relationship: None,
+                })
+                .collect(),
+        }),
+    };
+    FeedMessage {
+        header: Some(FeedHeader {
+            timestamp: Some(BART_FEED_TIME as u64),
+        }),
+        entity: vec![
+            trip("12-north", "12", 1, [Some(2), Some(4), Some(6), Some(8)]),
+            trip("12-south", "12", 21, [None; 4]),
+            trip("72-north", "72", 41, [Some(1), Some(2), Some(3), Some(4)]),
+        ],
+    }
+    .encode_to_vec()
+}
+
 /// Stands in for the feed source.  `BA` has the saved BART feed, `ODD` has
-/// the feed with spaces and slashes in its line names, `BAD` has a body
-/// that is not a feed, `EMPTY` has an empty body, and any other agency gets
-/// an error status.
+/// the feed with spaces and slashes in its line names, `ROUND` has the feed
+/// with round trips, `BAD` has a body that is not a feed, `EMPTY` has an
+/// empty body, and any other agency gets an error status.
 async fn feed_source(Query(params): Query<HashMap<String, String>>) -> (StatusCode, Vec<u8>) {
     match params.get("agency").map(String::as_str) {
         Some("BA") => (StatusCode::OK, saved_feed("bart.pb")),
         Some("ODD") => (StatusCode::OK, feed_with_spaces_and_slashes()),
+        Some("ROUND") => (StatusCode::OK, feed_with_round_trips()),
         Some("BAD") => (StatusCode::OK, b"not a feed".to_vec()),
         Some("EMPTY") => (StatusCode::OK, Vec::new()),
         _ => (StatusCode::INTERNAL_SERVER_ERROR, Vec::new()),
@@ -113,11 +159,18 @@ async fn start_with_feed_url(feed_url: String) -> SocketAddr {
 }
 
 /// Starts the feed source and a server that is set up for the setup call.
-/// Returns the server's address and its store of line colours.  Its place
-/// search, its routing service and its timetables are not asked by the
-/// departures call.
+/// Returns the server's address and its store of line colours.
 async fn start_with_store() -> (SocketAddr, Arc<ColourStore>) {
+    let (server, store, _) = start_with_setup().await;
+    (server, store)
+}
+
+/// The same, and returns the server's timetables as well.  They are empty.
+/// The server's place search and its routing service are not asked by the
+/// departures call.
+async fn start_with_setup() -> (SocketAddr, Arc<ColourStore>, Arc<Timetables>) {
     let store = Arc::new(ColourStore::in_memory());
+    let timetables = Arc::new(Timetables::from_setting("BA=BART,AC").unwrap());
     let source = serve(Router::new().route("/feed", get(feed_source))).await;
     let unused = unused_address().await;
     let key = "test-key".to_string();
@@ -127,14 +180,14 @@ async fn start_with_store() -> (SocketAddr, Arc<ColourStore>) {
         setup: Some(Setup {
             places: PlaceSource::new(format!("http://{unused}/places"), key.clone()).unwrap(),
             transit: TransitSource::new(format!("http://{unused}/routes"), key).unwrap(),
-            timetables: Arc::new(Timetables::new(Vec::new())),
+            timetables: timetables.clone(),
             colours: store.clone(),
         }),
         logos: Logos::default(),
         access: None,
         clock: bart_feed_time,
     };
-    (serve(router(state)).await, store)
+    (serve(router(state)).await, store, timetables)
 }
 
 /// Gives the store the colours of one answer of the routing service, each
@@ -249,6 +302,78 @@ async fn a_departure_has_the_colour_that_the_server_holds_for_its_line() {
 }
 
 /// The platform has three Red-N and three Orange-N trains in the hour.
+/// The saved feed lists four trains at Pittsburg / Bay Point, platform
+/// 903801, and two of them end there.
+#[tokio::test]
+async fn a_train_that_ends_at_the_stop_is_left_out_when_the_server_has_the_timetable() {
+    let (server, _, timetables) = start_with_setup().await;
+    let trips = || async {
+        let (status, body) = get_json(server, "/v1/departures?agency=BA&stop=903801").await;
+        assert_eq!(status, StatusCode::OK);
+        let departures = body["departures"].as_array().unwrap().clone();
+        let trip = |departure: &Value| departure["trip"].as_str().unwrap().to_string();
+        departures.iter().map(trip).collect::<Vec<String>>()
+    };
+    let timetable = || Timetable::from_zip(&common::bart_at_pittsburg().zip()).unwrap();
+
+    // The server has no timetable yet.
+    assert_eq!(trips().await, ["1965317", "1965252", "1965319", "1965254"]);
+    // The timetable of another agency is not asked.
+    timetables.put("AC", timetable(), BART_FEED_TIME);
+    assert_eq!(trips().await, ["1965317", "1965252", "1965319", "1965254"]);
+    timetables.put("BA", timetable(), BART_FEED_TIME);
+    assert_eq!(trips().await, ["1965252", "1965254"]);
+}
+
+/// A trip that ends at the stop where it starts has two entries for the
+/// stop.  The numbers of the calls tell which one is the end.
+#[tokio::test]
+async fn a_round_trip_keeps_its_first_call_and_loses_its_last_by_the_number() {
+    let (server, _, timetables) = start_with_setup().await;
+    let calls = || async {
+        let (status, body) = get_json(server, "/v1/departures?agency=ROUND&stop=50292").await;
+        assert_eq!(status, StatusCode::OK);
+        let departures = body["departures"].as_array().unwrap().clone();
+        let call = |departure: &Value| {
+            let minutes = (departure["time"].as_i64().unwrap() - BART_FEED_TIME) / 60;
+            (departure["trip"].as_str().unwrap().to_string(), minutes)
+        };
+        departures.iter().map(call).collect::<Vec<(String, i64)>>()
+    };
+    let call = |trip: &str, minutes: i64| (trip.to_string(), minutes);
+
+    assert_eq!(
+        calls().await,
+        [
+            call("12-north", 1),
+            call("12-north", 13),
+            call("12-south", 21),
+            call("12-south", 33),
+            call("72-north", 41),
+            call("72-north", 53),
+        ]
+    );
+    let timetable = Timetable::from_zip(&common::round_trips().zip()).unwrap();
+    timetables.put("ROUND", timetable, BART_FEED_TIME);
+    // The last call of `12-south` has no number, so it stays.
+    assert_eq!(
+        calls().await,
+        [
+            call("12-north", 1),
+            call("12-south", 21),
+            call("12-south", 33),
+            call("72-north", 41),
+        ]
+    );
+}
+
+/// A server that is not set up for the setup call has no timetables.
+#[tokio::test]
+async fn a_train_that_ends_at_the_stop_is_listed_by_a_server_without_timetables() {
+    let server = start().await;
+    assert_eq!(departure_count(server, "agency=BA&stop=903801").await, 4);
+}
+
 #[tokio::test]
 async fn the_lines_parameter_limits_the_answer() {
     let server = start().await;

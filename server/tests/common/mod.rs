@@ -1,10 +1,15 @@
-//! Two small timetables for the tests, built as GTFS zip files.
+//! Small timetables for the tests, built as GTFS zip files.
 //!
-//! The rows are taken from the timetables that BART and AC Transit publish:
-//! a few stops in the centre of Oakland with their ids, names and
-//! positions, and the lines that call at them in the order of their calls.
-//! Each line has one trip for each direction, with a trip id that is made up
-//! here.  The stops between the chosen ones are left out.
+//! The rows are taken from the timetables that BART and AC Transit publish.
+//! `bart` and `ac_transit` hold a few stops in the centre of Oakland with
+//! their ids, names and positions, and the lines that call at them in the
+//! order of their calls.  Each line has one trip for each direction, with a
+//! trip id that is made up here.  The stops between the chosen ones are
+//! left out.
+//!
+//! `bart_at_pittsburg` and `ac_transit_at_11th_and_clay` hold trips of the
+//! saved feeds in `tests/data`, with the trip ids of those feeds.
+//! `round_trips` is made up.
 
 // Each test file uses a part of this module.
 #![allow(dead_code)]
@@ -244,4 +249,131 @@ pub fn ac_transit() -> Files {
                 .to_string(),
         ),
     ])
+}
+
+/// A part of BART's timetable of December 2026: the four trips of the line
+/// Yellow-N that the saved feed lists at Pittsburg / Bay Point, platform
+/// 903801, in the hour after its time, each from North Concord on.  Two of
+/// them end at Pittsburg / Bay Point and two go on to Antioch.
+pub fn bart_at_pittsburg() -> Files {
+    bart()
+        .with(
+            "stops.txt",
+            "stop_id,stop_name,stop_lat,stop_lon\n\
+             903701,North Concord / Martinez,38.003369,-122.02449\n\
+             903801,Pittsburg / Bay Point,38.018881,-121.944249\n\
+             908201,Pittsburg Center,38.016805,-121.889039\n\
+             908302,Antioch,37.995415,-121.780353\n",
+        )
+        .with(
+            "trips.txt",
+            "route_id,service_id,trip_id\n\
+             Yellow-N,weekday,1965317\n\
+             Yellow-N,weekday,1965252\n\
+             Yellow-N,weekday,1965319\n\
+             Yellow-N,weekday,1965254\n",
+        )
+        .with(
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+             1965317,9:58:00,9:59:00,903701,24\n\
+             1965317,10:05:00,10:05:00,903801,25\n\
+             1965252,10:07:00,10:07:00,903701,24\n\
+             1965252,10:13:00,10:14:00,903801,25\n\
+             1965252,10:25:00,10:25:00,908201,26\n\
+             1965252,10:32:00,10:33:00,908302,27\n\
+             1965319,10:38:00,10:39:00,903701,24\n\
+             1965319,10:45:00,10:45:00,903801,25\n\
+             1965254,10:47:00,10:47:00,903701,24\n\
+             1965254,10:53:00,10:54:00,903801,25\n\
+             1965254,11:05:00,11:05:00,908201,26\n\
+             1965254,11:12:00,11:13:00,908302,27\n",
+        )
+}
+
+/// A part of AC Transit's timetable of December 2026: the twelve trips of
+/// line 40 that the saved feed lists at 11th St & Clay St, stop 51828, in
+/// the hour after its time.  Six of them end at the stop and six start
+/// from it.  Each trip has two of its rows here.
+pub fn ac_transit_at_11th_and_clay() -> Files {
+    ac_transit()
+        .with(
+            "stops.txt",
+            "stop_id,stop_name,stop_lat,stop_lon\n\
+             51528,12th & Clay St,37.804172,-122.274889\n\
+             51828,11th St & Clay St,37.803309,-122.275305\n\
+             52728,11th St & Broadway,37.802032,-122.272189\n",
+        )
+        .with(
+            "routes.txt",
+            "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n\
+             40,AC,40,Foothill - Bancroft - Bay Fair,3,A30D11\n",
+        )
+        .with(
+            "trips.txt",
+            "route_id,service_id,trip_id,direction_id\n\
+             40,weekday,12095020,0\n\
+             40,weekday,3352020,1\n\
+             40,weekday,3452020,0\n\
+             40,weekday,12761020,1\n\
+             40,weekday,13552020,1\n\
+             40,weekday,5997020,0\n\
+             40,weekday,14104020,0\n\
+             40,weekday,4850020,1\n\
+             40,weekday,7870020,1\n\
+             40,weekday,8724020,0\n\
+             40,weekday,6999020,1\n\
+             40,weekday,4955020,0\n",
+        )
+        .with(
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type\n\
+             12095020,10:05:00,10:05:00,51828,1,0,0\n\
+             12095020,10:05:50,10:05:50,52728,2,0,0\n\
+             3352020,10:04:41,10:04:41,51528,35,0,0\n\
+             3352020,10:06:00,10:06:00,51828,36,1,0\n\
+             3452020,10:15:00,10:15:00,51828,1,0,0\n\
+             3452020,10:15:45,10:15:45,52728,2,0,0\n\
+             12761020,10:15:40,10:15:40,51528,68,0,0\n\
+             12761020,10:17:00,10:17:00,51828,69,1,0\n\
+             13552020,10:24:41,10:24:41,51528,35,0,0\n\
+             13552020,10:26:00,10:26:00,51828,36,1,0\n\
+             5997020,10:25:00,10:25:00,51828,1,0,0\n\
+             5997020,10:25:50,10:25:50,52728,2,0,0\n\
+             14104020,10:35:00,10:35:00,51828,1,0,0\n\
+             14104020,10:35:45,10:35:45,52728,2,0,0\n\
+             4850020,10:35:40,10:35:40,51528,68,0,0\n\
+             4850020,10:37:00,10:37:00,51828,69,1,0\n\
+             7870020,10:44:41,10:44:41,51528,35,0,0\n\
+             7870020,10:46:00,10:46:00,51828,36,1,0\n\
+             8724020,10:45:00,10:45:00,51828,1,0,0\n\
+             8724020,10:45:50,10:45:50,52728,2,0,0\n\
+             6999020,10:55:40,10:55:40,51528,68,0,0\n\
+             6999020,10:57:00,10:57:00,51828,69,1,0\n\
+             4955020,10:55:00,10:55:00,51828,1,0,0\n\
+             4955020,10:55:45,10:55:45,52728,2,0,0\n",
+        )
+}
+
+/// The stops and lines of `ac_transit` with three trips that are made up.
+/// Each ends at Alice St & 2nd St, stop 50292, where it starts.  The
+/// numbers of the calls begin at 2 and leave gaps, as Muni's timetable has
+/// them.
+pub fn round_trips() -> Files {
+    ac_transit().with(
+        "stop_times.txt",
+        "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+         12-north,09:00:00,09:00:00,50292,2\n\
+         12-north,09:03:00,09:03:00,59393,4\n\
+         12-north,09:07:00,09:07:00,52999,6\n\
+         12-north,09:12:00,09:12:00,50292,8\n\
+         12-south,09:20:00,09:20:00,50292,2\n\
+         12-south,09:23:00,09:23:00,59393,4\n\
+         12-south,09:27:00,09:27:00,52999,6\n\
+         12-south,09:32:00,09:32:00,50292,8\n\
+         72-north,09:40:00,09:40:00,50292,2\n\
+         72-north,09:43:00,09:43:00,59393,4\n\
+         72-north,09:47:00,09:47:00,52999,6\n\
+         72-north,09:52:00,09:52:00,50292,8\n",
+    )
 }

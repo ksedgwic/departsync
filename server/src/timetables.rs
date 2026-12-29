@@ -273,6 +273,11 @@ impl Timetables {
         );
     }
 
+    /// The timetable of `agency`, when the server has one.
+    pub fn of(&self, agency: &str) -> Option<Arc<Timetable>> {
+        self.copies.read().unwrap().get(agency)?.timetable.clone()
+    }
+
     /// The agencies that have a timetable, in the order of the setting.
     pub fn covered(&self) -> Vec<CoveredAgency> {
         let copies = self.copies.read().unwrap();

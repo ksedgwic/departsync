@@ -59,6 +59,44 @@ struct Call {
     alight: bool,
 }
 
+/// Where a trip ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TripEnd {
+    /// The last stop, as an index of the timetable's stops.
+    stop: u32,
+    /// For a trip that calls at its last stop earlier as well, such as one
+    /// that goes round a loop: the larger of that earlier call's
+    /// `stop_sequence` and its place in the trip, counted from 1.
+    earlier_call: Option<u32>,
+}
+
+/// Where a trip with these calls ends.  The calls are in the order of the
+/// trip, each with its `stop_sequence`.  `None` for a trip of one call,
+/// which takes nobody anywhere, and for a trip in which two calls have the
+/// same number.
+fn trip_end(calls: &[(u32, Call)]) -> Option<TripEnd> {
+    let (&(_, last), before) = calls.split_last()?;
+    if before.is_empty() {
+        return None;
+    }
+    // Two calls with one number have no order.
+    if calls.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return None;
+    }
+    // The numbers grow along the trip, so the latest earlier call at the
+    // stop has the largest.
+    let earlier_call = before
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, (_, call))| call.stop == last.stop)
+        .map(|(place, &(sequence, _))| sequence.max(place as u32 + 1));
+    Some(TripEnd {
+        stop: last.stop,
+        earlier_call,
+    })
+}
+
 /// A day of the calendar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Date {
@@ -162,7 +200,9 @@ pub struct Timetable {
     lines: Vec<Line>,
     stop_ids: HashSet<String>,
     line_ids: HashSet<String>,
-    trip_ids: HashSet<String>,
+    /// Each trip's id, with where the trip ends.  `None` for a trip whose
+    /// end the files do not tell.
+    trips: HashMap<String, Option<TripEnd>>,
     first_day: Option<Date>,
     last_day: Option<Date>,
 }
@@ -397,6 +437,9 @@ impl Timetable {
             },
         )?;
         let mut calls: Vec<Vec<(u32, Call)>> = vec![Vec::new(); trip_lines.len()];
+        // The trips of which a row is not taken.  Where such a trip ends is
+        // not known.
+        let mut in_part = vec![false; trip_lines.len()];
         read_required_table(
             archive,
             limit,
@@ -412,10 +455,11 @@ impl Timetable {
                 let Some(&trip) = trip_index.get(row.get(0).as_ref()) else {
                     return;
                 };
-                let Some(&stop) = stop_index.get(row.get(1).as_ref()) else {
-                    return;
-                };
-                let Ok(sequence) = row.get(2).parse::<u32>() else {
+                let (Some(&stop), Ok(sequence)) = (
+                    stop_index.get(row.get(1).as_ref()),
+                    row.get(2).parse::<u32>(),
+                ) else {
+                    in_part[trip] = true;
                     return;
                 };
                 // 1 says that riders cannot get on, or off.  The other
@@ -430,11 +474,15 @@ impl Timetable {
             },
         )?;
         let mut patterns: Vec<HashSet<Vec<Call>>> = vec![HashSet::new(); lines.len()];
+        let mut ends: Vec<Option<TripEnd>> = vec![None; trip_lines.len()];
         for (trip, mut calls) in calls.into_iter().enumerate() {
             if calls.is_empty() {
                 continue;
             }
             calls.sort_unstable();
+            if !in_part[trip] {
+                ends[trip] = trip_end(&calls);
+            }
             patterns[trip_lines[trip]].insert(calls.into_iter().map(|(_, call)| call).collect());
         }
         for (line, patterns) in lines.iter_mut().zip(patterns) {
@@ -497,7 +545,10 @@ impl Timetable {
             agencies,
             stop_ids: stop_index.into_keys().collect(),
             line_ids: line_index.into_keys().collect(),
-            trip_ids: trip_index.into_keys().collect(),
+            trips: trip_index
+                .into_iter()
+                .map(|(id, trip)| (id, ends[trip]))
+                .collect(),
             stops,
             lines,
             first_day: days.iter().min().copied(),
@@ -621,6 +672,33 @@ impl Timetable {
             .collect()
     }
 
+    /// Whether a call of the trip `trip_id` at the stop `stop_id` is the
+    /// trip's last call.  A vehicle arrives there and takes nobody on.
+    ///
+    /// `sequence` is the number that a live feed gives the call, when it
+    /// gives one.  It counts only for a trip that calls at its last stop
+    /// earlier as well.  A feed numbers a trip's calls as the timetable
+    /// does or by their place in the trip; Muni's feed of December 2026
+    /// did both.  So such a call is the last one when its number is above
+    /// both numbers of the earlier call, and without a number it is not
+    /// known to be the last.
+    ///
+    /// `false` for a trip that the timetable does not hold, and for one of
+    /// which it holds only a part of the calls.
+    pub fn is_last_call(&self, trip_id: &str, stop_id: &str, sequence: Option<u32>) -> bool {
+        let Some(Some(end)) = self.trips.get(trip_id) else {
+            return false;
+        };
+        if self.stops[end.stop as usize].id != stop_id {
+            return false;
+        }
+        match (end.earlier_call, sequence) {
+            (None, _) => true,
+            (Some(earlier), Some(sequence)) => sequence > earlier,
+            (Some(_), None) => false,
+        }
+    }
+
     /// Counts the stops, lines and trips that `feed` names, and how many
     /// of each the timetable holds.
     pub fn fit(&self, feed: &FeedMessage) -> Fit {
@@ -643,7 +721,7 @@ impl Timetable {
         Fit {
             stops: share(&stops, &|id| self.stop_ids.contains(id)),
             lines: share(&lines, &|id| self.line_ids.contains(id)),
-            trips: share(&trips, &|id| self.trip_ids.contains(id)),
+            trips: share(&trips, &|id| self.trips.contains_key(id)),
         }
     }
 }

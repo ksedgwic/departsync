@@ -296,7 +296,13 @@ async fn departures(
         ApiError::FeedUnavailable
     })?;
     let server_time = (state.clock)();
-    let mut departures = departures_at_stop(&feed, &stop, &lines, server_time);
+    // The agency's timetable says where a trip ends.
+    let timetable = state
+        .setup
+        .as_ref()
+        .and_then(|setup| setup.timetables.of(&agency));
+    let mut departures =
+        departures_at_stop(&feed, &stop, &lines, server_time, timetable.as_deref());
     // The colours come from the answers to the setup call.
     if let Some(setup) = &state.setup {
         set_colours(&mut departures, &agency, &setup.colours.known());
