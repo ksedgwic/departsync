@@ -14,6 +14,10 @@
 //! `bay_ferry` holds the gates of the Ferry Building in San Francisco and
 //! three lines of the San Francisco Bay Ferry, with trip ids that are made
 //! up here.
+//!
+//! `transit_center` and `serramonte` hold the bays of two bus terminals as
+//! AC Transit and SamTrans list them, each with the lines that leave from
+//! it.  The trips are made up: each goes to one or two stops.
 
 // Each test file uses a part of this module.
 #![allow(dead_code)]
@@ -438,5 +442,132 @@ pub fn bay_ferry() -> Files {
              rch-from-f,10:10:00,10:10:00,7211,2\n\
              vjo-from-e,7:00:00,7:00:00,72011,1\n\
              vjo-from-e,8:00:00,8:00:00,7212,2\n",
+        )
+}
+
+/// A part of AC Transit's timetable of December 2026: its stops in the
+/// Salesforce Transit Center in San Francisco.  The file names no station
+/// for them.
+///
+/// Line NL leaves from Bay 30, line NX from Bay 20, line E from Bay 33,
+/// and line FS from a stop that has the name of the terminal alone.  The
+/// buses of line NX from Oakland end at another stop of that name, where
+/// nobody gets on, and those of line NL at Bay 30.  The trips here are
+/// made up.  Lines NL and NX both call at Grand Av & Webster St in
+/// Oakland, and lines E and FS go to Alice St & 2nd St.  On its way from
+/// San Francisco line NL sets riders down at Broadway & 20th St, where
+/// nobody gets on.
+pub fn transit_center() -> Files {
+    ac_transit()
+        .with(
+            "stops.txt",
+            "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n\
+             50019,Salesforce Transit Center,37.789252,-122.396897,,\n\
+             50010,Salesforce Transit Center,37.788419,-122.397609,,\n\
+             50020,Salesforce Transit Center Bay 20,37.789012,-122.396855,,\n\
+             50030,Salesforce Transit Center Bay 30,37.7898,-122.395854,,\n\
+             50033,Salesforce Transit Center Bay 33,37.790237,-122.395619,,\n\
+             57111,Broadway & Thomas L Berkley Way (20th St),37.809324,-122.267939,,\n\
+             52899,Grand Av & Webster St,37.811111,-122.265079,,\n\
+             50292,Alice St & 2nd St,37.79442,-122.271546,,\n",
+        )
+        .with(
+            "routes.txt",
+            "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n\
+             E,AC,E,Tunnel Rd. - Claremont Transbay,3,BC8E2D\n\
+             FS,AC,FS,Shattuck - University Transbay,3,BC8E2D\n\
+             NL,AC,NL,MacArthur Transbay Limited,3,2B589C\n\
+             NX,AC,NX,Grand Lake - Laurel  Transbay,3,BC8E2D\n",
+        )
+        .with(
+            "trips.txt",
+            "route_id,service_id,trip_id,direction_id\n\
+             NL,weekday,nl-out,1\n\
+             NL,weekday,nl-in,0\n\
+             NX,weekday,nx-out,1\n\
+             NX,weekday,nx-in,0\n\
+             E,weekday,e-out,1\n\
+             FS,weekday,fs-out,1\n",
+        )
+        .with(
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type\n\
+             nl-out,17:00:00,17:00:00,50030,1,0,1\n\
+             nl-out,17:25:00,17:25:00,57111,2,1,0\n\
+             nl-out,17:28:00,17:28:00,52899,3,1,0\n\
+             nl-in,7:00:00,7:00:00,52899,1,0,1\n\
+             nl-in,7:30:00,7:30:00,50030,2,1,0\n\
+             nx-out,17:15:00,17:15:00,50020,1,0,1\n\
+             nx-out,17:35:00,17:35:00,52899,2,1,0\n\
+             nx-in,7:10:00,7:10:00,52899,1,0,1\n\
+             nx-in,7:35:00,7:35:00,50019,2,1,0\n\
+             e-out,17:05:00,17:05:00,50033,1,0,1\n\
+             e-out,17:30:00,17:30:00,50292,2,1,0\n\
+             fs-out,17:10:00,17:10:00,50010,1,0,1\n\
+             fs-out,17:40:00,17:40:00,50292,2,1,0\n",
+        )
+}
+
+/// A part of SamTrans's timetable of December 2026: three of its stops at
+/// the Serramonte Shopping Center in Daly City.  The file names no station
+/// for them, and two of them have the same name.
+///
+/// Lines 121 and 122 each call at one stop named Bay 5 in one direction
+/// and at the other in the other direction.  From stop 332535 line 121
+/// goes on to the Seton Medical Center and line 122 to the BART station of
+/// South San Francisco.  From stop 332537 line 122 goes on to the Seton
+/// Medical Center and line 121 to Skyline College.  Line 112 calls at Bay
+/// 4.  The trips are shortened, and that of line 112 to the Seton Medical
+/// Center is made up.
+pub fn serramonte() -> Files {
+    ac_transit()
+        .with(
+            "agency.txt",
+            "agency_id,agency_name,agency_url,agency_timezone\n\
+             SM,SamTrans,http://www.samtrans.com,America/Los_Angeles\n",
+        )
+        .with(
+            "stops.txt",
+            "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n\
+             332534,Serramonte Shopping Ctr-Bay 4,37.670518,-122.472037,,\n\
+             332535,Serramonte Shopping Ctr-Bay 5,37.67018,-122.472051,,\n\
+             332537,Serramonte Shopping Ctr-Bay 5,37.670278,-122.471954,,\n\
+             332209,Seton Medical Ctr-Daly City,37.679396,-122.474597,,\n\
+             335639,Skyline College Transit Ctr,37.629398,-122.466471,,\n\
+             334620,South SF BART-Bay 5 Westside Busway,37.66438,-122.444582,,\n",
+        )
+        .with(
+            "routes.txt",
+            "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n\
+             112,SM,112,Sharp Park - Colma BART,3,\n\
+             121,SM,121,Pope/Bellevue - Skyline College,3,\n\
+             122,SM,122,South SF BART - Stonestown/SF State,3,\n",
+        )
+        .with(
+            "trips.txt",
+            "route_id,service_id,trip_id,direction_id\n\
+             112,weekday,112-north,0\n\
+             121,weekday,121-north,0\n\
+             121,weekday,121-south,1\n\
+             122,weekday,122-north,0\n\
+             122,weekday,122-south,1\n",
+        )
+        .with(
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+             112-north,9:00:00,9:00:00,332534,1\n\
+             112-north,9:06:00,9:06:00,332209,2\n\
+             121-north,9:00:00,9:00:00,335639,1\n\
+             121-north,9:15:00,9:15:00,332535,2\n\
+             121-north,9:21:00,9:21:00,332209,3\n\
+             121-south,9:00:00,9:00:00,332209,1\n\
+             121-south,9:06:00,9:06:00,332537,2\n\
+             121-south,9:21:00,9:21:00,335639,3\n\
+             122-north,9:00:00,9:00:00,334620,1\n\
+             122-north,9:12:00,9:12:00,332537,2\n\
+             122-north,9:18:00,9:18:00,332209,3\n\
+             122-south,9:00:00,9:00:00,332209,1\n\
+             122-south,9:06:00,9:06:00,332535,2\n\
+             122-south,9:18:00,9:18:00,334620,3\n",
         )
 }

@@ -18,22 +18,28 @@ use crate::walk::Place;
 /// from the point that stands for the station.
 pub const STOP_REACH_METRES: f64 = 300.0;
 
+/// How far a bay or a gate of a terminal may lie from the first one that
+/// the timetable lists.  Another place can have the same name.  The bays
+/// of the Salesforce Transit Center lay up to 323 m apart in AC Transit's
+/// timetable of December 2026.
+const TERMINAL_REACH_METRES: f64 = 500.0;
+
 /// The largest file of a timetable that is read, unpacked.  AC Transit's
 /// `stop_times.txt` had 36 MB in December 2026.  A small zip file can
 /// unpack to many gigabytes, so a longer file is refused.
 const MAX_TABLE_BYTES: u64 = 512 * 1024 * 1024;
 
-/// A stop: a bus stop on one side of the street, or one platform of a
-/// station.
+/// A stop: a bus stop on one side of the street, one platform of a
+/// station, or one bay of a bus terminal.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stop {
     /// `stop_id`.
     pub id: String,
     pub name: String,
     pub place: Place,
-    /// `parent_station`: the id of the station that the stop is a part of.
-    /// `None` for a stop that is no part of a station.
-    pub station: Option<String>,
+    /// The station that the stop is a part of, as an index of the
+    /// timetable's stations.  `None` for a stop that is no part of one.
+    station: Option<u32>,
 }
 
 /// A line.
@@ -200,9 +206,9 @@ pub struct Timetable {
     /// The names in `agency.txt`.
     agencies: Vec<String>,
     stops: Vec<Stop>,
-    /// The name of each station that a stop is a part of, under the
-    /// station's id.
-    station_names: HashMap<String, String>,
+    /// The name of each station that a stop is a part of.  `None` for a
+    /// station that the timetable does not name.
+    station_names: Vec<Option<String>>,
     lines: Vec<Line>,
     stop_ids: HashSet<String>,
     line_ids: HashSet<String>,
@@ -322,6 +328,140 @@ pub fn metres_between(a: Place, b: Place) -> f64 {
     2.0 * EARTH_RADIUS_METRES * h.sqrt().asin()
 }
 
+/// Whether `mark` tells one bay of a terminal from another: a number such
+/// as `30` or `3A`, or a letter such as `B` or `A1`.
+fn is_bay_mark(mark: &str) -> bool {
+    let is_number =
+        |digits: &[u8], most: usize| digits.len() <= most && digits.iter().all(u8::is_ascii_digit);
+    match mark.as_bytes() {
+        [letter, digits @ ..] if letter.is_ascii_alphabetic() => is_number(digits, 2),
+        [digits @ .., last] => {
+            let digits = if last.is_ascii_alphabetic() {
+                digits
+            } else {
+                mark.as_bytes()
+            };
+            !digits.is_empty() && is_number(digits, 3)
+        }
+        [] => false,
+    }
+}
+
+/// The name of the terminal of which a stop with the name `name` is a bay
+/// or a gate: the name without the word `Bay` or `Gate` and the number or
+/// letter at its end.  `Salesforce Transit Center Bay 30` gives `Salesforce
+/// Transit Center`, and `San Francisco-Gate B` gives `San Francisco`.
+///
+/// `None` for another name.  `Santa Clara Av & Bay St` is a street corner.
+/// So is `Bridgeway & Gate 5`, where the word names the street.
+fn terminal_name(name: &str) -> Option<&str> {
+    let (rest, mark) = name.trim_end().rsplit_once(char::is_whitespace)?;
+    if !is_bay_mark(mark) {
+        return None;
+    }
+    let rest = rest.trim_end();
+    let word = ["bay", "gate"].into_iter().find(|word| {
+        rest.len() >= word.len()
+            && rest.is_char_boundary(rest.len() - word.len())
+            && rest[rest.len() - word.len()..].eq_ignore_ascii_case(word)
+    })?;
+    let before = &rest[..rest.len() - word.len()];
+    let is_separate = |c: char| c.is_whitespace() || matches!(c, '-' | ',' | '/');
+    if !before.ends_with(is_separate) {
+        return None;
+    }
+    let terminal = before.trim_end_matches(is_separate);
+    (!terminal.is_empty() && !terminal.ends_with('&')).then_some(terminal)
+}
+
+/// Gives each stop its station and returns the names of the stations.
+///
+/// A stop with a `parent_station` is a part of that station.  `parents`
+/// holds it for each stop, and `row_names` the name of each row of
+/// `stops.txt` under its id.
+///
+/// Bus agencies list the bays of a terminal without one, and the Golden
+/// Gate Ferry its gates.  Such stops are one station when their names
+/// differ only in the bay or the gate and they lie within
+/// `TERMINAL_REACH_METRES` of the first of them.  A stop near them whose
+/// name is the terminal's alone is a part of it too.  The station has the
+/// terminal's name.  A bay without a second stop stays a stop of its own.
+/// The row of a station that the timetable names is no part of a terminal.
+fn join_stations(
+    stops: &mut [Stop],
+    parents: &[String],
+    row_names: &HashMap<String, String>,
+) -> Vec<Option<String>> {
+    let mut station_names: Vec<Option<String>> = Vec::new();
+    let mut parent_stations: HashMap<&str, u32> = HashMap::new();
+    for (stop, parent) in stops.iter_mut().zip(parents) {
+        if parent.is_empty() {
+            continue;
+        }
+        let station = *parent_stations.entry(parent).or_insert_with(|| {
+            let name = row_names.get(parent).filter(|name| !name.is_empty());
+            station_names.push(name.cloned());
+            station_names.len() as u32 - 1
+        });
+        stop.station = Some(station);
+    }
+
+    // The terminals of each name, each as the indexes of its stops.
+    let mut terminals: HashMap<&str, Vec<Vec<usize>>> = HashMap::new();
+    let within_reach = |terminal: &[usize], stop: &Stop| {
+        metres_between(stops[terminal[0]].place, stop.place) <= TERMINAL_REACH_METRES
+    };
+    let without_parent = || {
+        stops.iter().enumerate().filter(|(index, stop)| {
+            parents[*index].is_empty() && !parent_stations.contains_key(stop.id.as_str())
+        })
+    };
+    for (index, stop) in without_parent() {
+        let Some(name) = terminal_name(&stop.name) else {
+            continue;
+        };
+        let of_name = terminals.entry(name).or_default();
+        match of_name
+            .iter_mut()
+            .find(|terminal| within_reach(terminal, stop))
+        {
+            Some(terminal) => terminal.push(index),
+            None => of_name.push(vec![index]),
+        }
+    }
+    for (index, stop) in without_parent() {
+        if terminal_name(&stop.name).is_some() {
+            continue;
+        }
+        let terminal = terminals.get_mut(stop.name.as_str()).and_then(|of_name| {
+            of_name
+                .iter_mut()
+                .find(|terminal| within_reach(terminal, stop))
+        });
+        if let Some(terminal) = terminal {
+            terminal.push(index);
+        }
+    }
+    let mut joined: Vec<(String, Vec<usize>)> = terminals
+        .into_iter()
+        .flat_map(|(name, of_name)| {
+            of_name
+                .into_iter()
+                .filter(|terminal| terminal.len() > 1)
+                .map(move |terminal| (name.to_string(), terminal))
+        })
+        .collect();
+    // A map has no order.  The same file always gives the same timetable.
+    joined.sort_unstable_by_key(|(_, terminal)| terminal.iter().min().copied());
+    for (name, terminal) in joined {
+        for index in terminal {
+            stops[index].station = Some(station_names.len() as u32);
+        }
+        station_names.push(Some(name));
+    }
+    station_names
+}
+
 /// A name without its case and without everything but letters and digits,
 /// so that `AC TRANSIT` and `AC Transit` are the same name.
 fn plain_name(name: &str) -> String {
@@ -360,6 +500,8 @@ impl Timetable {
         // for the inner parts of a station.  A station's own row gives the
         // station's name, with or without a position.
         let mut stops: Vec<Stop> = Vec::new();
+        // Each stop's `parent_station`.  Empty for a stop without one.
+        let mut parents: Vec<String> = Vec::new();
         let mut stop_index = HashMap::new();
         let mut row_names: HashMap<String, String> = HashMap::new();
         read_required_table(
@@ -393,24 +535,17 @@ impl Timetable {
                 if !place.is_valid() || stop_index.contains_key(&id) {
                     return;
                 }
-                let station = row.get(4).into_owned();
                 stop_index.insert(id.clone(), stops.len() as u32);
                 stops.push(Stop {
                     id,
                     name: row.get(1).into_owned(),
                     place,
-                    station: (!station.is_empty()).then_some(station),
+                    station: None,
                 });
+                parents.push(row.get(4).into_owned());
             },
         )?;
-        let station_names: HashMap<String, String> = stops
-            .iter()
-            .filter_map(|stop| stop.station.as_ref())
-            .filter_map(|station| {
-                let name = row_names.get(station).filter(|name| !name.is_empty())?;
-                Some((station.clone(), name.clone()))
-            })
-            .collect();
+        let station_names = join_stations(&mut stops, &parents, &row_names);
 
         let mut lines = Vec::new();
         let mut line_index = HashMap::new();
@@ -703,21 +838,34 @@ impl Timetable {
             .collect()
     }
 
+    /// Whether a trip of `line` calls at the stop `stop_id` and goes on
+    /// from it.  A live feed lists such a call as a departure of the line
+    /// at the stop, wherever the trip goes.
+    pub fn leaves_from(&self, line: &Line, stop_id: &str) -> bool {
+        let Some(stop) = self.stops.iter().position(|stop| stop.id == stop_id) else {
+            return false;
+        };
+        line.patterns.iter().any(|pattern| {
+            let before_last = &pattern[..pattern.len().saturating_sub(1)];
+            before_last.iter().any(|call| call.stop as usize == stop)
+        })
+    }
+
     /// The stops of the station that the stop `stop_id` is a part of, the
     /// stop among them, in the order of the timetable: the platforms of a
-    /// train station, or the gates of a ferry terminal.  A stop that is no
-    /// part of a station is alone.  Empty for a stop that the timetable
-    /// does not hold.
+    /// train station, the gates of a ferry terminal, or the bays of a bus
+    /// terminal.  A stop that is no part of a station is alone.  Empty for
+    /// a stop that the timetable does not hold.
     pub fn station_stops(&self, stop_id: &str) -> Vec<&Stop> {
         let Some(stop) = self.stops.iter().find(|stop| stop.id == stop_id) else {
             return Vec::new();
         };
-        match &stop.station {
+        match stop.station {
             None => vec![stop],
             Some(station) => self
                 .stops
                 .iter()
-                .filter(|other| other.station.as_ref() == Some(station))
+                .filter(|other| other.station == Some(station))
                 .collect(),
         }
     }
@@ -726,8 +874,7 @@ impl Timetable {
     /// stop that is no part of a station, and for a station that the
     /// timetable does not name.
     pub fn station_name(&self, stop: &Stop) -> Option<&str> {
-        let name = self.station_names.get(stop.station.as_ref()?)?;
-        Some(name.as_str())
+        self.station_names.get(stop.station? as usize)?.as_deref()
     }
 
     /// Whether a call of the trip `trip_id` at the stop `stop_id` is the

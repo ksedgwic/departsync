@@ -24,7 +24,7 @@ use departsync_server::transit::{Ride, RideColour, TransitSource};
 use departsync_server::walk::Place;
 use serde_json::{Value, json};
 
-use common::{ac_transit, bart, bay_ferry};
+use common::{ac_transit, bart, bay_ferry, serramonte, transit_center};
 
 const KEY: &str = "test-key";
 
@@ -2172,6 +2172,167 @@ fn a_target_with_one_gate_has_the_name_of_the_gate() {
             "72011".to_string(),
             texts(&["72011"]),
             texts(&["VJO"]),
+        )]
+    );
+}
+
+/// AC Transit's part of the Salesforce Transit Center in San Francisco,
+/// and two of its stops in Oakland.
+const TRANSIT_CENTER: (f64, f64) = (37.7895, -122.3964);
+const GRAND_AT_WEBSTER: (f64, f64) = (37.811111, -122.265079);
+const ALICE_AT_2ND: (f64, f64) = (37.79442, -122.271546);
+
+#[test]
+fn the_bays_of_a_bus_terminal_that_serve_the_destination_are_one_target() {
+    const AC: &str = "AC Transit";
+    // Line NL leaves for Grand Av & Webster St from Bay 30, and line NX
+    // from Bay 20.  Line E leaves from Bay 33 and line FS from the stop
+    // without a bay, both for another place.
+    let limited = ride_on(AC, "NL", "BUS", TRANSIT_CENTER, GRAND_AT_WEBSTER);
+    let express = ride_on(AC, "NX", "BUS", TRANSIT_CENTER, GRAND_AT_WEBSTER);
+    assert_eq!(
+        station_targets(&transit_center(), "AC", &[express, limited.clone()]),
+        [(
+            stop_rows("Salesforce Transit Center"),
+            "50020".to_string(),
+            texts(&["50020", "50030"]),
+            texts(&["NX", "NL"]),
+        )]
+    );
+    // The routing service names one line, at an hour when the express bus
+    // does not run.  Its bay is in the target all the same.
+    assert_eq!(
+        station_targets(&transit_center(), "AC", &[limited]),
+        [(
+            stop_rows("Salesforce Transit Center"),
+            "50030".to_string(),
+            texts(&["50030", "50020"]),
+            texts(&["NL", "NX"]),
+        )]
+    );
+    // The stop that has the name of the terminal alone is a part of it.
+    let ride = ride_on(AC, "E", "BUS", TRANSIT_CENTER, ALICE_AT_2ND);
+    assert_eq!(
+        station_targets(&transit_center(), "AC", &[ride]),
+        [(
+            stop_rows("Salesforce Transit Center"),
+            "50033".to_string(),
+            texts(&["50033", "50010"]),
+            texts(&["E", "FS"]),
+        )]
+    );
+}
+
+#[test]
+fn a_target_with_one_bay_has_the_name_of_the_bay() {
+    // Line NL alone goes on to Broadway & 20th St.
+    let ride = ride_on(
+        "AC Transit",
+        "NL",
+        "BUS",
+        TRANSIT_CENTER,
+        (37.809324, -122.267939),
+    );
+
+    assert_eq!(
+        station_targets(&transit_center(), "AC", &[ride]),
+        [(
+            stop_rows("Salesforce Transit Center Bay 30"),
+            "50030".to_string(),
+            texts(&["50030"]),
+            texts(&["NL"]),
+        )]
+    );
+}
+
+/// SamTrans's stops at the Serramonte Shopping Center in Daly City, and
+/// the Seton Medical Center.
+const SERRAMONTE: (f64, f64) = (37.6703, -122.4720);
+const SETON: (f64, f64) = (37.679396, -122.474597);
+
+#[test]
+fn a_bay_that_a_line_of_the_target_leaves_for_another_place_is_left_out() {
+    const SAMTRANS: &str = "SamTrans";
+    // To the Seton Medical Center line 121 leaves from stop 332535, line
+    // 122 from stop 332537 and line 112 from Bay 4.  Line 122 also calls
+    // at 332535, on its way to South San Francisco, and line 121 at 332537
+    // on its way to Skyline College.  A request for both stops and both
+    // lines would list those buses as well.
+    let on_121 = ride_on(SAMTRANS, "121", "BUS", SERRAMONTE, SETON);
+    let on_122 = ride_on(SAMTRANS, "122", "BUS", SERRAMONTE, SETON);
+
+    // A stop that is left out is a target of its own when a ride starts
+    // at it.  Bay 4 is in the first target alone.
+    assert_eq!(
+        station_targets(&serramonte(), "SM", &[on_122, on_121.clone()]),
+        [
+            (
+                stop_rows("Serramonte Shopping Ctr"),
+                "332537".to_string(),
+                texts(&["332537", "332534"]),
+                texts(&["122", "112"]),
+            ),
+            (
+                stop_rows("Serramonte Shopping Ctr-Bay 5"),
+                "332535".to_string(),
+                texts(&["332535"]),
+                texts(&["121"]),
+            ),
+        ]
+    );
+    assert_eq!(
+        station_targets(&serramonte(), "SM", &[on_121]),
+        [(
+            stop_rows("Serramonte Shopping Ctr"),
+            "332535".to_string(),
+            texts(&["332535", "332534"]),
+            texts(&["121", "112"]),
+        )]
+    );
+}
+
+#[test]
+fn a_bay_is_left_out_whichever_of_the_two_stops_the_line_leaves() {
+    const SAMTRANS: &str = "SamTrans";
+    // Without the trip of line 122 to South San Francisco, line 121 alone
+    // leaves a stop for another place: stop 332537, on its way to Skyline
+    // College.  No line does so at stop 332535.
+    let files = serramonte().with(
+        "stop_times.txt",
+        "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+         112-north,9:00:00,9:00:00,332534,1\n\
+         112-north,9:06:00,9:06:00,332209,2\n\
+         121-north,9:00:00,9:00:00,335639,1\n\
+         121-north,9:15:00,9:15:00,332535,2\n\
+         121-north,9:21:00,9:21:00,332209,3\n\
+         121-south,9:00:00,9:00:00,332209,1\n\
+         121-south,9:06:00,9:06:00,332537,2\n\
+         121-south,9:21:00,9:21:00,335639,3\n\
+         122-north,9:00:00,9:00:00,334620,1\n\
+         122-north,9:12:00,9:12:00,332537,2\n\
+         122-north,9:18:00,9:18:00,332209,3\n",
+    );
+
+    // The target of line 121 would list its buses to Skyline College at
+    // stop 332537, whichever of the two stops the target starts with.
+    let on_121 = ride_on(SAMTRANS, "121", "BUS", SERRAMONTE, SETON);
+    assert_eq!(
+        station_targets(&files, "SM", &[on_121]),
+        [(
+            stop_rows("Serramonte Shopping Ctr"),
+            "332535".to_string(),
+            texts(&["332535", "332534"]),
+            texts(&["121", "112"]),
+        )]
+    );
+    let on_122 = ride_on(SAMTRANS, "122", "BUS", SERRAMONTE, SETON);
+    assert_eq!(
+        station_targets(&files, "SM", &[on_122]),
+        [(
+            stop_rows("Serramonte Shopping Ctr"),
+            "332537".to_string(),
+            texts(&["332537", "332534"]),
+            texts(&["122", "112"]),
         )]
     );
 }

@@ -504,6 +504,29 @@ section holds the decisions behind them.
   Not chosen: one entry only for targets with the same stops.  The
   station and its platform would then be two buttons with one name.
 
+- **Decided: the bays of a bus terminal are one station.**  (Ken,
+  2026-12-29)
+  Ken: the user should have both the limited and the express bus,
+  because the express is the better one when it runs.  AC Transit's
+  lines NL and NX leave the Salesforce Transit Center in San
+  Francisco from two bays, and its timetable names no station for
+  them.  The setup made a target for the bay of the line that
+  Google's way rode, and the other line was not in it.
+  As built: stops without a parent station are one station when
+  their names end in `Bay` or `Gate` and a number or a letter, are
+  the same before that, and lie within 500 m of the first of them.
+  A stop there with the terminal's name alone is a part of it.  The
+  timetables of AC Transit, Muni, SamTrans and the Golden Gate Ferry
+  have eleven such terminals (checked on 2026-12-29).  At three of
+  them a line leaves one bay toward a destination and another bay in
+  the other direction.  A target with both bays would list both
+  directions, so the setup leaves such a bay out of the target.  The
+  bay is a target of its own when one of Google's ways starts at it.
+  Open under it: terminals whose bays all have one name, such as AC
+  Transit's eleven stops named `Hayward BART`, and names with another
+  word, such as `Daly City BART Stop A2`.  Equal names alone do not
+  tell a terminal from the two bus stops of a street corner.
+
 - **Decided: the agencies' logos are files on the server.**  (Ken,
   2026-12-28)
   The watch shows a stop with the logo of its agency; see section 4.

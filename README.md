@@ -20,9 +20,9 @@ user does not know.
   the user reaches the stop: `+4:10` leaves 4 minutes 10 seconds
   after that moment, and `−1:30` leaves 1 minute 30 seconds before
   it.
-- The chooser.  A target is one stop, or the platforms or gates of
-  one station, and the lines that take the user from there to one
-  destination.  The app selects a target by the watch's position.
+- The chooser.  A target is one stop, or the platforms, gates or
+  bays of one station, and the lines that take the user from there to
+  one destination.  The app selects a target by the watch's position.
   With several targets near, the user picks one.
 - The setup of a target.  The user says where to go, and where from
   when that is not the watch's position.  The app offers the stops

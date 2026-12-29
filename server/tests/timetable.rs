@@ -8,7 +8,7 @@ use departsync_server::gtfs_rt::{
 use departsync_server::timetable::{Fit, Share, Timetable, TimetableError, metres_between};
 use departsync_server::walk::Place;
 
-use common::{ac_transit, bart, bay_ferry, round_trips};
+use common::{ac_transit, bart, bay_ferry, round_trips, serramonte, transit_center};
 
 /// The first second of 2027-01-10 in UTC, the last day of the BART
 /// timetable.
@@ -482,6 +482,208 @@ fn a_station_has_a_name_also_without_a_position_and_none_without_a_row() {
     assert_eq!(station_name(&timetable, "900202"), Some("Central"));
     assert_eq!(station_stop_ids(&timetable, "904601"), ["904601", "904602"]);
     assert_eq!(station_name(&timetable, "904601"), None);
+}
+
+#[test]
+fn the_bays_of_a_terminal_are_one_station_with_the_name_of_the_terminal() {
+    // AC Transit's file names no station for its stops in the Salesforce
+    // Transit Center.  Two of them have the terminal's name alone.
+    let timetable = read(&transit_center());
+    let terminal = ["50019", "50010", "50020", "50030", "50033"];
+    for stop in terminal {
+        assert_eq!(station_stop_ids(&timetable, stop), terminal, "{stop}");
+        assert_eq!(
+            station_name(&timetable, stop),
+            Some("Salesforce Transit Center"),
+            "{stop}"
+        );
+    }
+    assert_eq!(station_stop_ids(&timetable, "52899"), ["52899"]);
+    assert_eq!(station_name(&timetable, "52899"), None);
+
+    // SamTrans's two stops named Bay 5 and its Bay 4.  `South SF BART-Bay
+    // 5 Westside Busway` is the one stop of its name.
+    let timetable = read(&serramonte());
+    assert_eq!(
+        station_stop_ids(&timetable, "332537"),
+        ["332534", "332535", "332537"]
+    );
+    assert_eq!(
+        station_name(&timetable, "332537"),
+        Some("Serramonte Shopping Ctr")
+    );
+    assert_eq!(station_stop_ids(&timetable, "334620"), ["334620"]);
+    assert_eq!(station_name(&timetable, "334620"), None);
+}
+
+/// `ac_transit` with these rows of `stops.txt` after two of its stops, so
+/// that it has a trip.
+fn with_stops(rows: &str) -> Timetable {
+    let stops = format!(
+        "stop_id,stop_name,stop_lat,stop_lon,parent_station\n\
+         50292,Alice St & 2nd St,37.79442,-122.271546,\n\
+         59393,Broadway & 3rd St,37.796581,-122.275884,\n\
+         {rows}"
+    );
+    read(&ac_transit().with("stops.txt", &stops))
+}
+
+#[test]
+fn a_bay_or_a_gate_is_a_name_that_ends_in_the_word_and_a_number_or_a_letter() {
+    let timetable = with_stops(
+        "1,Colma BART-Bay A1,37.6846,-122.4660,\n\
+         2,Colma BART - Bay 2,37.6847,-122.4661,\n\
+         3,\"Colma BART, bay 3A\",37.6848,-122.4662,\n\
+         4,Colma BART/BAY 104,37.6849,-122.4663,\n\
+         5,San Francisco-Gate B,37.796533,-122.393763,\n\
+         6,San Francisco-Gate C,37.795921,-122.392427,\n\
+         11,Santa Clara Av & Bay St,37.7700,-122.2600,\n\
+         12,Santa Clara Av & Bay St,37.7701,-122.2601,\n\
+         13,Bridgeway & Gate 5,37.8650,-122.4990,\n\
+         14,Bridgeway & Gate 5,37.8651,-122.4991,\n\
+         15,Watergate 1,37.8380,-122.2990,\n\
+         16,Watergate 2,37.8381,-122.2991,\n\
+         17,Hilltop Mall Bay 1 North,37.9800,-122.3300,\n\
+         18,Hilltop Mall Bay 2 North,37.9801,-122.3301,\n\
+         19,Hilltop Mall Stop 1,37.9802,-122.3302,\n\
+         20,Hilltop Mall Stop 2,37.9803,-122.3303,\n\
+         21,Hilltop Mall Bay 1234,37.9804,-122.3304,\n\
+         22,Hilltop Mall Bay AB,37.9805,-122.3305,\n\
+         23,Hilltop Mall Bay A123,37.9806,-122.3306,\n\
+         24,Bay 1,37.9900,-122.3400,\n\
+         25,Bay 2,37.9901,-122.3401,\n\
+         26,Hilltop Mall Bay 1,37.9807,-122.3307,\n\
+         27,Hilltop Mall Bay 2,37.9808,-122.3308,\n\
+         28,- Bay 1,37.9950,-122.3450,\n\
+         29,- Bay 2,37.9951,-122.3451,\n",
+    );
+
+    for stop in ["1", "2", "3", "4"] {
+        assert_eq!(station_stop_ids(&timetable, stop), ["1", "2", "3", "4"]);
+        assert_eq!(station_name(&timetable, stop), Some("Colma BART"));
+    }
+    for stop in ["5", "6"] {
+        assert_eq!(station_stop_ids(&timetable, stop), ["5", "6"]);
+        assert_eq!(station_name(&timetable, stop), Some("San Francisco"));
+    }
+    // A street named Bay, a street named Gate 5, a word that ends as the
+    // word does, a word after the number, another word than Bay or Gate,
+    // marks that are no number and no letter, and names of the word and
+    // the number alone.  Seven of them lie at a terminal that has two
+    // bays.
+    for stop in (11..=25).chain(28..=29) {
+        let stop = stop.to_string();
+        assert_eq!(station_stop_ids(&timetable, &stop), [stop.as_str()]);
+        assert_eq!(station_name(&timetable, &stop), None, "{stop}");
+    }
+    assert_eq!(station_stop_ids(&timetable, "26"), ["26", "27"]);
+    assert_eq!(station_name(&timetable, "26"), Some("Hilltop Mall"));
+}
+
+#[test]
+fn a_terminal_holds_the_stops_of_its_name_that_lie_near_its_first_stop() {
+    // Two places have bays of the same name: one in San Francisco and one
+    // 14 km away in Oakland.  The stop named as the terminal alone is in
+    // San Francisco.
+    let timetable = with_stops(
+        "1,Transit Center Bay 1,37.7890,-122.3970,\n\
+         2,Transit Center Bay 1,37.8040,-122.2710,\n\
+         3,Transit Center Bay 2,37.8041,-122.2711,\n\
+         4,Transit Center Bay 2,37.7891,-122.3971,\n\
+         5,Transit Center Bay 3,37.7930,-122.3970,\n\
+         6,Transit Center Bay 4,37.7940,-122.3970,\n\
+         7,Transit Center,37.7892,-122.3972,\n\
+         8,Transit Center,37.9000,-122.3000,\n\
+         9,Transit Center Bay 9,37.9500,-122.3500,\n\
+         10,Depot Bay 1,37.7000,-122.1000,\n\
+         11,Depot,37.7001,-122.1001,\n",
+    );
+
+    // Bay 3 lies 445 m from the first stop of the terminal, and Bay 4
+    // 556 m, which is more than the reach of 500 m.
+    let place_of = |stop: &str| {
+        let stops = timetable.station_stops(stop);
+        stops.iter().find(|known| known.id == stop).unwrap().place
+    };
+    assert!((metres_between(place_of("1"), place_of("5")) - 445.0).abs() < 1.0);
+    assert!((metres_between(place_of("1"), place_of("6")) - 556.0).abs() < 1.0);
+    for stop in ["1", "4", "5", "7"] {
+        assert_eq!(station_stop_ids(&timetable, stop), ["1", "4", "5", "7"]);
+        assert_eq!(station_name(&timetable, stop), Some("Transit Center"));
+    }
+    for stop in ["2", "3"] {
+        assert_eq!(station_stop_ids(&timetable, stop), ["2", "3"]);
+        assert_eq!(station_name(&timetable, stop), Some("Transit Center"));
+    }
+    // A bay without a second stop near it is a stop of its own, and so is
+    // a stop with the terminal's name alone that lies far from every bay.
+    for stop in ["6", "8", "9"] {
+        assert_eq!(station_stop_ids(&timetable, stop), [stop]);
+        assert_eq!(station_name(&timetable, stop), None, "{stop}");
+    }
+    // One bay and a stop with the terminal's name alone are a terminal.
+    assert_eq!(station_stop_ids(&timetable, "11"), ["10", "11"]);
+    assert_eq!(station_name(&timetable, "11"), Some("Depot"));
+}
+
+#[test]
+fn a_stop_with_a_parent_station_is_no_bay_of_a_terminal() {
+    // Gates E and F have the Ferry Building as their station.  Gates A and
+    // B have none, and Gate G has a station without a row.
+    let stops = "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n\
+                 7201,San Francisco Ferry Building,37.79476,-122.3922,1,\n\
+                 72011,San Francisco Ferry Building Gate E,37.795106,-122.391612,0,7201\n\
+                 72012,San Francisco Ferry Building Gate G,37.79439,-122.39093,0,7202\n\
+                 72013,San Francisco Ferry Building Gate F,37.79476,-122.39125,0,7201\n\
+                 72014,San Francisco Ferry Building Gate A,37.7960,-122.3930,0,\n\
+                 72015,San Francisco Ferry Building Gate B,37.7958,-122.3928,0,\n\
+                 7209,Oakland Ferry Terminal,37.79509,-122.27976,0,\n";
+    let timetable = read(&bay_ferry().with("stops.txt", stops));
+
+    assert_eq!(station_stop_ids(&timetable, "72011"), ["72011", "72013"]);
+    assert_eq!(station_stop_ids(&timetable, "72012"), ["72012"]);
+    assert_eq!(station_name(&timetable, "72012"), None);
+    // The station's own row has the name of the terminal alone.
+    assert_eq!(station_stop_ids(&timetable, "72014"), ["72014", "72015"]);
+    assert_eq!(station_stop_ids(&timetable, "7201"), ["7201"]);
+    for gate in ["72011", "72014"] {
+        assert_eq!(
+            station_name(&timetable, gate),
+            Some("San Francisco Ferry Building")
+        );
+    }
+}
+
+#[test]
+fn a_line_leaves_a_stop_at_which_a_trip_calls_before_its_last_call() {
+    let timetable = read(&ac_transit());
+    let broadway_at_3rd = place(37.796891, -122.275956);
+    let lines = timetable.lines_from("50958", &[broadway_at_3rd]);
+    let [line_12, line_72] = lines[..] else {
+        panic!("{lines:?}");
+    };
+    assert_eq!((line_12.id.as_str(), line_72.id.as_str()), ("12", "72"));
+
+    // Line 12 calls at 53335 on its way north.  Its trip to the south ends
+    // at 50292, and its trip to the north starts there.
+    assert!(timetable.leaves_from(line_12, "53335"));
+    assert!(timetable.leaves_from(line_12, "50292"));
+    // The trip to the north ends at 52899, and no other trip calls there.
+    assert!(!timetable.leaves_from(line_12, "52899"));
+    // Line 72 does not call at 54700.
+    assert!(!timetable.leaves_from(line_72, "54700"));
+    assert!(timetable.leaves_from(line_72, "50958"));
+    assert!(!timetable.leaves_from(line_72, "nowhere"));
+
+    // A call at which nobody gets on is a departure in a live feed as
+    // well: line NL at Broadway & 20th St, on its way from San Francisco.
+    let timetable = read(&transit_center());
+    let grand_at_webster = place(37.811111, -122.265079);
+    let lines = timetable.lines_from("50030", &[grand_at_webster]);
+    let [line_nl] = lines[..] else {
+        panic!("{lines:?}");
+    };
+    assert!(timetable.leaves_from(line_nl, "57111"));
 }
 
 #[test]

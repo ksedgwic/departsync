@@ -6,10 +6,10 @@ targets for a destination, the state of its timetables, and an
 agency's logo.
 
 The watch's dial shows the next hour at one stop, or at the platforms
-of one station.  A transit agency's live feed holds every trip of the
-agency: about 40 kB for BART and 300 kB for AC Transit by day.  The
-server reads the feed and returns the entries for the asked stops and
-lines, a few hundred bytes.
+of one station or the bays of one bus terminal.  A transit agency's
+live feed holds every trip of the agency: about 40 kB for BART and
+300 kB for AC Transit by day.  The server reads the feed and returns
+the entries for the asked stops and lines, a few hundred bytes.
 
 The dial also shows the user's walking time to the stop.  The server
 asks Google's Routes API for the walking route, so the key for that
@@ -17,8 +17,8 @@ service stays on the server.
 
 A target is what the watch app needs to show one stop: the stop's id
 in the live feed, the lines to keep, and the place where the walk to
-the stop ends.  At a station a target holds each platform or gate
-from which a line leaves for the destination.  The setup call makes
+the stop ends.  At a station a target holds each platform, gate or
+bay from which a line leaves for the destination.  The setup call makes
 targets from the watch's position and the name of a destination.  It
 asks Google's Places API where the destination is, and Google's
 Routes API for the ways there by public transit.  The ways can also
@@ -323,13 +323,37 @@ The server makes the targets in these steps:
    timetable serves the same ride at another time, and a line of the
    ways can call at several stops near the user.
 7. A stop can be a part of a station: a platform of a train station,
-   or a gate of a ferry terminal.  The timetable names the station in
-   the stop's `parent_station`.  Such a station becomes one target,
-   with each of its stops that has a line by the rule of step 6, and
-   with the lines of them all.  Trains to one destination can leave
-   from two platforms, and a ferry line from two gates.  A stop of
-   the station from which no line goes on to the end of a ride is
+   a gate of a ferry terminal, or a bay of a bus terminal.  Such a
+   station becomes one target, with each of its stops that has a line
+   by the rule of step 6, and with the lines of them all.  Trains to
+   one destination can leave from two platforms, a ferry line from
+   two gates, and a limited and an express bus from two bays.  A stop
+   of the station from which no line goes on to the end of a ride is
    not in the target: the platform for the other direction is one.
+8. The timetable names a stop's station in `parent_station`.  The
+   timetables of AC Transit, Muni, SamTrans and the Golden Gate Ferry
+   name none.  There the stops of a terminal are known by their
+   names: `Salesforce Transit Center Bay 30`, `Colma BART-Bay A1`,
+   `San Francisco-Gate B`.  Stops without a `parent_station` are one
+   station when their names end in `Bay` or `Gate` and a number or a
+   letter, are the same before that, and the stops lie within 500 m
+   of the first of them.  A stop within that distance whose name is
+   the terminal's alone is a part of the station too.  The number is
+   up to three digits with or without one letter after them, or one
+   letter with up to two digits after it.  A space, `-`, `,` or `/`
+   stands before the word, and no `&`: `Bridgeway & Gate 5` is a
+   street corner.  The station has the name without the word and the
+   number.
+9. The departures call keeps each line of a target at each of its
+   stops.  So a stop of the station is left out of a target when one
+   of the target's lines would then leave one of its stops without
+   going on to the end of a ride.  At SamTrans's stops of the
+   Serramonte Shopping Center line 121 leaves one bay for Daly City
+   and another bay for Skyline College, and a target with both bays
+   would list the buses of both directions.  The stop of the first
+   way stays, and each further stop is taken when it brings no such
+   line.  A stop that is left out becomes a target of its own when a
+   way starts at it.
 
 The answer:
 
@@ -364,7 +388,7 @@ The answer:
 |---|---|
 | `origin` | Only with `origin` in the request: the place where the ways start, with `name`, `address` and `place` as for `destination`.  A client that sent `origin` can tell by this field that the server took it: a server without the field in its answer made the targets from `from`. |
 | `destination` | The place that the targets lead to.  `name` and `address` are the Places API's, in English.  With `to` in the request, `place` is `to`, `name` is the request's `destination` and `address` is empty. |
-| `targets` | One target for each stop or station that a ride of step 6 starts at, in the order of the Routes API's ways.  A target has the form in which the watch app keeps its targets. |
+| `targets` | One target for each stop or station that a ride of step 6 starts at, in the order of the Routes API's ways.  A station gives a second target when step 9 leaves out a stop that a way starts at.  A target has the form in which the watch app keeps its targets. |
 | `stop` | The stop's name in the timetable, on one or two rows for the dial.  A note in brackets at the end of the name is left out.  For a target with several stops it is the station's name, because the stops of a station can have names of their own, such as `San Francisco Ferry Building Gate E`. |
 | `via` | The word of `DEPARTSYNC_AGENCIES` for the agency.  Without one it is the kind of vehicle: `bus`, `train`, `light rail`, `ferry`, `cable car` or `transit`. |
 | `destination` (of a target) | The `name` of the place. |
@@ -621,18 +645,27 @@ agency and whoever runs the server.
   at it.
 - A target of a station has one entrance and one time to the
   platform, those of the first way.  Another platform of the target
-  can be further from the entrance.
-- The departures call keeps each asked line at each asked stop.  A
-  target of a station holds a line for the stop from which it goes on
-  to the destination.  When the same line also leaves another stop of
-  the target in another direction, the answer lists those departures
-  as well.  The timetables of BART, Caltrain and the San Francisco
-  Bay Ferry of December 2026 have no such case: BART gives a line
-  one id for each direction, and of Caltrain's two platforms a target
-  holds one.
-- A station is known by `parent_station` alone.  Stops that the
-  timetable does not join, such as the two bus stops of a street
-  corner, stay a target each.
+  can be further from the entrance, and so can another bay: AC
+  Transit's bays of the Salesforce Transit Center lie up to 323 m
+  apart.
+- A target does not say which of its lines leaves from which of its
+  stops, and neither does the answer of the setup call.  The
+  departures call names the stop of each departure.
+- A stop that step 9 leaves out of a station's target is in no
+  target unless a way starts at it.  Its lines are then missing for
+  that destination.  In the timetables of December 2026 this happens
+  at SamTrans's stops of the Serramonte Shopping Center, at Muni's
+  Transit Center and at the Golden Gate Ferry's gates in San
+  Francisco, each for a part of the destinations, and at none of AC
+  Transit's bays of the Salesforce Transit Center.
+- A terminal without `parent_station` is known by the names of step
+  8 alone.  Three kinds of stops stay a target each: the bays of a
+  terminal that all have one name, such as AC Transit's eleven stops
+  named `Hayward BART`; a name with another word, such as `Daly City
+  BART Stop A2`; and a name that goes on after the number, such as
+  `San Bruno BART-Bay 7 Outer Busway`.  Equal names alone do not make
+  a station, because the two bus stops of a street corner have equal
+  names as well.
 - A target holds every line of the timetable that goes on from its
   stop to the end of a ride, also a line that runs only at night or
   on some days, and one that takes much longer to get there.  A ride

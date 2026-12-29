@@ -219,11 +219,18 @@ struct Found<'r, 't> {
 /// target's stops and lines come from the timetable.  Its stops are the
 /// stops of the station at which a line takes riders on and goes on to a
 /// place where one of these rides ends: trains to one destination can leave
-/// from two platforms, and a ferry line from two gates.  Its lines are those
-/// lines.  The routing service names the lines of the ways that are best at
-/// the time of the request, and each at one stop.  Another line of the
-/// timetable serves the same ride at another time, and a line of the ways
-/// can call at several stops near the user.
+/// from two platforms, a ferry line from two gates, and the limited and the
+/// express bus from two bays of a terminal.  Its lines are those lines.  The
+/// routing service names the lines of the ways that are best at the time of
+/// the request, and each at one stop.  Another line of the timetable serves
+/// the same ride at another time, and a line of the ways can call at several
+/// stops near the user.
+///
+/// The departures call keeps each line of a target at each of its stops.  So
+/// a stop of the station is left out of the target when one of the target's
+/// lines would then leave one of its stops for another place: a line can
+/// leave one bay of a terminal in one direction and another bay in the
+/// other.  Such a stop becomes a target of its own when a ride starts at it.
 ///
 /// A line has the colour that `colours` holds for it: the routing service's
 /// colour, from this answer or an earlier one.  Without it the colour is the
@@ -277,24 +284,50 @@ pub fn targets(
             continue;
         }
         // The stops of the station from which a line goes on, each with
-        // those lines.  The stop of this ride is one of them.
-        let mut served: Vec<(&Stop, Vec<&Line>)> = agency
+        // those lines, without the stops of an earlier target.  The stop of
+        // this ride is one of them.
+        let mut at_station: Vec<(&Stop, Vec<&Line>)> = agency
             .timetable
             .station_stops(&stop.id)
             .into_iter()
+            .filter(|stop| {
+                !targets.iter().any(|target| {
+                    target.agency == agency.code && target.stop_ids.contains(&stop.id)
+                })
+            })
             .map(|stop| (stop, agency.timetable.lines_from(&stop.id, &ends)))
             .filter(|(_, lines)| !lines.is_empty())
             .collect();
-        if !served.iter().any(|(other, _)| other.id == stop.id) {
+        if !at_station.iter().any(|(other, _)| other.id == stop.id) {
             continue;
         }
         // The stops of the rides come first, in the order of the ways.
+        // The stop of this ride is the first of them: the stops of the
+        // earlier ways are in the earlier targets.
         let of_this_agency = || kept.iter().filter(|way| way.agency.code == agency.code);
-        served.sort_by_key(|(stop, _)| {
+        at_station.sort_by_key(|(stop, _)| {
             of_this_agency()
                 .position(|way| way.boarding.stop.id == stop.id)
                 .unwrap_or(usize::MAX)
         });
+        // Whether one of `lines` leaves `stop` and is not among `own`, the
+        // lines that go on from the stop to the end of a ride.
+        let leaves_for_another_place = |stop: &Stop, own: &[&Line], lines: &[&Line]| {
+            lines.iter().any(|line| {
+                !own.iter().any(|known| known.id == line.id)
+                    && agency.timetable.leaves_from(line, &stop.id)
+            })
+        };
+        let mut served: Vec<(&Stop, Vec<&Line>)> = Vec::new();
+        for (other, lines) in at_station {
+            let fits = served.iter().all(|(member, member_lines)| {
+                !leaves_for_another_place(member, member_lines, &lines)
+                    && !leaves_for_another_place(other, &lines, member_lines)
+            });
+            if fits {
+                served.push((other, lines));
+            }
+        }
         let from_station = || served.iter().flat_map(|(_, lines)| lines.iter().copied());
         // The lines of the rides come first, in the order of the ways.
         let of_rides = of_this_agency()
