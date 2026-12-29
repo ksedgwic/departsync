@@ -31,6 +31,9 @@ pub struct Stop {
     pub id: String,
     pub name: String,
     pub place: Place,
+    /// `parent_station`: the id of the station that the stop is a part of.
+    /// `None` for a stop that is no part of a station.
+    pub station: Option<String>,
 }
 
 /// A line.
@@ -197,6 +200,9 @@ pub struct Timetable {
     /// The names in `agency.txt`.
     agencies: Vec<String>,
     stops: Vec<Stop>,
+    /// The name of each station that a stop is a part of, under the
+    /// station's id.
+    station_names: HashMap<String, String>,
     lines: Vec<Line>,
     stop_ids: HashSet<String>,
     line_ids: HashSet<String>,
@@ -351,15 +357,30 @@ impl Timetable {
         })?;
 
         // A row without a position is no place to board: GTFS allows it
-        // for the inner parts of a station.
-        let mut stops = Vec::new();
+        // for the inner parts of a station.  A station's own row gives the
+        // station's name, with or without a position.
+        let mut stops: Vec<Stop> = Vec::new();
         let mut stop_index = HashMap::new();
+        let mut row_names: HashMap<String, String> = HashMap::new();
         read_required_table(
             archive,
             limit,
             "stops.txt",
-            &["stop_id", "stop_name", "stop_lat", "stop_lon"],
+            &[
+                "stop_id",
+                "stop_name",
+                "stop_lat",
+                "stop_lon",
+                "parent_station",
+            ],
             |row| {
+                let id = row.get(0).into_owned();
+                if id.is_empty() {
+                    return;
+                }
+                row_names
+                    .entry(id.clone())
+                    .or_insert_with(|| row.get(1).into_owned());
                 let (Ok(latitude), Ok(longitude)) =
                     (row.get(2).parse::<f64>(), row.get(3).parse::<f64>())
                 else {
@@ -369,18 +390,27 @@ impl Timetable {
                     latitude,
                     longitude,
                 };
-                let id = row.get(0).into_owned();
-                if id.is_empty() || !place.is_valid() || stop_index.contains_key(&id) {
+                if !place.is_valid() || stop_index.contains_key(&id) {
                     return;
                 }
+                let station = row.get(4).into_owned();
                 stop_index.insert(id.clone(), stops.len() as u32);
                 stops.push(Stop {
                     id,
                     name: row.get(1).into_owned(),
                     place,
+                    station: (!station.is_empty()).then_some(station),
                 });
             },
         )?;
+        let station_names: HashMap<String, String> = stops
+            .iter()
+            .filter_map(|stop| stop.station.as_ref())
+            .filter_map(|station| {
+                let name = row_names.get(station).filter(|name| !name.is_empty())?;
+                Some((station.clone(), name.clone()))
+            })
+            .collect();
 
         let mut lines = Vec::new();
         let mut line_index = HashMap::new();
@@ -550,6 +580,7 @@ impl Timetable {
                 .map(|(id, trip)| (id, ends[trip]))
                 .collect(),
             stops,
+            station_names,
             lines,
             first_day: days.iter().min().copied(),
             last_day: days.iter().max().copied(),
@@ -670,6 +701,33 @@ impl Timetable {
             .iter()
             .filter(|line| line.patterns.iter().any(goes_on))
             .collect()
+    }
+
+    /// The stops of the station that the stop `stop_id` is a part of, the
+    /// stop among them, in the order of the timetable: the platforms of a
+    /// train station, or the gates of a ferry terminal.  A stop that is no
+    /// part of a station is alone.  Empty for a stop that the timetable
+    /// does not hold.
+    pub fn station_stops(&self, stop_id: &str) -> Vec<&Stop> {
+        let Some(stop) = self.stops.iter().find(|stop| stop.id == stop_id) else {
+            return Vec::new();
+        };
+        match &stop.station {
+            None => vec![stop],
+            Some(station) => self
+                .stops
+                .iter()
+                .filter(|other| other.station.as_ref() == Some(station))
+                .collect(),
+        }
+    }
+
+    /// The name of the station that `stop` is a part of.  `None` for a
+    /// stop that is no part of a station, and for a station that the
+    /// timetable does not name.
+    pub fn station_name(&self, stop: &Stop) -> Option<&str> {
+        let name = self.station_names.get(stop.station.as_ref()?)?;
+        Some(name.as_str())
     }
 
     /// Whether a call of the trip `trip_id` at the stop `stop_id` is the

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::access::AccessToken;
 use crate::colours::ColourStore;
-use crate::departures::{Departure, departures_at_stop, set_colours};
+use crate::departures::{Departure, departures_at_stops, set_colours};
 use crate::feed::{FeedSource, is_agency_code};
 use crate::logos::Logos;
 use crate::places::{FoundPlace, PlaceError, PlaceSource};
@@ -120,6 +120,7 @@ async fn check_access(
 #[derive(Debug, Deserialize)]
 struct DeparturesParams {
     agency: Option<String>,
+    /// The asked stops, separated by commas.
     stop: Option<String>,
     /// The asked lines, separated by commas.
     lines: Option<String>,
@@ -133,7 +134,8 @@ struct LogoParams {
 #[derive(Debug, Serialize)]
 struct DeparturesAnswer {
     agency: String,
-    stop: String,
+    /// The asked stops.
+    stops: Vec<String>,
     /// The server's clock when it made the answer.
     server_time: i64,
     /// When the feed was made, or null when the feed does not say.
@@ -276,19 +278,11 @@ async fn departures(
     let Query(params) =
         params.map_err(|_| ApiError::BadRequest("the parameters cannot be read"))?;
     let agency = agency_code(params.agency)?;
-    let stop = params
-        .stop
-        .filter(|stop| !stop.is_empty())
-        .ok_or(ApiError::BadRequest("the stop parameter is missing"))?;
-    let lines: Vec<String> = params
-        .lines
-        .as_deref()
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect();
+    let stops = list_items(params.stop.as_deref());
+    if stops.is_empty() {
+        return Err(ApiError::BadRequest("the stop parameter is missing"));
+    }
+    let lines = list_items(params.lines.as_deref());
 
     let feed = state.feeds.fetch(&agency).await.map_err(|error| {
         // `eprintln!` would panic when standard error is closed.
@@ -302,18 +296,31 @@ async fn departures(
         .as_ref()
         .and_then(|setup| setup.timetables.of(&agency));
     let mut departures =
-        departures_at_stop(&feed, &stop, &lines, server_time, timetable.as_deref());
+        departures_at_stops(&feed, &stops, &lines, server_time, timetable.as_deref());
     // The colours come from the answers to the setup call.
     if let Some(setup) = &state.setup {
         set_colours(&mut departures, &agency, &setup.colours.known());
     }
     Ok(Json(DeparturesAnswer {
         agency,
-        stop,
+        stops,
         server_time,
         feed_time: feed.header.and_then(|header| header.timestamp),
         departures,
     }))
+}
+
+/// The items of a parameter that holds a list: its parts between commas,
+/// without the spaces around them.  An empty part is left out, and so is a
+/// part that came before.
+fn list_items(value: Option<&str>) -> Vec<String> {
+    let mut items: Vec<String> = Vec::new();
+    for item in value.unwrap_or_default().split(',').map(str::trim) {
+        if !item.is_empty() && !items.iter().any(|known| known == item) {
+            items.push(item.to_string());
+        }
+    }
+    items
 }
 
 /// The agency's code of a request, from its `agency` parameter.

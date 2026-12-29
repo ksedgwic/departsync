@@ -24,7 +24,7 @@ use departsync_server::transit::{Ride, RideColour, TransitSource};
 use departsync_server::walk::Place;
 use serde_json::{Value, json};
 
-use common::{ac_transit, bart};
+use common::{ac_transit, bart, bay_ferry};
 
 const KEY: &str = "test-key";
 
@@ -664,6 +664,7 @@ fn bus_target() -> Value {
         "destination": "Jack London Square",
         "agency": "AC",
         "stopId": "50958",
+        "stopIds": ["50958"],
         "lines": {
             "72": {"colour": "#9e9e9e", "name": "72"},
             "12": {"colour": "#87d2df", "name": "12"},
@@ -680,6 +681,7 @@ fn bart_target_to_richmond() -> Value {
         "destination": "Richmond",
         "agency": "BA",
         "stopId": "900201",
+        "stopIds": ["900201"],
         "lines": {
             "Orange-N": {"colour": "#f29130"},
             "Red-N": {"colour": "#f20000"},
@@ -711,6 +713,7 @@ async fn makes_a_target_for_each_stop_that_a_way_starts_at() {
                     "destination": "Jack London Square",
                     "agency": "BA",
                     "stopId": "900202",
+                    "stopIds": ["900202"],
                     // Each train toward the south goes on from the platform
                     // to 12th Street.
                     "lines": {
@@ -814,6 +817,7 @@ async fn a_target_holds_the_lines_of_the_timetable_that_go_on_to_the_end_of_a_ri
             "destination": "Work",
             "agency": "AC",
             "stopId": "50958",
+            "stopIds": ["50958"],
             "lines": {
                 "72": {"colour": "#249870", "name": "72"},
                 "12": {"colour": "#2b589c", "name": "12"},
@@ -1977,6 +1981,199 @@ fn the_colours_of_an_answer_are_those_of_the_lines_of_the_timetables() {
     expected.set("AC", "72-owl", "#bb4477");
     expected.set("BA", "Red-N", "#f20000");
     assert_eq!(colours_in_answer(&seen, &agencies), expected);
+}
+
+/// The point that the Routes API gives for the station MacArthur.
+const STATION_MACARTHUR: (f64, f64) = (37.8288, -122.2671);
+
+/// A point at the station 12th Street / Oakland City Center.
+const STATION_12TH: (f64, f64) = (37.8035, -122.2716);
+
+/// Gate G of the Ferry Building in San Francisco, and three ferry
+/// terminals.
+const GATE_G: (f64, f64) = (37.79439, -122.39093);
+const OAKLAND_FERRY: (f64, f64) = (37.79509, -122.27976);
+const RICHMOND_FERRY: (f64, f64) = (37.90951, -122.35925);
+const VALLEJO_FERRY: (f64, f64) = (38.10012, -122.26263);
+
+/// A ride on `line` of `agency` that ends at its last stop.
+fn ride_on(agency: &str, line: &str, vehicle: &str, from: (f64, f64), to: (f64, f64)) -> Ride {
+    Ride {
+        agency: agency.to_string(),
+        line: line.to_string(),
+        vehicle: vehicle.to_string(),
+        from: place(from),
+        to: place(to),
+        entrance: None,
+        seconds_from_last_stop: Some(0),
+    }
+}
+
+/// What a test reads of a target: its name, its first stop, its stops and
+/// its lines, in their order.
+type StationTarget = (Vec<String>, String, Vec<String>, Vec<String>);
+
+/// The targets for `rides` with the timetable `files` of the agency `code`.
+fn station_targets(files: &common::Files, code: &str, rides: &[Ride]) -> Vec<StationTarget> {
+    let timetable = Timetable::from_zip(&files.zip()).unwrap();
+    let agencies = [Agency {
+        code,
+        via: None,
+        timetable: &timetable,
+    }];
+    targets(rides, &agencies, "Work", &LineColours::default())
+        .into_iter()
+        .map(|target| {
+            let lines = target.lines.into_iter().map(|line| line.id).collect();
+            (target.stop, target.stop_id, target.stop_ids, lines)
+        })
+        .collect()
+}
+
+fn texts(texts: &[&str]) -> Vec<String> {
+    texts.iter().map(|text| text.to_string()).collect()
+}
+
+#[test]
+fn the_platforms_of_a_station_that_serve_the_destination_are_one_target() {
+    const BART: &str = "Bay Area Rapid Transit";
+    // From 19th Street the Yellow line leaves for MacArthur from platform
+    // 3, and the Red and the Orange line leave from platform 1.
+    let yellow = ride_on(BART, "Yellow-N", "SUBWAY", STATION_19TH, STATION_MACARTHUR);
+    let red = ride_on(BART, "Red-N", "SUBWAY", STATION_19TH, STATION_MACARTHUR);
+
+    assert_eq!(
+        station_targets(&bart(), "BA", &[yellow.clone(), red.clone()]),
+        [(
+            texts(&["19th Street", "Oakland"]),
+            "900203".to_string(),
+            texts(&["900203", "900201"]),
+            texts(&["Yellow-N", "Red-N", "Orange-N"]),
+        )]
+    );
+    // The stop of the first way comes first.
+    assert_eq!(
+        station_targets(&bart(), "BA", &[red.clone(), yellow]),
+        [(
+            texts(&["19th Street", "Oakland"]),
+            "900201".to_string(),
+            texts(&["900201", "900203"]),
+            texts(&["Red-N", "Yellow-N", "Orange-N"]),
+        )]
+    );
+    // The routing service names one line.  The other platform is in the
+    // target all the same: the timetable has a line from it to MacArthur.
+    assert_eq!(
+        station_targets(&bart(), "BA", &[red]),
+        [(
+            texts(&["19th Street", "Oakland"]),
+            "900201".to_string(),
+            texts(&["900201", "900203"]),
+            texts(&["Red-N", "Orange-N", "Yellow-N"]),
+        )]
+    );
+}
+
+#[test]
+fn a_platform_from_which_no_line_goes_on_to_the_destination_is_left_out() {
+    // No train goes from platform 2 or 3 of 19th Street to Richmond.
+    let ride = ride_on(
+        "Bay Area Rapid Transit",
+        "Red-N",
+        "SUBWAY",
+        STATION_19TH,
+        RICHMOND,
+    );
+
+    assert_eq!(
+        station_targets(&bart(), "BA", &[ride]),
+        [(
+            texts(&["19th Street", "Oakland"]),
+            "900201".to_string(),
+            texts(&["900201"]),
+            texts(&["Red-N", "Orange-N"]),
+        )]
+    );
+}
+
+#[test]
+fn stops_that_are_no_part_of_a_station_are_a_target_each() {
+    const BART: &str = "Bay Area Rapid Transit";
+    // The timetable names no station for the platforms of 12th Street.
+    let rides = [
+        ride_on(BART, "Yellow-N", "SUBWAY", STATION_12TH, STATION_MACARTHUR),
+        ride_on(BART, "Red-N", "SUBWAY", STATION_12TH, STATION_MACARTHUR),
+    ];
+    let name = stop_rows("12th Street / Oakland City Center");
+
+    assert_eq!(
+        station_targets(&bart(), "BA", &rides),
+        [
+            (
+                name.clone(),
+                "900103".to_string(),
+                texts(&["900103"]),
+                texts(&["Yellow-N"]),
+            ),
+            (
+                name,
+                "900101".to_string(),
+                texts(&["900101"]),
+                texts(&["Red-N", "Orange-N"]),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn the_gates_of_a_ferry_terminal_are_one_target_with_the_name_of_the_terminal() {
+    const FERRY: &str = "San Francisco Bay Ferry";
+    // Line OA leaves for Oakland from Gate G and from Gate E.  Gate F has
+    // no boat to Oakland.
+    let to_oakland = ride_on(FERRY, "OA", "FERRY", GATE_G, OAKLAND_FERRY);
+    assert_eq!(
+        station_targets(&bay_ferry(), "SB", &[to_oakland]),
+        [(
+            texts(&["San Francisco", "Ferry Building"]),
+            "72012".to_string(),
+            texts(&["72012", "72011"]),
+            texts(&["OA"]),
+        )]
+    );
+    // Line RCH leaves for Richmond from Gate E and from Gate F.  The stop
+    // that no way starts at comes after the other.
+    let to_richmond = ride_on(FERRY, "RCH", "FERRY", GATE_G, RICHMOND_FERRY);
+    assert_eq!(
+        station_targets(&bay_ferry(), "SB", &[to_richmond]),
+        [(
+            texts(&["San Francisco", "Ferry Building"]),
+            "72013".to_string(),
+            texts(&["72013", "72011"]),
+            texts(&["RCH"]),
+        )]
+    );
+}
+
+#[test]
+fn a_target_with_one_gate_has_the_name_of_the_gate() {
+    // Line VJO leaves for Vallejo from Gate E alone.
+    let ride = ride_on(
+        "San Francisco Bay Ferry",
+        "VJO",
+        "FERRY",
+        GATE_G,
+        VALLEJO_FERRY,
+    );
+
+    assert_eq!(
+        station_targets(&bay_ferry(), "SB", &[ride]),
+        [(
+            stop_rows("San Francisco Ferry Building Gate E"),
+            "72011".to_string(),
+            texts(&["72011"]),
+            texts(&["VJO"]),
+        )]
+    );
 }
 
 #[test]

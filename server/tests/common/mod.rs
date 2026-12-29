@@ -10,6 +10,10 @@
 //! `bart_at_pittsburg` and `ac_transit_at_11th_and_clay` hold trips of the
 //! saved feeds in `tests/data`, with the trip ids of those feeds.
 //! `round_trips` is made up.
+//!
+//! `bay_ferry` holds the gates of the Ferry Building in San Francisco and
+//! three lines of the San Francisco Bay Ferry, with trip ids that are made
+//! up here.
 
 // Each test file uses a part of this module.
 #![allow(dead_code)]
@@ -376,4 +380,63 @@ pub fn round_trips() -> Files {
          72-north,09:47:00,09:47:00,52999,6\n\
          72-north,09:52:00,09:52:00,50292,8\n",
     )
+}
+
+/// A part of the San Francisco Bay Ferry's timetable of December 2026.
+///
+/// The Ferry Building is a station, 7201, with three gates.  Line OA leaves
+/// for Oakland from Gate G and, once a day, from Gate E.  Line RCH leaves
+/// for Richmond from Gate E and from Gate F, and line VJO for Vallejo from
+/// Gate E alone.  The boats from Oakland end at Gate G.
+pub fn bay_ferry() -> Files {
+    bart()
+        .with(
+            "agency.txt",
+            "agency_id,agency_name,agency_url,agency_timezone\n\
+             SB,San Francisco Bay Ferry,https://sfbayferry.com,America/Los_Angeles\n",
+        )
+        .with(
+            "stops.txt",
+            "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station,platform_code\n\
+             7201,San Francisco Ferry Building,37.79476,-122.3922,1,,\n\
+             72011,San Francisco Ferry Building Gate E,37.795106,-122.391612,0,7201,E\n\
+             72012,San Francisco Ferry Building Gate G,37.79439,-122.39093,0,7201,G\n\
+             72013,San Francisco Ferry Building Gate F,37.79476,-122.39125,0,7201,F\n\
+             7209,Oakland Ferry Terminal,37.79509,-122.27976,0,,\n\
+             7211,Richmond Ferry Terminal,37.90951,-122.35925,0,,\n\
+             7212,Vallejo Ferry Terminal,38.10012,-122.26263,0,,\n",
+        )
+        .with(
+            "routes.txt",
+            "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n\
+             OA,SB,OA,Oakland & Alameda,4,4fab47\n\
+             RCH,SB,RCH,Richmond,4,004576\n\
+             VJO,SB,VJO,Vallejo,4,008c99\n",
+        )
+        .with(
+            "trips.txt",
+            "route_id,service_id,trip_id\n\
+             OA,weekday,oa-from-g\n\
+             OA,weekday,oa-from-e\n\
+             OA,weekday,oa-to-g\n\
+             RCH,weekday,rch-from-e\n\
+             RCH,weekday,rch-from-f\n\
+             VJO,weekday,vjo-from-e\n",
+        )
+        .with(
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+             oa-from-g,7:05:00,7:05:00,72012,1\n\
+             oa-from-g,7:30:00,7:30:00,7209,2\n\
+             oa-from-e,10:05:00,10:05:00,72011,1\n\
+             oa-from-e,10:30:00,10:30:00,7209,2\n\
+             oa-to-g,6:30:00,6:30:00,7209,1\n\
+             oa-to-g,6:55:00,6:55:00,72012,2\n\
+             rch-from-e,7:15:00,7:15:00,72011,1\n\
+             rch-from-e,7:50:00,7:50:00,7211,2\n\
+             rch-from-f,9:35:00,9:35:00,72013,1\n\
+             rch-from-f,10:10:00,10:10:00,7211,2\n\
+             vjo-from-e,7:00:00,7:00:00,72011,1\n\
+             vjo-from-e,8:00:00,8:00:00,7212,2\n",
+        )
 }

@@ -240,16 +240,16 @@ async fn answers_with_the_departures_of_the_asked_lines() {
         body,
         json!({
             "agency": "BA",
-            "stop": "900201",
+            "stops": ["900201"],
             "server_time": BART_FEED_TIME,
             "feed_time": BART_FEED_TIME,
             "departures": [
-                {"line": "Red-N", "time": 1798135555, "trip": "1965678"},
-                {"line": "Orange-N", "time": 1798136083, "trip": "1965380"},
-                {"line": "Red-N", "time": 1798136595, "trip": "1965679"},
-                {"line": "Orange-N", "time": 1798137283, "trip": "1965381"},
-                {"line": "Red-N", "time": 1798137795, "trip": "1965680"},
-                {"line": "Orange-N", "time": 1798138483, "trip": "1965382"},
+                {"stop": "900201", "line": "Red-N", "time": 1798135555, "trip": "1965678"},
+                {"stop": "900201", "line": "Orange-N", "time": 1798136083, "trip": "1965380"},
+                {"stop": "900201", "line": "Red-N", "time": 1798136595, "trip": "1965679"},
+                {"stop": "900201", "line": "Orange-N", "time": 1798137283, "trip": "1965381"},
+                {"stop": "900201", "line": "Red-N", "time": 1798137795, "trip": "1965680"},
+                {"stop": "900201", "line": "Orange-N", "time": 1798138483, "trip": "1965382"},
             ],
         })
     );
@@ -268,12 +268,12 @@ async fn a_departure_has_the_colour_that_the_server_holds_for_its_line() {
     };
     let with_red = |red: Option<&str>| {
         let mut expected = json!([
-            {"line": "Red-N", "time": 1798135555, "trip": "1965678"},
-            {"line": "Orange-N", "time": 1798136083, "trip": "1965380"},
-            {"line": "Red-N", "time": 1798136595, "trip": "1965679"},
-            {"line": "Orange-N", "time": 1798137283, "trip": "1965381"},
-            {"line": "Red-N", "time": 1798137795, "trip": "1965680"},
-            {"line": "Orange-N", "time": 1798138483, "trip": "1965382"},
+            {"stop": "900201", "line": "Red-N", "time": 1798135555, "trip": "1965678"},
+            {"stop": "900201", "line": "Orange-N", "time": 1798136083, "trip": "1965380"},
+            {"stop": "900201", "line": "Red-N", "time": 1798136595, "trip": "1965679"},
+            {"stop": "900201", "line": "Orange-N", "time": 1798137283, "trip": "1965381"},
+            {"stop": "900201", "line": "Red-N", "time": 1798137795, "trip": "1965680"},
+            {"stop": "900201", "line": "Orange-N", "time": 1798138483, "trip": "1965382"},
         ]);
         for departure in expected.as_array_mut().unwrap() {
             if let (Some(red), "Red-N") = (red, departure["line"].as_str().unwrap()) {
@@ -374,6 +374,47 @@ async fn a_train_that_ends_at_the_stop_is_listed_by_a_server_without_timetables(
     assert_eq!(departure_count(server, "agency=BA&stop=903801").await, 4);
 }
 
+/// The answer for two platforms of 19th St Oakland has the departures at
+/// both, each with its platform.
+#[tokio::test]
+async fn the_stop_parameter_takes_several_stops() {
+    let server = start().await;
+    let query = "/v1/departures?agency=BA&stop=900201,900203&lines=Red-N,Yellow-N";
+    let (status, body) = get_json(server, query).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({
+            "agency": "BA",
+            "stops": ["900201", "900203"],
+            "server_time": BART_FEED_TIME,
+            "feed_time": BART_FEED_TIME,
+            "departures": [
+                {"stop": "900201", "line": "Red-N", "time": 1798135555, "trip": "1965678"},
+                {"stop": "900203", "line": "Yellow-N", "time": 1798135701, "trip": "1965319"},
+                {"stop": "900203", "line": "Yellow-N", "time": 1798136113, "trip": "1965254"},
+                {"stop": "900201", "line": "Red-N", "time": 1798136595, "trip": "1965679"},
+                {"stop": "900203", "line": "Yellow-N", "time": 1798136809, "trip": "1965320"},
+                {"stop": "900203", "line": "Yellow-N", "time": 1798137313, "trip": "1965255"},
+                {"stop": "900201", "line": "Red-N", "time": 1798137795, "trip": "1965680"},
+                {"stop": "900203", "line": "Yellow-N", "time": 1798138009, "trip": "1965321"},
+                {"stop": "900203", "line": "Yellow-N", "time": 1798138513, "trip": "1965256"},
+            ],
+        })
+    );
+}
+
+#[tokio::test]
+async fn spaces_empty_items_and_repeats_in_stop_are_ignored() {
+    let server = start().await;
+    let query = "/v1/departures?agency=BA&stop=%20900203%20,,900201,900203,";
+    let (status, body) = get_json(server, query).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["stops"], json!(["900203", "900201"]));
+    // Platform 1 has 6 departures in the hour and platform 3 has 6.
+    assert_eq!(body["departures"].as_array().unwrap().len(), 12);
+}
+
 #[tokio::test]
 async fn the_lines_parameter_limits_the_answer() {
     let server = start().await;
@@ -438,6 +479,9 @@ async fn refuses_a_request_without_agency_or_stop() {
         "agency=&stop=900201",
         "agency=BA",
         "agency=BA&stop=",
+        // A stop parameter that names no stop.
+        "agency=BA&stop=,",
+        "agency=BA&stop=%20",
         "",
     ] {
         assert_error(server, query, StatusCode::BAD_REQUEST).await;

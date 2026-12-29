@@ -8,7 +8,7 @@ use departsync_server::gtfs_rt::{
 use departsync_server::timetable::{Fit, Share, Timetable, TimetableError, metres_between};
 use departsync_server::walk::Place;
 
-use common::{ac_transit, bart, round_trips};
+use common::{ac_transit, bart, bay_ferry, round_trips};
 
 /// The first second of 2027-01-10 in UTC, the last day of the BART
 /// timetable.
@@ -406,6 +406,82 @@ fn the_calls_of_a_trip_are_put_in_the_order_of_their_numbers() {
         boarding_stop(&timetable, "12", broadway_at_3rd, broadway_at_12th).as_deref(),
         Some("59393")
     );
+}
+
+/// The ids of the stops of the station of `stop_id`.
+fn station_stop_ids<'a>(timetable: &'a Timetable, stop_id: &str) -> Vec<&'a str> {
+    let stops = timetable.station_stops(stop_id);
+    stops.iter().map(|stop| stop.id.as_str()).collect()
+}
+
+/// The name of the station of the stop `stop_id`.
+fn station_name<'a>(timetable: &'a Timetable, stop_id: &str) -> Option<&'a str> {
+    let stops = timetable.station_stops(stop_id);
+    let stop = stops.iter().find(|stop| stop.id == stop_id).unwrap();
+    timetable.station_name(stop)
+}
+
+#[test]
+fn the_stops_of_a_station_are_those_with_its_id_as_their_parent() {
+    let timetable = read(&bart());
+
+    // 19th Street has three platforms.  Its row without a position is not
+    // a stop, and the station's own row is no part of the station.
+    for platform in ["900201", "900202", "900203"] {
+        assert_eq!(
+            station_stop_ids(&timetable, platform),
+            ["900201", "900202", "900203"],
+            "{platform}"
+        );
+        assert_eq!(
+            station_name(&timetable, platform),
+            Some("19th Street Oakland")
+        );
+    }
+    assert_eq!(station_stop_ids(&timetable, "900209"), ["900209"]);
+    assert_eq!(station_name(&timetable, "900209"), None);
+    assert!(station_stop_ids(&timetable, "900200").is_empty());
+    assert!(station_stop_ids(&timetable, "nowhere").is_empty());
+
+    let ferry = read(&bay_ferry());
+    assert_eq!(
+        station_stop_ids(&ferry, "72012"),
+        ["72011", "72012", "72013"]
+    );
+    assert_eq!(
+        station_name(&ferry, "72012"),
+        Some("San Francisco Ferry Building")
+    );
+}
+
+#[test]
+fn a_stop_that_is_no_part_of_a_station_is_alone() {
+    // The file names no station for the platforms of 12th Street.
+    let timetable = read(&bart());
+    assert_eq!(station_stop_ids(&timetable, "900101"), ["900101"]);
+    assert_eq!(station_name(&timetable, "900101"), None);
+
+    // AC Transit's file has no column for the station.
+    let timetable = read(&ac_transit());
+    assert_eq!(station_stop_ids(&timetable, "50958"), ["50958"]);
+    assert_eq!(station_name(&timetable, "50958"), None);
+}
+
+#[test]
+fn a_station_has_a_name_also_without_a_position_and_none_without_a_row() {
+    // The station `S` has no position, and the station `T` has no row.
+    let stops = "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n\
+                 S,Central,,,1,\n\
+                 900201,Central platform 1,37.808065,-122.268720,0,S\n\
+                 900202,Central platform 2,37.808060,-122.268722,0,S\n\
+                 904601,Richmond,37.936795,-122.353004,0,T\n\
+                 904602,Richmond,37.936731,-122.353117,0,T\n";
+    let timetable = read(&bart().with("stops.txt", stops));
+
+    assert_eq!(station_stop_ids(&timetable, "900202"), ["900201", "900202"]);
+    assert_eq!(station_name(&timetable, "900202"), Some("Central"));
+    assert_eq!(station_stop_ids(&timetable, "904601"), ["904601", "904602"]);
+    assert_eq!(station_name(&timetable, "904601"), None);
 }
 
 #[test]

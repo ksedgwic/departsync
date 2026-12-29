@@ -1,14 +1,15 @@
 # departsync server
 
 The server answers the watch app's requests.  It has five calls: the
-departures at one stop, the walking time between two places, the
+departures at a stop, the walking time between two places, the
 targets for a destination, the state of its timetables, and an
 agency's logo.
 
-The watch's dial shows the next hour at one stop.  A transit agency's
-live feed holds every trip of the agency: about 40 kB for BART and
-300 kB for AC Transit by day.  The server reads the feed and returns
-the entries for one stop and the asked lines, a few hundred bytes.
+The watch's dial shows the next hour at one stop, or at the platforms
+of one station.  A transit agency's live feed holds every trip of the
+agency: about 40 kB for BART and 300 kB for AC Transit by day.  The
+server reads the feed and returns the entries for the asked stops and
+lines, a few hundred bytes.
 
 The dial also shows the user's walking time to the stop.  The server
 asks Google's Routes API for the walking route, so the key for that
@@ -16,13 +17,14 @@ service stays on the server.
 
 A target is what the watch app needs to show one stop: the stop's id
 in the live feed, the lines to keep, and the place where the walk to
-the stop ends.  The setup call makes targets from the watch's position
-and the name of a destination.  It asks Google's Places API where the
-destination is, and Google's Routes API for the ways there by public
-transit.  The ways can also start at a place that the user names.
-Google names a stop by its position and a line by its name.  The
-server looks both up in the agency's timetable, which gives the ids
-that the live feed uses.
+the stop ends.  At a station a target holds each platform or gate
+from which a line leaves for the destination.  The setup call makes
+targets from the watch's position and the name of a destination.  It
+asks Google's Places API where the destination is, and Google's
+Routes API for the ways there by public transit.  The ways can also
+start at a place that the user names.  Google names a stop by its
+position and a line by its name.  The server looks both up in the
+agency's timetable, which gives the ids that the live feed uses.
 
 A client shows an agency's logo with the name of a stop.  The server
 holds the logos as files, so a logo for another agency needs no new
@@ -140,29 +142,32 @@ In its default format nginx's access log holds the address of each
 request.  So it shows which stop was asked for.  It shows neither the
 token nor the body of a walk request or a setup request.
 
-## Departures at one stop
+## Departures at a stop
 
 ```
-GET /v1/departures?agency=BA&stop=900201&lines=Red-N,Orange-N
+GET /v1/departures?agency=BA&stop=900201,900203&lines=Red-N,Yellow-N
 ```
 
 | Parameter | Meaning |
 |---|---|
 | `agency` | The agency's code at the feed source: letters and digits, at most 8.  511.org uses `BA` for BART and `AC` for AC Transit. |
-| `stop` | The stop's `stop_id` in the feed.  For BART it names one platform.  For a bus it names the stop on one side of the street. |
-| `lines` | Optional.  The lines to keep, as the feed names them in `route_id`, separated by commas.  Without it, or when it is empty, the answer has every line at the stop.  A name is escaped like any query value, so it may hold a space or a slash.  A name that holds a comma cannot be asked for. |
+| `stop` | The stop's `stop_id` in the feed, or the ids of several stops, separated by commas: the stops of a target.  For BART an id names one platform.  For a bus it names the stop on one side of the street.  An id that holds a comma cannot be asked for. |
+| `lines` | Optional.  The lines to keep, as the feed names them in `route_id`, separated by commas.  Without it, or when it is empty, the answer has every line at the stops.  Each line is kept at each asked stop.  A name is escaped like any query value, so it may hold a space or a slash.  A name that holds a comma cannot be asked for. |
+
+In `stop` and in `lines` the spaces around an item do not count, and
+an empty item and one that came before are left out.
 
 The answer:
 
 ```json
 {
   "agency": "BA",
-  "stop": "900201",
+  "stops": ["900201", "900203"],
   "server_time": 1798163993,
   "feed_time": 1798163993,
   "departures": [
-    {"line": "Red-N", "time": 1798164483, "trip": "1965702", "colour": "#f20000"},
-    {"line": "Orange-N", "time": 1798164950, "trip": "1965404"}
+    {"stop": "900201", "line": "Red-N", "time": 1798164483, "trip": "1965702", "colour": "#f20000"},
+    {"stop": "900203", "line": "Yellow-N", "time": 1798164950, "trip": "1965278"}
   ]
 }
 ```
@@ -173,7 +178,9 @@ All times are seconds since the Unix epoch.
 |---|---|
 | `server_time` | The server's clock when it made the answer.  A client that subtracts it from a departure's `time` gets the time left, whatever its own clock says. |
 | `feed_time` | When the feed was made.  `null` when the feed does not say.  The server passes on a feed of any age; a client that wants to know how old the predictions are compares `feed_time` with `server_time`. |
-| `departures` | The departures from `server_time` to 60 minutes later, earliest first. |
+| `stops` | The asked stops, in the order of the request. |
+| `departures` | The departures at the asked stops from `server_time` to 60 minutes later, earliest first. |
+| `stop` | The stop that the vehicle leaves from: one of the asked stops. |
 | `line` | The trip's `route_id` in the feed.  Empty when the feed gives none. |
 | `time` | The predicted departure.  When the feed gives only an arrival time for the stop, it is the arrival time. |
 | `trip` | The trip's `trip_id` in the feed.  It stays the same from one feed to the next, so a client can follow one vehicle.  Empty when the feed gives none. |
@@ -209,7 +216,7 @@ that holds a sentence.
 
 | Status | Cause |
 |---|---|
-| 400 | `agency` or `stop` is missing or empty, `agency` is not an agency code, or a parameter is given twice. |
+| 400 | `agency` or `stop` is missing or names nothing, `agency` is not an agency code, or a parameter is given twice. |
 | 401 | The server has an access token and the request does not carry it. |
 | 502 | The feed could not be fetched or is not a GTFS-realtime feed.  The server writes the cause to its standard error.  It gives up on the feed source after 10 seconds, so this answer can take that long. |
 
@@ -315,6 +322,14 @@ The server makes the targets in these steps:
    time of the request, and each at one stop.  Another line of the
    timetable serves the same ride at another time, and a line of the
    ways can call at several stops near the user.
+7. A stop can be a part of a station: a platform of a train station,
+   or a gate of a ferry terminal.  The timetable names the station in
+   the stop's `parent_station`.  Such a station becomes one target,
+   with each of its stops that has a line by the rule of step 6, and
+   with the lines of them all.  Trains to one destination can leave
+   from two platforms, and a ferry line from two gates.  A stop of
+   the station from which no line goes on to the end of a ride is
+   not in the target: the platform for the other direction is one.
 
 The answer:
 
@@ -332,6 +347,7 @@ The answer:
       "destination": "Jack London Square",
       "agency": "AC",
       "stopId": "50958",
+      "stopIds": ["50958"],
       "lines": {
         "12": {"colour": "#87d2df", "name": "12"},
         "72M": {"colour": "#2b589c", "name": "72M"}
@@ -348,13 +364,15 @@ The answer:
 |---|---|
 | `origin` | Only with `origin` in the request: the place where the ways start, with `name`, `address` and `place` as for `destination`.  A client that sent `origin` can tell by this field that the server took it: a server without the field in its answer made the targets from `from`. |
 | `destination` | The place that the targets lead to.  `name` and `address` are the Places API's, in English.  With `to` in the request, `place` is `to`, `name` is the request's `destination` and `address` is empty. |
-| `targets` | One target for each stop that a ride of step 6 starts at, in the order of the Routes API's ways.  A target has the form in which the watch app keeps its targets. |
-| `stop` | The stop's name in the timetable, on one or two rows for the dial.  A note in brackets at the end of the name is left out. |
+| `targets` | One target for each stop or station that a ride of step 6 starts at, in the order of the Routes API's ways.  A target has the form in which the watch app keeps its targets. |
+| `stop` | The stop's name in the timetable, on one or two rows for the dial.  A note in brackets at the end of the name is left out.  For a target with several stops it is the station's name, because the stops of a station can have names of their own, such as `San Francisco Ferry Building Gate E`. |
 | `via` | The word of `DEPARTSYNC_AGENCIES` for the agency.  Without one it is the kind of vehicle: `bus`, `train`, `light rail`, `ferry`, `cable car` or `transit`. |
 | `destination` (of a target) | The `name` of the place. |
-| `agency`, `stopId` | The agency's code and the stop's `stop_id`, as the departures call takes them. |
-| `lines` | The lines to keep, each under its `route_id`: first the lines of the ways in their order, then the other lines in the order of the timetable.  A line can be in several targets.  `colour` is the colour that the Routes API gave the line, in this answer or in an earlier one, or else the timetable's, or else grey.  "Line colours" says how the server keeps it.  A colour in which red, green and blue are each below `40` of `ff` is passed over, because the dial draws a line's box on black.  `name` is the line's name when it has at most 3 characters.  A longer name does not fit into the dial's box for a line, and the field is left out. |
-| `entrance` | The place where the walk on the street ends.  The Routes API ends the walk to a station with a step that it words as `Take entrance` and the entrance's name.  When the last step on foot before the ride is such a step, `entrance` is the place where it starts.  Otherwise it is the stop. |
+| `agency` | The agency's code, as the departures call takes it. |
+| `stopIds` | The `stop_id` of each stop of the target, as the departures call takes them: first the stops that the ways start at, in the order of the ways, then the station's other stops in the order of the timetable.  One id for a stop that is no part of a station. |
+| `stopId` | The first of `stopIds`, for a client that asks for the departures at one stop. |
+| `lines` | The lines to keep, each under its `route_id`: first the lines of the ways in their order, then the other lines, stop by stop, in the order of the timetable.  A line can be in several targets.  `colour` is the colour that the Routes API gave the line, in this answer or in an earlier one, or else the timetable's, or else grey.  "Line colours" says how the server keeps it.  A colour in which red, green and blue are each below `40` of `ff` is passed over, because the dial draws a line's box on black.  `name` is the line's name when it has at most 3 characters.  A longer name does not fit into the dial's box for a line, and the field is left out. |
+| `entrance` | The place where the walk on the street ends.  The Routes API ends the walk to a station with a step that it words as `Take entrance` and the entrance's name.  When the last step on foot before the ride is such a step, `entrance` is the place where it starts.  Otherwise it is the stop.  For a target with several stops it comes from the first way that starts at one of them, and so does `secondsToPlatform`. |
 | `secondsToPlatform` | The time of that step: from the entrance to the platform.  0 at a stop on the street.  A step of more than an hour is not taken as an entrance. |
 | `warnings` | The problems of the timetables that the targets come from, and of each agency that has no timetable, one sentence for each.  "Timetables" lists the sentences. |
 
@@ -601,6 +619,20 @@ agency and whoever runs the server.
 - The setup call asks for the ways that leave at the time of the
   request.  A stop gets a target only when one of those ways starts
   at it.
+- A target of a station has one entrance and one time to the
+  platform, those of the first way.  Another platform of the target
+  can be further from the entrance.
+- The departures call keeps each asked line at each asked stop.  A
+  target of a station holds a line for the stop from which it goes on
+  to the destination.  When the same line also leaves another stop of
+  the target in another direction, the answer lists those departures
+  as well.  The timetables of BART, Caltrain and the San Francisco
+  Bay Ferry of December 2026 have no such case: BART gives a line
+  one id for each direction, and of Caltrain's two platforms a target
+  holds one.
+- A station is known by `parent_station` alone.  Stops that the
+  timetable does not join, such as the two bus stops of a street
+  corner, stay a target each.
 - A target holds every line of the timetable that goes on from its
   stop to the end of a ride, also a line that runs only at night or
   on some days, and one that takes much longer to get there.  A ride

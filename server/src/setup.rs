@@ -5,7 +5,7 @@ use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
 use crate::colours::{LineColours, shows_on_black};
-use crate::timetable::{Boarding, Timetable};
+use crate::timetable::{Boarding, Line, Stop, Timetable};
 use crate::transit::{Ride, RideColour};
 use crate::walk::Place;
 
@@ -25,20 +25,27 @@ const MAX_ROW_CHARS: usize = 14;
 /// destination.
 const MAX_EXTRA_WALK_SECONDS: u32 = 420;
 
-/// A target in the form in which the watch app saves it: one stop, and the
-/// lines that take the user from it toward one destination.
+/// A target in the form in which the watch app saves it: one stop, or the
+/// stops of one station, and the lines that take the user from there
+/// toward one destination.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Target {
-    /// The stop's name, on one or two rows.
+    /// The name of the stop, or of the station when the target holds
+    /// several of its stops, on one or two rows.
     pub stop: Vec<String>,
     /// The kind of transit, such as `BART` or `bus`.
     pub via: String,
     pub destination: String,
     /// The agency's code at the feed source.
     pub agency: String,
-    /// The stop's id in the agency's feed.
+    /// The first of `stop_ids`, for a client that asks for the departures
+    /// at one stop.
     pub stop_id: String,
+    /// The stops' ids in the agency's feed: first the stops that the
+    /// routing service's ways start at, in the order of the ways, then the
+    /// station's other stops, in the order of the timetable.
+    pub stop_ids: Vec<String>,
     /// The lines: first those of the routing service's ways, in the order
     /// of the ways, then the others, in the order of the timetable.
     #[serde(serialize_with = "lines_by_id")]
@@ -207,13 +214,16 @@ struct Found<'r, 't> {
 /// its way is more than `MAX_EXTRA_WALK_SECONDS` longer than the shortest
 /// such walk.
 ///
-/// Each stop that one of the remaining rides starts at becomes one target.
-/// Its lines come from the timetable: each line that takes riders on at the
-/// stop and goes on to a place where one of these rides ends.  The routing
-/// service names the lines of the ways that are best at the time of the
-/// request, and each at one stop.  Another line of the timetable serves the
-/// same ride at another time, and a line of the ways can call at several
-/// stops near the user.
+/// Each station that one of the remaining rides starts at becomes one
+/// target, and so does each such stop that is no part of a station.  The
+/// target's stops and lines come from the timetable.  Its stops are the
+/// stops of the station at which a line takes riders on and goes on to a
+/// place where one of these rides ends: trains to one destination can leave
+/// from two platforms, and a ferry line from two gates.  Its lines are those
+/// lines.  The routing service names the lines of the ways that are best at
+/// the time of the request, and each at one stop.  Another line of the
+/// timetable serves the same ride at another time, and a line of the ways
+/// can call at several stops near the user.
 ///
 /// A line has the colour that `colours` holds for it: the routing service's
 /// colour, from this answer or an earlier one.  Without it the colour is the
@@ -262,19 +272,36 @@ pub fn targets(
         let stop = first.boarding.stop;
         if targets
             .iter()
-            .any(|target| target.agency == agency.code && target.stop_id == stop.id)
+            .any(|target| target.agency == agency.code && target.stop_ids.contains(&stop.id))
         {
             continue;
         }
-        let from_stop = agency.timetable.lines_from(&stop.id, &ends);
+        // The stops of the station from which a line goes on, each with
+        // those lines.  The stop of this ride is one of them.
+        let mut served: Vec<(&Stop, Vec<&Line>)> = agency
+            .timetable
+            .station_stops(&stop.id)
+            .into_iter()
+            .map(|stop| (stop, agency.timetable.lines_from(&stop.id, &ends)))
+            .filter(|(_, lines)| !lines.is_empty())
+            .collect();
+        if !served.iter().any(|(other, _)| other.id == stop.id) {
+            continue;
+        }
+        // The stops of the rides come first, in the order of the ways.
+        let of_this_agency = || kept.iter().filter(|way| way.agency.code == agency.code);
+        served.sort_by_key(|(stop, _)| {
+            of_this_agency()
+                .position(|way| way.boarding.stop.id == stop.id)
+                .unwrap_or(usize::MAX)
+        });
+        let from_station = || served.iter().flat_map(|(_, lines)| lines.iter().copied());
         // The lines of the rides come first, in the order of the ways.
-        let of_rides = kept
-            .iter()
-            .filter(|way| way.agency.code == agency.code)
+        let of_rides = of_this_agency()
             .map(|way| way.boarding.line)
-            .filter(|line| from_stop.iter().any(|known| known.id == line.id));
+            .filter(|line| from_station().any(|known| known.id == line.id));
         let mut lines: Vec<TargetLine> = Vec::new();
-        for line in of_rides.chain(from_stop.iter().copied()) {
+        for line in of_rides.chain(from_station()) {
             if lines.iter().any(|known| known.id == line.id) {
                 continue;
             }
@@ -294,8 +321,14 @@ pub fn targets(
                 },
             });
         }
+        // A station's stops can have names of their own, such as the gates
+        // of a ferry terminal.
+        let name = match agency.timetable.station_name(stop) {
+            Some(station) if served.len() > 1 => station,
+            _ => &stop.name,
+        };
         targets.push(Target {
-            stop: stop_rows(&stop.name),
+            stop: stop_rows(name),
             via: agency
                 .via
                 .unwrap_or_else(|| vehicle_word(&first.ride.vehicle))
@@ -303,6 +336,7 @@ pub fn targets(
             destination: destination.to_string(),
             agency: agency.code.to_string(),
             stop_id: stop.id.clone(),
+            stop_ids: served.iter().map(|(stop, _)| stop.id.clone()).collect(),
             lines,
             entrance: rounded(
                 first
