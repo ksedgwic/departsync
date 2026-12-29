@@ -4,7 +4,7 @@
     "via": "BART",
     "destination": "Richmond",
     "agency": "BA",
-    "stopId": "900201",
+    "stopIds": ["900201"],
     "lines": {
       "Red-N": {"colour": "#f20000"},
       "Orange-N": {"colour": "#f29130"}
@@ -17,7 +17,7 @@
     "via": "BART",
     "destination": "SF",
     "agency": "BA",
-    "stopId": "900202",
+    "stopIds": ["900202"],
     "lines": {
       "Red-S": {"colour": "#f20000"},
       "Yellow-S": {"colour": "#f2f230"}
@@ -30,7 +30,7 @@
     "via": "bus",
     "destination": "Jack London Sq",
     "agency": "AC",
-    "stopId": "50958",
+    "stopIds": ["50958"],
     "lines": {
       "12": {"colour": "#87d2df", "name": "12"},
       "72": {"colour": "#66bb6a", "name": "72"},

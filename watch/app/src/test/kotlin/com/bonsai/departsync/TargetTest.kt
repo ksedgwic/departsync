@@ -2,6 +2,7 @@ package com.bonsai.departsync
 
 import com.bonsai.departsync.dial.Line
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -35,16 +36,41 @@ class TargetTest {
     @Test
     fun aFileHoldsItsTargetsInItsOrder() {
         val target = """{"stop": ["Main St & 1st St"], "via": "bus", "destination": "%s", "agency": "XX",
-            "stopId": "55555", "lines": {"7": {"colour": "#87D2DF", "name": "7"}},
+            "stopIds": ["55555", "55556"], "lines": {"7": {"colour": "#87D2DF", "name": "7"}},
             "entrance": {"latitude": 37.81, "longitude": -122.27}, "secondsToPlatform": 0}"""
         val targets = targetsFromJson("[${target.format("Harbor")}, ${target.format("Hills")}]")!!
 
         assertEquals(listOf("Harbor", "Hills"), targets.map { it.destination })
         val harbor = targets[0]
         assertEquals(listOf("Main St & 1st St"), harbor.stop)
+        assertEquals(listOf("55555", "55556"), harbor.stopIds)
         assertEquals(mapOf("7" to Line(0xFF87D2DF, "7")), harbor.lines)
         assertEquals(Position(37.81, -122.27), harbor.entrance)
         assertEquals(0, harbor.secondsToPlatform)
+    }
+
+    @Test
+    fun aFileWithOneStopIdForATargetIsRead() {
+        // The form of a file from before a target could hold several stops.
+        val older = example.replace(Regex(""""stopIds": \["(\d+)"]"""), """"stopId": "$1"""")
+        assertTrue(older, older != example && !older.contains("stopIds"))
+
+        assertEquals(SAMPLE_TARGETS, targetsFromJson(older))
+    }
+
+    @Test
+    fun besideStopIdsAStopIdIsNotRead() {
+        // The server's setup call gives both.
+        val both = exampleWith(""""stopIds": ["900201"],""", """"stopId": "900203", "stopIds": ["900201"],""")
+
+        assertEquals(SAMPLE_TARGETS, targetsFromJson(both))
+    }
+
+    @Test
+    fun aTargetWithoutAStopIsRefused() {
+        assertRefused(exampleWith(""""stopIds": ["900201"]""", """"stopIds": []"""))
+        assertRefused(exampleWith(""""stopIds": ["900201"]""", """"stopId": "900201", "stopIds": []"""))
+        assertRefused(exampleWith(""""stopIds": ["900201"],""", ""))
     }
 
     @Test
@@ -95,7 +121,9 @@ class TargetTest {
 
     @Test
     fun aMisspelledOrMissingKeyIsRefused() {
-        assertRefused(exampleWith("\"stopId\"", "\"stopID\""))
+        assertRefused(exampleWith("\"stopIds\"", "\"stopIDs\""))
+        // Also beside the key's older form: the misspelled key is not left unread.
+        assertRefused(exampleWith(""""stopIds": ["900201"]""", """"stopId": "900201", "stopIDs": ["900201"]"""))
         assertRefused(exampleWith("\"via\": \"BART\",", ""))
     }
 
@@ -117,7 +145,7 @@ class TargetTest {
             via = "ferry",
             destination = "Île d'Or",
             agency = "XX",
-            stopId = "Q 1/2",
+            stopIds = listOf("Q 1/2", "Q,3"),
             lines = mapOf("Blue Line" to Line(0xFF0000FF), "7" to Line(0xFF00000A, "7")),
             entrance = Position(-33.856784, 151.215297),
             secondsToPlatform = 45,
@@ -131,6 +159,15 @@ class TargetTest {
 
         assertTrue(text, text.contains(""""7":{"colour":"#00000a","name":"7"}"""))
         assertTrue(text, text.contains(""""8":{"colour":"#f29130"}"""))
+    }
+
+    @Test
+    fun theTextForTargetsHoldsTheStopsUnderStopIds() {
+        val text = targetsToJson(listOf(TO_HARBOR, TO_HARBOR.copy(stopIds = listOf("55555", "55556"))))
+
+        assertTrue(text, text.contains(""""stopIds":["55555"],"""))
+        assertTrue(text, text.contains(""""stopIds":["55555","55556"],"""))
+        assertFalse(text, text.contains("\"stopId\""))
     }
 
     /** Fails when this machine has a `local-targets.json` that the app could not start with. */

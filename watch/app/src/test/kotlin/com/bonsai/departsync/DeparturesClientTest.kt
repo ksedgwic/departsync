@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
 /** The client against a stand-in for the server on this machine. */
 class DeparturesClientTest {
     private val target = Target(
-        listOf("19th Street", "Oakland"), "BART", "Richmond", "BA", "900201",
+        listOf("19th Street", "Oakland"), "BART", "Richmond", "BA", listOf("900201"),
         mapOf("Red-N" to Line(0xFFE53935), "Orange-N" to Line(0xFFFB8C00)),
         Position(37.8, -122.27), secondsToPlatform = 96,
     )
@@ -96,6 +96,32 @@ class DeparturesClientTest {
             ),
             answer,
         )
+    }
+
+    @Test
+    fun itAsksForEachStopOfAStationsTarget() {
+        // The answer names the stops, and each departure its stop.  The app reads neither.
+        body = """
+            {
+              "agency": "BA",
+              "stops": ["900302", "900304"],
+              "server_time": 1798163500,
+              "feed_time": 1798163480,
+              "departures": [
+                {"stop": "900304", "line": "Yellow-S", "time": 1798163900, "trip": "1965411"},
+                {"stop": "900302", "line": "Red-S", "time": 1798164283, "trip": "1965530"}
+              ]
+            }
+        """.trimIndent()
+        val fromTwoPlatforms = target.copy(
+            stopIds = listOf("900302", "900304"),
+            lines = mapOf("Red-S" to Line(0xFFE53935), "Yellow-S" to Line(0xFFFDD835)),
+        )
+
+        val answer = runBlocking { client.fetch(fromTwoPlatforms) }
+
+        assertEquals(listOf("GET /v1/departures?agency=BA&stop=900302%2C900304&lines=Red-S%2CYellow-S"), requests)
+        assertEquals(listOf(TimedDeparture("Yellow-S", 1798163900), TimedDeparture("Red-S", 1798164283)), answer.departures)
     }
 
     @Test

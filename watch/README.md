@@ -1,13 +1,13 @@
 # departsync watch app
 
 The app for a Wear OS watch, in Kotlin with Jetpack Compose.  A target
-is one stop and the lines that take the user from it to one
-destination.  The app holds a list of targets: those it was built
-with, and those that the user sets up on the watch.  It selects a
-target by the watch's position and shows that target's dial.  The
-departures come from the departsync server.  The user's time to the
-stop comes from the watch's position and from a walking route that
-the server looks up.
+is one stop, or the platforms or gates of one station, and the lines
+that take the user from there to one destination.  The app holds a
+list of targets: those it was built with, and those that the user
+sets up on the watch.  It selects a target by the watch's position
+and shows that target's dial.  The departures come from the
+departsync server.  The user's time to the stop comes from the
+watch's position and from a walking route that the server looks up.
 
 ## Selecting a target
 
@@ -120,8 +120,10 @@ The dial is redrawn once a second while it is on the screen.
 ## Departures
 
 While the dial is on the screen, the app asks the server's
-`/v1/departures` call for the target's stop and lines: at once, then a
-minute after each answer, and 15 seconds after a request that failed.
+`/v1/departures` call for the target's stops and lines: at once, then
+a minute after each answer, and 15 seconds after a request that
+failed.  The departures of a station's platforms or gates are on one
+dial.  The dial does not say which of them a departure leaves from.
 These times are counted by a clock that goes on while the watch's
 processor sleeps, as it does at times with the screen dimmed.  A
 request that became due during a sleep is made within a second after
@@ -345,9 +347,12 @@ Each target has:
 - `via`: the kind of transit, such as "BART" or "bus".  The dial
   writes it while the app has no logo of the agency.
 - `destination`: the destination's name.
-- `agency` and `stopId`: the agency's code and the stop's id, as the
-  server's departures call takes them.  The app asks for the agency's
-  logo by the code.
+- `agency` and `stopIds`: the agency's code and the ids of the stops,
+  as the server's departures call takes them.  A station's target
+  holds each platform or gate that a line to the destination leaves
+  from.  The app asks for the agency's logo by the code.  In the
+  place of `stopIds` a target can have `stopId` with one id, as
+  targets had it before they could hold several stops.
 - `lines`: the lines, each under its name in the agency's feed, with
   its colour as `#rrggbb`.  The chooser draws the line in this
   colour, and the dial does when the server sends no colour with a
@@ -376,10 +381,12 @@ near the user.
 
 - They come after the build's targets in the list.  The app selects
   among all of them alike.
-- Two targets with the same agency, stop id and destination are one
-  entry.  A target that is set up takes the place of a saved target
-  that is the same entry, and a build target that is the same entry
-  as a saved one is left out of the list.
+- Two targets of one agency with the same destination and a stop in
+  common are one entry.  A target that is set up takes the place of
+  each saved target that is the same entry, and a build target that
+  is the same entry as a saved one is left out of the list.  So a
+  station's target takes the place of the targets for single
+  platforms of that station, when they have the destination's name.
 - A long press on a saved target's button in the chooser opens a
   screen with the target's destination and stop and three buttons.
   `Rename` gives the target a new name, `Remove` removes it, and
@@ -392,7 +399,7 @@ near the user.
   and `Say again` opens the recognizer again.  When the recognizer
   gave no words, the app shows `Nothing heard` with `Say again`.
   The name takes the place of the destination's name in the chooser,
-  on the dial and in the notification.  The target keeps its stop,
+  on the dial and in the notification.  The target keeps its stops,
   its lines and its place in the list, and the chooser stays where
   it was scrolled to.
 - A target does not take a name that another target at the same stop

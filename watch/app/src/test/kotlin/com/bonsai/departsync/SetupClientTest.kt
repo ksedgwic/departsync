@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
 
 private const val TARGET = """{
     "stop": ["Broadway", "& 17th St"], "via": "bus", "destination": "Jack London Square",
-    "agency": "AC", "stopId": "50958",
+    "agency": "AC", "stopId": "50958", "stopIds": ["50958"],
     "lines": {"12": {"colour": "#87d2df", "name": "12"}, "Blue Line": {"colour": "#0000ff"}},
     "entrance": {"latitude": 37.806323, "longitude": -122.270078}, "secondsToPlatform": 0
 }"""
@@ -87,7 +87,7 @@ class SetupClientTest {
             via = "bus",
             destination = "Jack London Square",
             agency = "AC",
-            stopId = "50958",
+            stopIds = listOf("50958"),
             lines = mapOf("12" to Line(0xFF87D2DF, "12"), "Blue Line" to Line(0xFF0000FF)),
             entrance = Position(37.806323, -122.270078),
             secondsToPlatform = 0,
@@ -140,8 +140,21 @@ class SetupClientTest {
         val answer = ask() as SetupAnswer.Found
 
         assertEquals(FoundPlace("Work", ""), answer.destination)
-        assertEquals(listOf("53888", "50958"), answer.targets.map { it.stopId })
+        assertEquals(listOf(listOf("53888"), listOf("50958")), answer.targets.map { it.stopIds })
         assertEquals(emptyList<String>(), answer.warnings)
+    }
+
+    @Test
+    fun aTargetOfAStationHasEachOfItsStops() {
+        val station = TARGET.replace(""""stopIds": ["50958"]""", """"stopIds": ["50958", "50959"]""")
+        // Without `stopIds`, as a server answers that gives a target one stop.
+        val oneStop = TARGET.replace(""", "stopIds": ["50958"]""", "")
+        assertTrue(station != TARGET && oneStop != TARGET)
+        body = """{"destination": $PLACE, "targets": [$station, $oneStop], "warnings": []}"""
+
+        val answer = ask() as SetupAnswer.Found
+
+        assertEquals(listOf(listOf("50958", "50959"), listOf("50958")), answer.targets.map { it.stopIds })
     }
 
     @Test
@@ -235,6 +248,10 @@ class SetupClientTest {
             "#87d2df" to "light blue",
             """["Broadway", "& 17th St"]""" to """["Broadway", "&", "17th St"]""",
             "\"secondsToPlatform\": 0" to "\"secondsToPlatform\": -1",
+            // No stop: under neither name, and under a name that the app does not know.
+            """ "stopId": "50958", "stopIds": ["50958"],""" to "",
+            """ "stopId": "50958", "stopIds": ["50958"],""" to """ "stopID": "50958",""",
+            """"stopIds": ["50958"]""" to """"stopIds": []""",
         )) {
             assertTrue(old, TARGET.contains(old))
             body = """{"destination": $PLACE, "targets": [$TARGET, ${TARGET.replace(old, new)}], "warnings": []}"""

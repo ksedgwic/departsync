@@ -22,7 +22,7 @@ class WalkTest {
     private val entrance = Position(37.8, -122.27)
 
     private fun target(secondsToPlatform: Int = 96) = Target(
-        listOf("19th Street", "Oakland"), "BART", "Richmond", "BA", "900201", mapOf("Red-N" to Line(0xFFE53935)),
+        listOf("19th Street", "Oakland"), "BART", "Richmond", "BA", listOf("900201"), mapOf("Red-N" to Line(0xFFE53935)),
         entrance, secondsToPlatform,
     )
 

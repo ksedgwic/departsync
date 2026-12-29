@@ -6,19 +6,23 @@ import kotlinx.serialization.json.Json
 import java.util.Locale
 
 /**
- * A target: one stop and the lines that take the user from it to one
- * destination.
+ * A target: one stop, or the platforms or gates of one station, and the
+ * lines that take the user from there to one destination.
  */
 data class Target(
-    /** The stop's name, on one or two rows. */
+    /** The stop's or the station's name, on one or two rows. */
     val stop: List<String>,
     /** The kind of transit, such as "BART" or "bus". */
     val via: String,
     val destination: String,
     /** The agency's code at the server's feed source. */
     val agency: String,
-    /** The stop's id in the agency's feed. */
-    val stopId: String,
+    /**
+     * The ids of the stops in the agency's feed; at least one.  A station's
+     * target holds each platform or gate that a line to the destination
+     * leaves from.
+     */
+    val stopIds: List<String>,
     /** The lines, each under its name in the agency's feed. */
     val lines: Map<String, Line>,
     /**
@@ -30,12 +34,13 @@ data class Target(
     val secondsToPlatform: Int,
 ) {
     /**
-     * This target and [other] are one entry of the app's list: they leave
-     * from the same stop for a destination of the same name.  Their lines
-     * can differ.
+     * This target and [other] are one entry of the app's list: they have a
+     * stop in common, and their destinations have the same name.  Their
+     * lines can differ, and so can their other stops: a station's target is
+     * the same entry as a target for one of its platforms.
      */
     fun isSameEntryAs(other: Target): Boolean =
-        agency == other.agency && stopId == other.stopId && destination == other.destination
+        agency == other.agency && destination == other.destination && stopIds.any { it in other.stopIds }
 }
 
 // Entrance B4 of 19th Street station, on 20th Street east of Broadway.
@@ -56,7 +61,7 @@ val SAMPLE_TARGETS = listOf(
         via = "BART",
         destination = "Richmond",
         agency = "BA",
-        stopId = "900201",
+        stopIds = listOf("900201"),
         lines = mapOf("Red-N" to Line(BART_RED), "Orange-N" to Line(BART_ORANGE)),
         entrance = ENTRANCE_19TH_STREET,
         secondsToPlatform = 130,
@@ -66,7 +71,7 @@ val SAMPLE_TARGETS = listOf(
         via = "BART",
         destination = "SF",
         agency = "BA",
-        stopId = "900202",
+        stopIds = listOf("900202"),
         lines = mapOf("Red-S" to Line(BART_RED), "Yellow-S" to Line(BART_YELLOW)),
         entrance = ENTRANCE_19TH_STREET,
         secondsToPlatform = 130,
@@ -76,7 +81,7 @@ val SAMPLE_TARGETS = listOf(
         via = "bus",
         destination = "Jack London Sq",
         agency = "AC",
-        stopId = "50958",
+        stopIds = listOf("50958"),
         // The 12 has the colour from Google's transit routing.
         lines = mapOf(
             "12" to Line(0xFF87D2DF, "12"),
@@ -98,7 +103,13 @@ internal data class TargetFile(
     val via: String,
     val destination: String,
     val agency: String,
-    val stopId: String,
+    val stopIds: List<String>? = null,
+    /**
+     * One stop, in a file from before a target could hold several.  The
+     * server's setup call gives the first of [stopIds] here too, for an app
+     * that asks for one stop.
+     */
+    val stopId: String? = null,
     val lines: Map<String, LineFile>,
     val entrance: PositionFile,
     val secondsToPlatform: Int,
@@ -138,6 +149,8 @@ fun targetsFromJson(json: String): List<Target>? {
  */
 internal fun TargetFile.toTarget(): Target {
     require(stop.size in 1..2) { "stop: one or two rows, not ${stop.size}" }
+    val stopIds = stopIds ?: listOfNotNull(stopId)
+    require(stopIds.isNotEmpty()) { "stopIds: at least one stop" }
     require(lines.isNotEmpty()) { "lines: at least one line" }
     require(secondsToPlatform >= 0) { "secondsToPlatform: $secondsToPlatform is below 0" }
     return Target(
@@ -145,7 +158,7 @@ internal fun TargetFile.toTarget(): Target {
         via = via,
         destination = destination,
         agency = agency,
-        stopId = stopId,
+        stopIds = stopIds,
         lines = lines.mapValues { (id, line) ->
             val colour = requireNotNull(colourOrNull(line.colour)) {
                 "lines: the colour \"${line.colour}\" of $id is not of the form #rrggbb"
@@ -165,7 +178,7 @@ fun targetsToJson(targets: List<Target>): String = Json.encodeToString(
             via = target.via,
             destination = target.destination,
             agency = target.agency,
-            stopId = target.stopId,
+            stopIds = target.stopIds,
             // The file has no place for a colour's opacity; the app's lines are all opaque.
             lines = target.lines.mapValues { (_, line) -> LineFile(String.format(Locale.ROOT, "#%06x", line.colour and 0xFFFFFF), line.name) },
             entrance = PositionFile(target.entrance.latitude, target.entrance.longitude),

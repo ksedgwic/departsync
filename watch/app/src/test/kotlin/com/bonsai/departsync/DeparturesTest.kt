@@ -21,7 +21,7 @@ class DeparturesTest {
     private val red = Line(0xFFE53935)
     private val entrance = Position(37.8, -122.27)
     private val target = Target(
-        listOf("19th Street", "Oakland"), "BART", "Richmond", "BA", "900201", mapOf("Red-N" to red),
+        listOf("19th Street", "Oakland"), "BART", "Richmond", "BA", listOf("900201"), mapOf("Red-N" to red),
         entrance, secondsToPlatform = 96,
     )
 

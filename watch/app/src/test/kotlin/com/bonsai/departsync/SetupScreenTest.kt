@@ -41,7 +41,7 @@ private const val TRY_AGAIN = "Try again"
 
 /** Two ways to the mall from a place near the library: a bus from the library, a ferry from the quay. */
 internal val MALL_BY_BUS = targetTo("Harbor Mall", "Library", LIBRARY)
-internal val MALL_BY_FERRY = targetTo("Harbor Mall", "Quay", north(LIBRARY, 300.0)).copy(via = "ferry", stopId = "66666")
+internal val MALL_BY_FERRY = targetTo("Harbor Mall", "Quay", north(LIBRARY, 300.0)).copy(via = "ferry", stopIds = listOf("66666"))
 internal val MALL = SetupAnswer.Found(FoundPlace("Harbor Mall", "1 Water St, Portside"), listOf(MALL_BY_BUS, MALL_BY_FERRY), emptyList())
 
 /** The server's answer to a request with the start "city hall". */
@@ -710,7 +710,7 @@ class SetupScreenTest {
 
     @Test
     fun theTargetsOfOneStopAreUnderOneName() {
-        val byTram = MALL_BY_BUS.copy(via = "tram", stopId = "77777")
+        val byTram = MALL_BY_BUS.copy(via = "tram", stopIds = listOf("77777"))
         answers += { MALL.copy(targets = listOf(MALL_BY_BUS, MALL_BY_FERRY, byTram)) }
         showAfter("harbor mall")
         fixAt(LIBRARY)

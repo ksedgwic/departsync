@@ -10,7 +10,7 @@ import org.junit.Test
 
 /** A target of the tests: to [destination], from the stop [stop] at [entrance]. */
 internal fun targetTo(destination: String, stop: String, entrance: Position) =
-    Target(listOf(stop), "bus", destination, "XX", "55555", mapOf("7" to Line(0xFF87D2DF, "7")), entrance, 0)
+    Target(listOf(stop), "bus", destination, "XX", listOf("55555"), mapOf("7" to Line(0xFF87D2DF, "7")), entrance, 0)
 
 /*
  * Three stops on a line to the north, so far apart that no point is near two

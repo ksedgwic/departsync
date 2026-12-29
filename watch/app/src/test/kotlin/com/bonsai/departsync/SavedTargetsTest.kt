@@ -44,6 +44,17 @@ class SavedTargetsTest {
     }
 
     @Test
+    fun aFileWithOneStopIdForATargetIsRead() {
+        // As the app wrote the file before a target could hold several stops.
+        store.write(listOf(TO_LAKE, TO_HARBOR))
+        val older = file.readText().replace(""""stopIds":["55555"]""", """"stopId":"55555"""")
+        assertFalse(older, older.contains("stopIds"))
+        file.writeText(older)
+
+        assertEquals(listOf(TO_LAKE, TO_HARBOR), store.read())
+    }
+
+    @Test
     fun aWriteReplacesTheList() {
         store.write(listOf(TO_LAKE, TO_HARBOR))
         store.write(listOf(TO_DEPOT))
@@ -120,6 +131,27 @@ class SavedTargetsTest {
     }
 
     @Test
+    fun aStationsTargetTakesThePlaceOfTheTargetsForItsPlatforms() {
+        // Two platforms of the market, each with a target for the hills, and one of them with a target for the lake.
+        val fromPlatform2 = TO_HILLS.copy(stopIds = listOf("55552"))
+        val fromPlatform4 = TO_HILLS.copy(stopIds = listOf("55554"))
+        val toTheLake = TO_LAKE.copy(stopIds = listOf("55554"))
+        val fromBoth = TO_HILLS.copy(stopIds = listOf("55552", "55554"))
+        val targets = TargetList(emptyList(), store)
+        targets.save(fromPlatform2)
+        targets.save(toTheLake)
+        targets.save(fromPlatform4)
+        assertEquals(listOf(fromPlatform2, toTheLake, fromPlatform4), targets.all)
+
+        targets.save(fromBoth)
+
+        assertEquals(listOf(toTheLake, fromBoth), targets.all)
+        assertEquals(listOf(toTheLake, fromBoth), store.read())
+        // A build target for one of the platforms is left out as well.
+        assertEquals(listOf(TO_DEPOT, toTheLake, fromBoth), TargetList(listOf(fromPlatform2, TO_DEPOT), store).all)
+    }
+
+    @Test
     fun aRenamedTargetKeepsItsPlaceAndItsNameIsKeptInTheFile() {
         val toThePier = TO_LAKE.copy(destination = "Pier")
         val targets = TargetList(listOf(TO_HARBOR), store)
@@ -144,7 +176,7 @@ class SavedTargetsTest {
     fun aTargetDoesNotTakeTheNameOfAnotherAtTheSameStop() {
         // Three targets leave from the market: one of the build, two saved.  One leaves from another stop.
         val toTheZoo = targetTo("Zoo", "Market", MARKET)
-        val fromAnotherStop = TO_DEPOT.copy(stopId = "55556")
+        val fromAnotherStop = TO_DEPOT.copy(stopIds = listOf("55556"))
         val targets = TargetList(listOf(TO_HILLS), store)
         targets.save(TO_LAKE)
         targets.save(toTheZoo)
@@ -159,6 +191,18 @@ class SavedTargetsTest {
         // At another stop the name is free.
         assertEquals(fromAnotherStop.copy(destination = "Hills"), targets.rename(fromAnotherStop, "Hills"))
         assertEquals(listOf(TO_LAKE, toTheZoo, fromAnotherStop.copy(destination = "Hills")), store.read())
+    }
+
+    @Test
+    fun aTargetDoesNotTakeTheNameOfAStationsTargetWithItsStop() {
+        val fromTheStation = TO_HILLS.copy(stopIds = listOf("55554", "55555"))
+        val targets = TargetList(emptyList(), store)
+        targets.save(TO_LAKE)
+        targets.save(fromTheStation)
+
+        assertNull(targets.rename(TO_LAKE, "Hills"))
+        assertNull(targets.rename(fromTheStation, "Lake"))
+        assertEquals(listOf(TO_LAKE, fromTheStation), store.read())
     }
 
     @Test
@@ -190,8 +234,21 @@ class SavedTargetsTest {
         assertTrue(TO_HILLS.isSameEntryAs(TO_HILLS.copy(via = "tram", lines = emptyMap(), secondsToPlatform = 60)))
         // The two leave from one stop.
         assertFalse(TO_HILLS.isSameEntryAs(TO_LAKE))
-        assertFalse(TO_HILLS.isSameEntryAs(TO_HILLS.copy(stopId = "55556")))
+        assertFalse(TO_HILLS.isSameEntryAs(TO_HILLS.copy(stopIds = listOf("55556"))))
         assertFalse(TO_HILLS.isSameEntryAs(TO_HILLS.copy(agency = "YY")))
+    }
+
+    @Test
+    fun targetsWithAStopInCommonAreTheSameEntry() {
+        val fromTheStation = TO_HILLS.copy(stopIds = listOf("55554", "55555"))
+
+        assertTrue(TO_HILLS.isSameEntryAs(fromTheStation))
+        assertTrue(fromTheStation.isSameEntryAs(TO_HILLS))
+        assertTrue(fromTheStation.isSameEntryAs(TO_HILLS.copy(stopIds = listOf("55556", "55554"))))
+        // No stop in common, another destination, another agency.
+        assertFalse(fromTheStation.isSameEntryAs(TO_HILLS.copy(stopIds = listOf("55556", "55557"))))
+        assertFalse(fromTheStation.isSameEntryAs(fromTheStation.copy(destination = "Lake")))
+        assertFalse(fromTheStation.isSameEntryAs(fromTheStation.copy(agency = "YY")))
     }
 
     @Test

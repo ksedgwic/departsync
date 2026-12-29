@@ -38,7 +38,7 @@ class DialScreenTest {
 
     private val entrance = Position(37.8, -122.27)
     private val target = Target(
-        listOf("19th Street", "Oakland"), "BART", "Richmond", "BA", "900201", mapOf("Red-N" to Line(0xFFE53935)),
+        listOf("19th Street", "Oakland"), "BART", "Richmond", "BA", listOf("900201"), mapOf("Red-N" to Line(0xFFE53935)),
         entrance, secondsToPlatform = 96,
     )
     private val fixes = MutableSharedFlow<Fix>(extraBufferCapacity = 8)
