@@ -7,9 +7,9 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use departsync_server::access::AccessToken;
 use departsync_server::api::{AppState, Setup, router};
@@ -24,7 +24,7 @@ use departsync_server::transit::{Ride, RideColour, TransitSource};
 use departsync_server::walk::Place;
 use serde_json::{Value, json};
 
-use common::{ac_transit, bart, bay_ferry, serramonte, transit_center};
+use common::{ac_transit, bart, bay_ferry, serramonte, sign, transit_center};
 
 const KEY: &str = "test-key";
 
@@ -82,6 +82,11 @@ const STOP_59393: (f64, f64) = (37.796581, -122.275884);
 /// The last stop of line 12 toward the south, at Alice St & 2nd St.  Line 72
 /// does not come near it.
 const STOP_50292: (f64, f64) = (37.79442, -122.271546);
+
+/// The colours of the two signs that the stand-in has as pictures of
+/// lines.
+const SIGN_COLOUR: &str = "#002f87";
+const GREEN_SIGN_COLOUR: &str = "#00833e";
 
 /// The request bodies that reached a stand-in.
 type Asked = Arc<Mutex<Vec<Value>>>;
@@ -231,6 +236,14 @@ fn bus_ride(line: &str, colour: Option<&str>, from: (f64, f64), to: (f64, f64)) 
     ride_step("AC Transit", line, colour, "BUS", from, to)
 }
 
+/// A ride by bus from Broadway & 17th St on a line with a picture at the
+/// address `picture`.
+fn ride_with_picture(line: &str, colour: Option<&str>, picture: &str, to: (f64, f64)) -> Value {
+    let mut ride = bus_ride(line, colour, STOP_50958, to);
+    ride["transitDetails"]["transitLine"]["iconUri"] = json!(picture);
+    ride
+}
+
 /// The ways to Jack London Square: line 72 and then line 12 from the same
 /// stop, BART from 19th Street to 12th Street through an entrance, a way on
 /// foot, and a line of an agency that the server has no timetable for.
@@ -355,6 +368,9 @@ async fn routing_service(
     }
     let to = body["destination"]["location"]["latLng"]["latitude"].as_f64();
     asked.lock().unwrap().push(body);
+    // The stand-in has the pictures as well.  The Routes API writes the
+    // address of a picture without a scheme.
+    let picture = |name: &str| format!("//{}/pictures/{name}", header("host").unwrap_or_default());
     let one_way = |steps: &[Value]| json!({"routes": [route(steps)]});
     let to_richmond = |line: &str| bart_ride(line, None, STATION_19TH, RICHMOND);
     let answer = match to {
@@ -487,17 +503,102 @@ async fn routing_service(
                 walk_step("Walk to the destination", "531s", STOP_55222),
             ]),
         ]}),
+        Some(32.0) => one_way(&[ride_with_picture(
+            "72",
+            Some("#c41f51"),
+            &picture("sign"),
+            STOP_57080,
+        )]),
+        Some(33.0) => one_way(&[ride_with_picture(
+            "72",
+            Some("#c41f51"),
+            &picture("gone"),
+            STOP_57080,
+        )]),
+        Some(34.0) => one_way(&[ride_with_picture("72", None, &picture("sign"), STOP_57080)]),
+        Some(35.0) => one_way(&[ride_with_picture(
+            "72",
+            Some("#c41f51"),
+            &format!("https:{}", picture("sign")),
+            STOP_57080,
+        )]),
+        Some(36.0) => json!({"routes": [
+            route(&[ride_with_picture(
+                "12",
+                Some("#87d2df"),
+                "ftp://pictures.example/sign",
+                STOP_50292,
+            )]),
+            route(&[ride_with_picture(
+                "72",
+                Some("#c41f51"),
+                "file:///etc/hostname",
+                STOP_57080,
+            )]),
+        ]}),
+        Some(37.0) => json!({"routes": [
+            route(&[ride_with_picture(
+                "12",
+                Some("#87d2df"),
+                &picture("gone"),
+                STOP_50292,
+            )]),
+            route(&[ride_with_picture(
+                "72",
+                Some("#c41f51"),
+                &picture("sign"),
+                STOP_57080,
+            )]),
+        ]}),
+        Some(38.0) => json!({"routes": [
+            route(&[ride_with_picture(
+                "12",
+                Some("#87d2df"),
+                &picture("green"),
+                STOP_50292,
+            )]),
+            route(&[ride_with_picture(
+                "72",
+                Some("#c41f51"),
+                &picture("sign"),
+                STOP_57080,
+            )]),
+        ]}),
         Some(latitude) if latitude == RICHMOND.0 => ways_to_richmond(),
         _ => ways_to_jack_london(),
     };
     (StatusCode::OK, answer.to_string())
 }
 
-/// The server, and what it asked its place search and its routing service.
+/// Stands in for the server that has the pictures of the lines.  `sign` is
+/// a sign in the colour `SIGN_COLOUR` and `green` is one in the colour
+/// `GREEN_SIGN_COLOUR`.  Any other name has the status 404.  Of each request it notes the name, and whether the request
+/// carried the key.
+async fn picture(
+    State(asked): State<Asked>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> (StatusCode, Vec<u8>) {
+    let key = headers.contains_key("X-Goog-Api-Key");
+    let answer = match name.as_str() {
+        "sign" => (StatusCode::OK, sign([0x00, 0x2f, 0x87])),
+        "green" => (StatusCode::OK, sign([0x00, 0x83, 0x3e])),
+        _ => (StatusCode::NOT_FOUND, Vec::new()),
+    };
+    asked
+        .lock()
+        .unwrap()
+        .push(json!({"name": name, "key": key}));
+    answer
+}
+
+/// The server, and what it asked its place search, its routing service and
+/// the server of the pictures.
 struct Started {
     server: SocketAddr,
     places_asked: Asked,
     routes_asked: Asked,
+    pictures_asked: Asked,
 }
 
 impl Started {
@@ -526,13 +627,15 @@ async fn start_with(
 ) -> Started {
     let places_asked = Asked::default();
     let routes_asked = Asked::default();
-    let service = serve(services(&places_asked, &routes_asked)).await;
+    let pictures_asked = Asked::default();
+    let service = serve(services(&places_asked, &routes_asked, &pictures_asked)).await;
     let setup = setup_with(service, timetables(setting, loaded));
     let server = start_server(Some(setup), clock, token).await;
     Started {
         server,
         places_asked,
         routes_asked,
+        pictures_asked,
     }
 }
 
@@ -540,7 +643,8 @@ async fn start_with(
 async fn start_with_store(colours: ColourStore) -> Started {
     let places_asked = Asked::default();
     let routes_asked = Asked::default();
-    let service = serve(services(&places_asked, &routes_asked)).await;
+    let pictures_asked = Asked::default();
+    let service = serve(services(&places_asked, &routes_asked, &pictures_asked)).await;
     let mut setup = setup_with(service, timetables("BA=BART,AC", &["BA", "AC"]));
     setup.colours = Arc::new(colours);
     let server = start_server(Some(setup), || IN_OCTOBER, None).await;
@@ -548,11 +652,13 @@ async fn start_with_store(colours: ColourStore) -> Started {
         server,
         places_asked,
         routes_asked,
+        pictures_asked,
     }
 }
 
-/// The two stand-ins at `/places` and `/routes`.
-fn services(places_asked: &Asked, routes_asked: &Asked) -> Router {
+/// The stand-ins at `/places` and `/routes`, and the pictures of lines
+/// under `/pictures`.
+fn services(places_asked: &Asked, routes_asked: &Asked, pictures_asked: &Asked) -> Router {
     Router::new()
         .route("/places", post(place_search))
         .with_state(places_asked.clone())
@@ -560,6 +666,11 @@ fn services(places_asked: &Asked, routes_asked: &Asked) -> Router {
             Router::new()
                 .route("/routes", post(routing_service))
                 .with_state(routes_asked.clone()),
+        )
+        .merge(
+            Router::new()
+                .route("/pictures/{name}", get(picture))
+                .with_state(pictures_asked.clone()),
         )
 }
 
@@ -1045,6 +1156,150 @@ async fn an_answer_has_its_colours_when_the_file_cannot_be_written() {
 }
 
 #[tokio::test]
+async fn a_line_with_a_picture_has_the_colour_of_the_picture() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_to(32.0)).await;
+
+    // The routing service's own colour for the line is not taken.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"][0]["lines"]["72"]["colour"], SIGN_COLOUR);
+    assert_eq!(colour_of_line_72(&started).await, SIGN_COLOUR);
+
+    // The picture is fetched once, also for a second answer that names
+    // it, and the request for it does not carry the key.
+    let (_, answer) = post_setup(started.server, request_to(32.0)).await;
+    assert_eq!(answer["targets"][0]["lines"]["72"]["colour"], SIGN_COLOUR);
+    assert_eq!(
+        *started.pictures_asked.lock().unwrap(),
+        [json!({"name": "sign", "key": false})]
+    );
+
+    // A newer answer that names no picture for the line brings the
+    // routing service's colour, as for any other line.
+    post_setup(started.server, request_to(28.0)).await;
+    assert_eq!(colour_of_line_72(&started).await, "#aa3366");
+}
+
+#[tokio::test]
+async fn each_line_has_the_colour_of_its_own_picture() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_to(38.0)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        answer["targets"][0]["lines"],
+        json!({
+            "12": {"colour": GREEN_SIGN_COLOUR, "name": "12"},
+            "72": {"colour": SIGN_COLOUR, "name": "72"},
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_line_without_a_colour_has_the_colour_of_its_picture() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_to(34.0)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"][0]["lines"]["72"]["colour"], SIGN_COLOUR);
+    assert_eq!(colour_of_line_72(&started).await, SIGN_COLOUR);
+}
+
+#[tokio::test]
+async fn a_picture_that_cannot_be_read_leaves_the_line_its_colour() {
+    let started = start().await;
+
+    // The server has no colour for the line yet, and the timetable has
+    // none.  The routing service's own colour for the line is not taken.
+    let (status, answer) = post_setup(started.server, request_to(33.0)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"][0]["lines"]["72"]["colour"], "#9e9e9e");
+    assert_eq!(colour_of_line_72(&started).await, "#9e9e9e");
+
+    // The server has the colour of a picture from an earlier answer.
+    post_setup(started.server, request_to(32.0)).await;
+    let (_, answer) = post_setup(started.server, request_to(33.0)).await;
+    assert_eq!(answer["targets"][0]["lines"]["72"]["colour"], SIGN_COLOUR);
+    assert_eq!(colour_of_line_72(&started).await, SIGN_COLOUR);
+
+    // A picture that gave no colour is asked for again each time.
+    let asked = started.pictures_asked.lock().unwrap();
+    let names: Vec<&str> = asked
+        .iter()
+        .filter_map(|one| one["name"].as_str())
+        .collect();
+    assert_eq!(names, ["gone", "sign", "gone"]);
+}
+
+#[tokio::test]
+async fn one_picture_that_cannot_be_read_leaves_the_other_line_its_picture() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_to(37.0)).await;
+
+    // Line 12 has the timetable's colour, and not the routing service's.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        answer["targets"][0]["lines"],
+        json!({
+            "12": {"colour": "#2b589c", "name": "12"},
+            "72": {"colour": SIGN_COLOUR, "name": "72"},
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_picture_is_fetched_only_from_an_address_with_the_scheme_of_the_routing_service() {
+    let started = start().await;
+
+    // The routing service is asked over `http` here.  One answer names a
+    // picture at an `https` address, and one names a file and an `ftp`
+    // address.
+    for to in [35.0, 36.0] {
+        let (status, answer) = post_setup(started.server, request_to(to)).await;
+        assert_eq!(status, StatusCode::OK, "{to}");
+        let lines = &answer["targets"][0]["lines"];
+        assert_eq!(lines["72"]["colour"], "#9e9e9e", "{to}");
+        // The timetable's colour, and not the routing service's.
+        assert_eq!(lines["12"]["colour"], "#2b589c", "{to}");
+    }
+    assert!(started.pictures_asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_reason_why_a_picture_gave_no_colour_is_told_once() {
+    let asked = Asked::default();
+    let service = serve(services(&asked, &asked, &asked)).await;
+    let transit = TransitSource::new(format!("http://{service}/routes"), KEY.to_string()).unwrap();
+    let reasons = async |to: f64| {
+        let to = place((to, -122.3));
+        let ways = transit.ways(place(FROM), to).await.unwrap();
+        (ways.colours.len(), ways.unread_pictures)
+    };
+
+    assert_eq!(reasons(32.0).await, (1, vec![]));
+    assert_eq!(
+        reasons(33.0).await,
+        (
+            0,
+            vec!["the answer has the status 404 Not Found".to_string()]
+        )
+    );
+    // No request is made for a picture at such an address.  An answer
+    // with two such addresses tells the reason once.
+    let unusable = "the address is not one to fetch a picture from".to_string();
+    assert_eq!(reasons(35.0).await, (0, vec![unusable.clone()]));
+    assert_eq!(reasons(36.0).await, (0, vec![unusable]));
+    assert_eq!(reasons(38.0).await, (2, vec![]));
+    assert_eq!(
+        reasons(37.0).await,
+        (
+            1,
+            vec!["the answer has the status 404 Not Found".to_string()]
+        )
+    );
+}
+
+#[tokio::test]
 async fn a_place_that_the_watch_knows_is_not_searched_for() {
     let started = start().await;
     let request = json!({
@@ -1236,7 +1491,8 @@ async fn does_not_follow_a_redirect_of_the_place_search_or_the_routing_service()
     // the places.
     let places_asked = Asked::default();
     let routes_asked = Asked::default();
-    let other = serve(services(&places_asked, &routes_asked)).await;
+    let pictures_asked = Asked::default();
+    let other = serve(services(&places_asked, &routes_asked, &pictures_asked)).await;
     let redirect_to = |path: &'static str| {
         post(move || async move {
             (
@@ -1254,6 +1510,7 @@ async fn does_not_follow_a_redirect_of_the_place_search_or_the_routing_service()
         server: start_server(Some(setup), || IN_OCTOBER, None).await,
         places_asked,
         routes_asked,
+        pictures_asked,
     };
 
     assert_error(

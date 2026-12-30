@@ -437,6 +437,9 @@ async fn setup(
             let _ = writeln!(std::io::stderr(), "transit routes: {error}");
             ApiError::RoutingUnavailable
         })?;
+    for reason in &ways.unread_pictures {
+        let _ = writeln!(std::io::stderr(), "line picture: {reason}");
+    }
     if ways.rides.is_empty() {
         return Err(ApiError::NoTransitRoute);
     }

@@ -68,7 +68,9 @@ through the phone's connection or through its own.
 - A setup sends the words that the user said and the watch's position
   to the server.  The server sends the words and the position to
   Google's Places API, and the start and the destination as positions
-  to Google's Routes API.
+  to Google's Routes API.  For a line that the Routes API names a
+  picture for, the server fetches the picture from the address in the
+  answer.  That request names the picture and nothing else.
 - The server writes neither the positions nor the words to its
   output.
 - The targets that the user sets up are saved on the watch only; the

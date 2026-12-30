@@ -7,6 +7,7 @@ pub mod departures;
 pub mod feed;
 pub mod gtfs_rt;
 pub mod logos;
+pub mod pictures;
 pub mod places;
 pub mod setup;
 pub mod timetable;

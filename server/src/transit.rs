@@ -1,11 +1,14 @@
 //! Asks a routing service for the ways to a place by public transit.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::time::Duration;
 
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
 use crate::colours::checked_colour;
+use crate::pictures::PictureSource;
 use crate::walk::Place;
 
 /// A client waits for the answer while the routes are asked for, so a slow
@@ -68,8 +71,21 @@ pub struct RideColour {
     pub from: Place,
     /// Where the ride ends.
     pub to: Place,
-    /// `#rrggbb`.
+    /// `#rrggbb`: the main colour of the line's picture when the service
+    /// names one, and the service's colour for the line without one.
     pub colour: String,
+}
+
+/// What an answer says of the colour of one ride's line.
+struct SeenLine {
+    agency: String,
+    line: String,
+    from: Place,
+    to: Place,
+    /// The service's colour for the line, as `#rrggbb`.
+    colour: Option<String>,
+    /// The address of the line's picture, as the service writes it.
+    picture: Option<String>,
 }
 
 /// What the setup takes from the ways of one answer.
@@ -80,8 +96,12 @@ pub struct Ways {
     pub rides: Vec<Ride>,
     /// The colour of each ride's line, in the order of the answer: of the
     /// first ride of a way and of the rides after a change.  A line that
-    /// several ways ride is here several times.
+    /// several ways ride is here several times.  A line whose picture
+    /// could not be read is not here.
     pub colours: Vec<RideColour>,
+    /// Why a picture gave no colour, once for each such picture.  The
+    /// texts name no address.
+    pub unread_pictures: Vec<String>,
 }
 
 /// The routing service: Google's Routes API, or a stand-in with the same
@@ -90,8 +110,9 @@ pub struct Ways {
 #[derive(Clone)]
 pub struct TransitSource {
     client: reqwest::Client,
-    url: String,
+    url: Url,
     key: String,
+    pictures: PictureSource,
 }
 
 #[derive(Debug)]
@@ -225,6 +246,9 @@ struct TransitLine {
     name: String,
     #[serde(default)]
     color: String,
+    /// The address of the line's picture.  Few lines have one.
+    #[serde(default)]
+    icon_uri: String,
     #[serde(default)]
     vehicle: Vehicle,
 }
@@ -269,21 +293,25 @@ fn seconds(duration: &str) -> Option<u32> {
 }
 
 /// The first ride of a route.  `None` for a route that is a walk only.
-/// The colour of each ride's line is added to `colours`.
-fn first_ride(route: Route, colours: &mut Vec<RideColour>) -> Result<Option<Ride>, TransitError> {
+/// What the route says of the colour of each ride's line is added to
+/// `seen`.
+fn first_ride(route: Route, seen: &mut Vec<SeenLine>) -> Result<Option<Ride>, TransitError> {
     // The step before the ride, when it is a walk.
     let mut walk_before: Option<Step> = None;
     let mut first: Option<Ride> = None;
     for step in route.legs.into_iter().flat_map(|leg| leg.steps) {
         if let Some(details) = &step.transit_details {
             let line = &details.transit_line;
-            colours.extend(checked_colour(&line.color).map(|colour| RideColour {
+            seen.push(SeenLine {
                 agency: line.agency().to_string(),
                 line: line.line().to_string(),
                 from: details.stop_details.departure_stop.location.lat_lng,
                 to: details.stop_details.arrival_stop.location.lat_lng,
-                colour,
-            }));
+                colour: checked_colour(&line.color),
+                picture: Some(line.icon_uri.trim())
+                    .filter(|uri| !uri.is_empty())
+                    .map(str::to_string),
+            });
         }
         if let Some(ride) = &mut first {
             // A later ride begins the count again: the walk to it is a
@@ -344,13 +372,13 @@ impl TransitSource {
     /// `url` is the address of the Routes API's call for routes, and `key`
     /// is the key that the service asks for.
     pub fn new(url: String, key: String) -> Result<Self, String> {
-        match reqwest::Url::parse(&url) {
-            Ok(url) if matches!(url.scheme(), "http" | "https") => {}
+        let url = match Url::parse(&url) {
+            Ok(url) if matches!(url.scheme(), "http" | "https") => url,
             Ok(_) => {
                 return Err("the routing address is not an http or https address".to_string());
             }
             Err(error) => return Err(format!("the routing address is not valid: {error}")),
-        }
+        };
         if key.is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return Err("the key is empty or holds a space or a line break".to_string());
         }
@@ -363,7 +391,67 @@ impl TransitSource {
             .user_agent(concat!("departsync-server/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|error| format!("cannot set up the HTTP client: {error}"))?;
-        Ok(Self { client, url, key })
+        Ok(Self {
+            client,
+            url,
+            key,
+            pictures: PictureSource::new()?,
+        })
+    }
+
+    /// The address of a picture that an answer names as `uri`.  The Routes
+    /// API writes it without a scheme, as `//host/path`: it is an address
+    /// with the scheme of the Routes API's own address.  `None` for an
+    /// address with another scheme, so an answer cannot name a file or,
+    /// to a server that asks over `https`, an address without it.
+    fn picture_address(&self, uri: &str) -> Option<Url> {
+        let address = self.url.join(uri).ok()?;
+        (address.scheme() == self.url.scheme() && address.has_host()).then_some(address)
+    }
+
+    /// The colour of each line in `seen`, and why a picture gave none.
+    ///
+    /// A line with a picture has the picture's main colour, and the
+    /// service's own colour for it is not taken.  When the picture cannot
+    /// be read, the answer gives the line no colour: the service's colour
+    /// would take the place of the picture's colour from an earlier
+    /// answer.
+    async fn colours(&self, seen: Vec<SeenLine>) -> (Vec<RideColour>, Vec<String>) {
+        let mut unread = BTreeSet::new();
+        let addresses: Vec<Option<Url>> = seen
+            .iter()
+            .map(|line| self.picture_address(line.picture.as_deref()?))
+            .collect();
+        let mut of_pictures = self
+            .pictures
+            .colours(addresses.iter().flatten().cloned().collect())
+            .await;
+        let mut colours = Vec::new();
+        for (line, address) in seen.into_iter().zip(addresses) {
+            let colour = match (&line.picture, address) {
+                (None, _) => line.colour,
+                (Some(_), None) => {
+                    unread.insert("the address is not one to fetch a picture from".to_string());
+                    None
+                }
+                (Some(_), Some(address)) => match of_pictures.get(&address) {
+                    Some(Ok(colour)) => Some(colour.clone()),
+                    _ => None,
+                },
+            };
+            colours.extend(colour.map(|colour| RideColour {
+                agency: line.agency,
+                line: line.line,
+                from: line.from,
+                to: line.to,
+                colour,
+            }));
+        }
+        let mut unread: Vec<String> = unread.into_iter().collect();
+        while let Some((_, colour)) = of_pictures.pop_first() {
+            unread.extend(colour.err().map(|error| error.to_string()));
+        }
+        (colours, unread)
     }
 
     /// Asks for the ways from `from` to `to` by public transit that leave
@@ -379,7 +467,7 @@ impl TransitSource {
         };
         let response = self
             .client
-            .post(&self.url)
+            .post(self.url.clone())
             .header("X-Goog-Api-Key", &self.key)
             // Without this header the service answers with an error.
             .header("X-Goog-FieldMask", FIELD_MASK)
@@ -394,11 +482,16 @@ impl TransitSource {
             .json()
             .await
             .map_err(|error| TransitError::Decode(error.without_url().to_string()))?;
-        let mut ways = Ways::default();
+        let mut rides = Vec::new();
+        let mut seen = Vec::new();
         for route in answer.routes {
-            let ride = first_ride(route, &mut ways.colours)?;
-            ways.rides.extend(ride);
+            rides.extend(first_ride(route, &mut seen)?);
         }
-        Ok(ways)
+        let (colours, unread_pictures) = self.colours(seen).await;
+        Ok(Ways {
+            rides,
+            colours,
+            unread_pictures,
+        })
     }
 }

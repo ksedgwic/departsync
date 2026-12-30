@@ -18,6 +18,8 @@
 //! `transit_center` and `serramonte` hold the bays of two bus terminals as
 //! AC Transit and SamTrans list them, each with the lines that leave from
 //! it.  The trips are made up: each goes to one or two stops.
+//!
+//! `sign` is a picture as the Routes API has it for a line, drawn here.
 
 // Each test file uses a part of this module.
 #![allow(dead_code)]
@@ -570,4 +572,43 @@ pub fn serramonte() -> Files {
              122-south,9:06:00,9:06:00,332535,2\n\
              122-south,9:18:00,9:18:00,334620,3\n",
         )
+}
+
+/// A picture in the PNG format with red, green, blue and alpha for each
+/// pixel, row by row.
+pub fn png_rgba(width: u32, height: u32, pixels: &[[u8; 4]]) -> Vec<u8> {
+    assert_eq!(pixels.len() as u64, u64::from(width) * u64::from(height));
+    let mut picture = Vec::new();
+    let mut encoder = png::Encoder::new(&mut picture, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&pixels.concat()).unwrap();
+    writer.finish().unwrap();
+    picture
+}
+
+/// A sign of a line: 30 pixels wide and high, a disc in `colour` with a
+/// white bar for the letter, on a transparent ground.  The edge of the
+/// disc is partly transparent and darker, and the edge of the bar is
+/// lighter than the disc.  The ground has more pixels than the disc.
+pub fn sign(colour: [u8; 3]) -> Vec<u8> {
+    let darker = colour.map(|part| part / 2);
+    let lighter = colour.map(|part| part / 2 + 100);
+    let mut pixels = Vec::new();
+    for y in 0..30 {
+        for x in 0..30 {
+            let from_centre = f64::hypot(f64::from(x) - 14.5, f64::from(y) - 14.5);
+            let in_bar = (12..18).contains(&x) && (9..21).contains(&y);
+            let at_bar = (11..19).contains(&x) && (8..22).contains(&y);
+            pixels.push(match () {
+                () if from_centre > 10.5 => [0, 0, 0, 0],
+                () if from_centre > 9.0 => [darker[0], darker[1], darker[2], 120],
+                () if in_bar => [255, 255, 255, 255],
+                () if at_bar => [lighter[0], lighter[1], lighter[2], 255],
+                () => [colour[0], colour[1], colour[2], 255],
+            });
+        }
+    }
+    png_rgba(30, 30, &pixels)
 }

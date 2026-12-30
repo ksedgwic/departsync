@@ -298,7 +298,8 @@ The server makes the targets in these steps:
    places where the user gets on and off.  It also takes the time on
    foot at the end of the way, from its last stop to the destination,
    and the colour of each line that the way rides, also after a
-   change.
+   change.  For a line that the answer names a picture for, the
+   colour is that of the picture.
 4. It looks the ride up in the timetable of the agency.  The agency
    is found by its name.  The line is found by its short name, or by
    its long name when it has no short one.  The stop is
@@ -399,7 +400,7 @@ The answer:
 | `agency` | The agency's code, as the departures call takes it. |
 | `stopIds` | The `stop_id` of each stop of the target, as the departures call takes them: first the stops that the ways start at, in the order of the ways, then the station's other stops in the order of the timetable.  One id for a stop that is no part of a station. |
 | `stopId` | The first of `stopIds`, for a client that asks for the departures at one stop. |
-| `lines` | The lines to keep, each under its `route_id`: first the lines of the ways in their order, then the other lines, stop by stop, in the order of the timetable.  A line can be in several targets.  `colour` is the colour that the Routes API gave the line, in this answer or in an earlier one, or else the timetable's, or else grey.  "Line colours" says how the server keeps it.  A colour in which red, green and blue are each below `40` of `ff` is passed over, because the dial draws a line's box on black.  `name` is the line's name when it has at most 3 characters.  A longer name does not fit into the dial's box for a line, and the field is left out. |
+| `lines` | The lines to keep, each under its `route_id`: first the lines of the ways in their order, then the other lines, stop by stop, in the order of the timetable.  A line can be in several targets.  `colour` is the colour that the server took from the Routes API for the line, in this answer or in an earlier one: the colour of the line's picture when the answer names one, and the answer's colour for the line without one.  Without such a colour it is the timetable's, or else grey.  "Line colours" says how the server takes and keeps it.  A colour in which red, green and blue are each below `40` of `ff` is passed over, because the dial draws a line's box on black.  `name` is the line's name when it has at most 3 characters.  A longer name does not fit into the dial's box for a line, and the field is left out. |
 | `entrance` | The place where the walk on the street ends.  The Routes API ends the walk to a station with a step that it words as `Take entrance` and the entrance's name.  When the last step on foot before the ride is such a step, `entrance` is the place where it starts.  Otherwise it is the stop.  For a target with several stops it comes from the first way that starts at one of them, and so does `secondsToPlatform`. |
 | `secondsToPlatform` | The time of that step: from the entrance to the platform.  0 at a stop on the street.  A step of more than an hour is not taken as an entrance. |
 | `warnings` | The problems of the timetables that the targets come from, and of each agency that has no timetable, one sentence for each.  "Timetables" lists the sentences. |
@@ -429,8 +430,11 @@ When the search for the origin and the search for the destination
 both fail, the answer tells the failure of the search for the origin.
 
 Each request sends the watch's position to Google, and with it the
-origin and the destination that the server searches for.  The
-requests do not go through a proxy from the environment.
+origin and the destination that the server searches for.  For a line
+with a picture the server also asks for the picture, at the address
+that the Routes API names.  That request names the picture and
+nothing else.  The requests do not go through a proxy from the
+environment.
 
 ## Line colours
 
@@ -445,6 +449,32 @@ API to a setup call brings the colours of the lines that its ways
 ride.  A colour of the newer answer takes the place of the kept one,
 so the kept colours follow a colour that the Routes API changes.  An
 answer that rides a line without a colour leaves the kept one.
+
+The Routes API names a picture for some lines: a sign with the line's
+letter.  For such a line the server takes the main colour of the
+picture, and not the answer's colour for the line.  The two can
+differ.  For Muni's lines J and M the answers have the same red, and
+for the N nearly the same one, while the three signs are orange,
+green and blue.  The main colour is the most common colour of the
+picture's pixels that are neither transparent nor white.
+
+The answer names the picture by an address without a scheme, such as
+`//host/path`.  The server asks for it with the scheme of the Routes
+API's address, and it asks for no picture at an address with another
+scheme.  The request carries no key.  The server reads a picture in
+the PNG format of at most 64 KiB and at most 65536 pixels.  It
+fetches a picture once while it runs and holds the picture's colour
+in memory.  The pictures of one answer are fetched at the same time,
+and the server gives up on them after 3 seconds, so a setup call can
+take that much longer.
+
+When a picture cannot be fetched or read, the server writes the cause
+to its standard error, without the address, and the answer gives the
+line no colour.  The line then has the colour that the server kept
+for it before, or else the timetable's.  The answer's own colour for
+the line is not taken: it would take the place of the picture's
+colour from an earlier answer.  The server asks for such a picture
+again when the next answer names it.
 
 The Routes API names the agency and the line of a ride by their
 names.  The server looks the line up as it does for a target: it is
@@ -681,6 +711,8 @@ agency and whoever runs the server.
 - A target has the colours that the server kept at the time of the
   setup call.  A colour that changes later does not reach a target
   that a client has saved; it reaches the client with the departures.
+- The server asks for a line's picture at whichever host the Routes
+  API's answer names.  It holds no list of hosts.
 - The server removes no kept colour.  When a newer timetable gives a
   line's `route_id` to another line, that line has the kept colour
   until an answer of the Routes API rides it.

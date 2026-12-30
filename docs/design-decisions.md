@@ -401,6 +401,29 @@ section holds the decisions behind them.
   As built, a colour close to black is passed over, because the dial
   draws on black.
 
+- **Decided: a line with a picture in Google's answer takes the
+  picture's colour.**  (Ken, 2026-12-30)
+  A line's colour is the colour of Google's picture when the routing
+  answer names one, else the answer's colour for the line, else the
+  timetable's, else grey.
+  Google's answers have the same red for Muni's lines J and M and
+  nearly the same for the N.  Google Maps draws the N in dark blue.
+  That is the colour of the picture that the answer names for the
+  line: a sign with the line's letter.
+  For 186 lines of seven agencies the answer's colour, the picture's
+  colour and the timetable's colour were compared.  The answers named
+  a picture for five lines, all of Muni: F, J, L, M and N.  Ken liked
+  Google's colours better than the timetables' throughout.  Google's
+  answers had 44 colours for 69 lines of AC Transit, and the
+  timetable has 6 for them.
+  The picture's blue for the N is dark on the dial's black.  Ken
+  tries it on the watch.
+  As built, the server fetches the picture, takes the most common
+  colour of its pixels that are neither transparent nor white, and
+  keeps that colour as it keeps the others.  When the picture cannot
+  be read, the line keeps the colour that the server has, and the
+  answer's own colour is not taken.
+
 - **Decided: the dial takes a line's colour from the server with each
   departure, and the chooser keeps the colours of the setup.**  (Ken,
   2026-12-27)
