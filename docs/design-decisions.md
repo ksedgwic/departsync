@@ -442,7 +442,8 @@ section holds the decisions behind them.
   soon.  A target now holds every line of the timetable that takes
   riders on at its stop and sets them down within 300 m of a place
   where one of Google's rides ends.  Not chosen: only the lines that
-  Google names.
+  Google names.  The rides that count are those of the target's own
+  agency, by the decision of 2026-12-30.
   As built, a way is left out when the walk at its end is more than
   7 minutes longer than the shortest such walk among the ways.
   A target that is saved on the watch keeps its lines until it is
@@ -526,6 +527,21 @@ section holds the decisions behind them.
   Transit's eleven stops named `Hayward BART`, and names with another
   word, such as `Daly City BART Stop A2`.  Equal names alone do not
   tell a terminal from the two bus stops of a street corner.
+
+- **Decided: a target counts the ends of its own agency's rides
+  only.**  (Ken, 2026-12-30)
+  A target takes each line that goes on to a place where one of
+  Google's rides ends.  The setup counted the rides of every agency.
+  A setup from the Oakland ferry terminal to San Francisco then gave
+  a BART target at 12th Street with the trains of both directions.
+  One of Google's ways started with a bus that the user leaves at
+  19th Street, and the trains toward the north reach that station
+  from 12th Street.  A target now counts the places where the rides
+  of its own agency end.
+  As built: the rides of the agency's other stops count as before,
+  so a line of one street is in the targets of both neighbouring
+  stops.  A target that is saved on the watch keeps its lines until
+  it is set up again.
 
 - **Decided: the agencies' logos are files on the server.**  (Ken,
   2026-12-28)

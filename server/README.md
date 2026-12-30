@@ -317,11 +317,15 @@ The server makes the targets in these steps:
 6. Each stop that one of the remaining rides starts at becomes one
    target.  Its lines come from the timetable: each line that takes
    riders on at the stop and sets them down at a later stop within
-   300 m of a place where one of these rides ends.
+   300 m of a place where one of these rides of the stop's agency
+   ends.
    The Routes API names the lines of the ways that are best at the
    time of the request, and each at one stop.  Another line of the
    timetable serves the same ride at another time, and a line of the
    ways can call at several stops near the user.
+   The end of another agency's ride does not count.  A bus that the
+   user leaves at a train station ends beside a platform that the
+   trains in the other direction reach from the user's station.
 7. A stop can be a part of a station: a platform of a train station,
    a gate of a ferry terminal, or a bay of a bus terminal.  Such a
    station becomes one target, with each of its stops that has a line

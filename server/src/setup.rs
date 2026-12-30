@@ -218,13 +218,17 @@ struct Found<'r, 't> {
 /// target, and so does each such stop that is no part of a station.  The
 /// target's stops and lines come from the timetable.  Its stops are the
 /// stops of the station at which a line takes riders on and goes on to a
-/// place where one of these rides ends: trains to one destination can leave
-/// from two platforms, a ferry line from two gates, and the limited and the
-/// express bus from two bays of a terminal.  Its lines are those lines.  The
-/// routing service names the lines of the ways that are best at the time of
-/// the request, and each at one stop.  Another line of the timetable serves
-/// the same ride at another time, and a line of the ways can call at several
-/// stops near the user.
+/// place where one of these rides of the station's agency ends: trains to
+/// one destination can leave from two platforms, a ferry line from two
+/// gates, and the limited and the express bus from two bays of a terminal.
+/// Its lines are those lines.  The routing service names the lines of the
+/// ways that are best at the time of the request, and each at one stop.
+/// Another line of the timetable serves the same ride at another time, and
+/// a line of the ways can call at several stops near the user.
+///
+/// The end of another agency's ride does not count.  A bus that the user
+/// leaves at a train station ends beside a platform that the trains in the
+/// other direction reach from the user's station.
 ///
 /// The departures call keeps each line of a target at each of its stops.  So
 /// a stop of the station is left out of the target when one of the target's
@@ -272,7 +276,6 @@ pub fn targets(
         })
         .collect();
 
-    let ends: Vec<Place> = kept.iter().map(|way| way.ride.to).collect();
     let mut targets: Vec<Target> = Vec::new();
     for first in &kept {
         let agency = first.agency;
@@ -283,6 +286,8 @@ pub fn targets(
         {
             continue;
         }
+        let of_this_agency = || kept.iter().filter(|way| way.agency.code == agency.code);
+        let ends: Vec<Place> = of_this_agency().map(|way| way.ride.to).collect();
         // The stops of the station from which a line goes on, each with
         // those lines, without the stops of an earlier target.  The stop of
         // this ride is one of them.
@@ -304,7 +309,6 @@ pub fn targets(
         // The stops of the rides come first, in the order of the ways.
         // The stop of this ride is the first of them: the stops of the
         // earlier ways are in the earlier targets.
-        let of_this_agency = || kept.iter().filter(|way| way.agency.code == agency.code);
         at_station.sort_by_key(|(stop, _)| {
             of_this_agency()
                 .position(|way| way.boarding.stop.id == stop.id)

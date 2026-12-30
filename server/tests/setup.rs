@@ -1678,9 +1678,13 @@ fn a_line_of_one_agency_is_not_taken_for_the_line_of_another_with_the_same_id() 
             timetable: &ac,
         },
     ];
+    // Each agency has a ride on both lines.  The routing service names a
+    // colour for the first ride of each.
     let rides = [
         ride("Other Transit", "12", STOP_50292),
         ride("AC TRANSIT", "72", STOP_57080),
+        ride("Other Transit", "72", STOP_57080),
+        ride("AC TRANSIT", "12", STOP_50292),
     ];
     let seen = [
         ride_colour("Other Transit", "12", STOP_50958, STOP_50292, "#00ff00"),
@@ -1700,7 +1704,8 @@ fn a_line_of_one_agency_is_not_taken_for_the_line_of_another_with_the_same_id() 
     assert_eq!(targets.len(), 2);
     assert_eq!(targets[0].agency, "OT");
     assert_eq!(lines(0), [("12", "#00ff00"), ("72", "#9e9e9e")]);
-    // The ride of this agency is on line 72.  Its line 12 comes after it.
+    // The first ride of this agency is on line 72.  Its line 12 comes after
+    // it.
     assert_eq!(targets[1].agency, "AC");
     assert_eq!(lines(1), [("72", "#0000ff"), ("12", "#2b589c")]);
 }
@@ -2093,6 +2098,75 @@ fn a_platform_from_which_no_line_goes_on_to_the_destination_is_left_out() {
             texts(&["900201"]),
             texts(&["Red-N", "Orange-N"]),
         )]
+    );
+}
+
+/// The targets for `rides` with the timetables of BART and AC Transit: the
+/// agency of each, its stops and its lines, in their order.
+fn targets_of_two_agencies(rides: &[Ride]) -> Vec<(String, Vec<String>, Vec<String>)> {
+    let bart = Timetable::from_zip(&bart().zip()).unwrap();
+    let ac = Timetable::from_zip(&ac_transit().zip()).unwrap();
+    let agencies = [
+        Agency {
+            code: "BA",
+            via: Some("BART"),
+            timetable: &bart,
+        },
+        Agency {
+            code: "AC",
+            via: None,
+            timetable: &ac,
+        },
+    ];
+    targets(rides, &agencies, "Work", &LineColours::default())
+        .into_iter()
+        .map(|target| {
+            let lines = target.lines.into_iter().map(|line| line.id).collect();
+            (target.agency, target.stop_ids, lines)
+        })
+        .collect()
+}
+
+#[test]
+fn the_end_of_a_ride_counts_for_the_targets_of_its_own_agency_alone() {
+    const BART: &str = "Bay Area Rapid Transit";
+    // One way starts with the train from 19th Street toward the north.
+    // Another starts with a bus that ends at Broadway & 12th St, beside the
+    // station 12th Street.  The trains toward the south reach that station
+    // from platform 900202.  They are not in the target.
+    let rides = [
+        ride_on(BART, "Red-N", "SUBWAY", STATION_19TH, RICHMOND),
+        ride_on("AC TRANSIT", "12", "BUS", STOP_54700, STOP_55222),
+    ];
+    assert_eq!(
+        targets_of_two_agencies(&rides),
+        [
+            (
+                "BA".to_string(),
+                texts(&["900201"]),
+                texts(&["Red-N", "Orange-N"]),
+            ),
+            ("AC".to_string(), texts(&["54700"]), texts(&["12"])),
+        ]
+    );
+    // One way starts with the bus of line 12 to Alice St & 2nd St.  Another
+    // starts with a train that ends at 12th Street.  Line 72 goes on from
+    // the bus stop to Broadway & 12th St and not to Alice St & 2nd St.  It
+    // is not in the target.
+    let rides = [
+        ride_on("AC TRANSIT", "12", "BUS", STOP_50958, STOP_50292),
+        ride_on(BART, "Orange-S", "SUBWAY", STATION_19TH, STATION_12TH),
+    ];
+    assert_eq!(
+        targets_of_two_agencies(&rides),
+        [
+            ("AC".to_string(), texts(&["50958"]), texts(&["12"])),
+            (
+                "BA".to_string(),
+                texts(&["900202"]),
+                texts(&["Orange-S", "Red-S", "Yellow-S"]),
+            ),
+        ]
     );
 }
 
