@@ -28,6 +28,14 @@ data class DeparturesAnswer(
 )
 
 /**
+ * The colour that [answer] gives each line, as 0xAARRGGBB, under the line's
+ * name in the feed.  A line is not in it when the server sent no colour with
+ * its departures, or one that is not of the form `#rrggbb`.
+ */
+fun coloursIn(answer: DeparturesAnswer): Map<String, Long> =
+    answer.departures.mapNotNull { departure -> departure.colour?.let(::colourOrNull)?.let { departure.line to it } }.toMap()
+
+/**
  * An answer, and what the server's clock was ahead of the app's clock when it
  * came.  The app's clock counts milliseconds from any fixed moment.
  */
@@ -101,11 +109,12 @@ internal suspend fun waitUntil(dueMillis: Long, clockMillis: () -> Long) {
  * are left out.  A departure has the colour that the server gave with it,
  * so the dial follows a colour that changed after the target was set up.
  * Without one, or with one that is not of the form `#rrggbb`, it has the
- * colour of the target's line.  The user's time is counted from [fix], the
- * last position read.  Without one, or with one that is more than five
- * minutes old, the dial has no user's mark.  [walkSecondsPerMetre] is what a
- * walking route gave for each metre of straight line; without it the user's
- * time is rough.
+ * colour of the target's line.  For a target that the user set up, that is
+ * the last colour that the server gave; see [TargetList.recolour].  The
+ * user's time is counted from [fix], the last position read.  Without one,
+ * or with one that is more than five minutes old, the dial has no user's
+ * mark.  [walkSecondsPerMetre] is what a walking route gave for each metre
+ * of straight line; without it the user's time is rough.
  */
 fun sceneAt(target: Target, departures: Departures, fix: Fix?, walkSecondsPerMetre: Double?, clockMillis: Long): DialScene {
     val reading = departures.reading

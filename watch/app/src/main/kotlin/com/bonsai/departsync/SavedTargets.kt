@@ -98,6 +98,25 @@ class TargetList(private val built: List<Target>, private val store: SavedTarget
     fun remove(target: Target) = replaceSaved(saved - target)
 
     /**
+     * Gives the saved targets of [agency] the colours of [colours] for
+     * their lines; see [Target.withColours].  The server keeps one colour
+     * for a line of an agency, so a colour that came with one target's
+     * departures holds for the line in every target.
+     *
+     * Returns the targets that have changed, each under the target that it
+     * was; none, and nothing is written, when the saved targets have those
+     * colours already.  A build target keeps its colours: the app cannot
+     * write the targets of the build.
+     */
+    fun recolour(agency: String, colours: Map<String, Long>): Map<Target, Target> {
+        val recoloured = saved.filter { it.agency == agency }
+            .associateWith { it.withColours(colours) }
+            .filter { (was, now) -> was != now }
+        if (recoloured.isNotEmpty()) replaceSaved(saved.map { recoloured[it] ?: it })
+        return recoloured
+    }
+
+    /**
      * When the file cannot be written, the change holds until the app is
      * closed: the user goes on with the list as the screen shows it.
      */

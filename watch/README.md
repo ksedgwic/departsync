@@ -76,7 +76,8 @@ The user and the departures move clockwise toward the stop.
   colour is the one that the server sends with the departure, so the
   dial follows a colour that changed after the target was set up.
   When the server sends none, it is the colour that is saved with the
-  target.
+  target.  The app saves a colour that the server sends and that
+  differs from the saved one; "Targets set up on the watch" says how.
 - A bus line's number is written in the mark.  The number is upright,
   and the mark turns with the line.  A mark is as much longer or
   higher as the name needs at its place.  The number is white on a
@@ -356,8 +357,9 @@ Each target has:
 - `lines`: the lines, each under its name in the agency's feed, with
   its colour as `#rrggbb`.  The chooser draws the line in this
   colour, and the dial does when the server sends no colour with a
-  departure.  A `name` beside the colour is written in the line's
-  box, as for a bus number.
+  departure.  For a target that the user set up, it is the colour
+  that the server sent last.  A `name` beside the colour is written
+  in the line's box, as for a bus number.
 - `entrance`: where the walk on the street ends: the station's
   entrance, or the stop itself.  The app selects a target by the
   distance to this point.
@@ -407,11 +409,22 @@ near the user.
   `In use at this stop` in the place of `Save`.  A build target that
   a saved target stood for is in the list again once the saved one
   has another name.
+- A saved target follows the colours of the server.  When a dial's
+  departures come with a colour for a line that differs from the
+  saved one, the app saves the new colour, and the chooser draws the
+  line in it from then on.  The server has one colour for a line of
+  an agency, so the app saves it with every saved target of that
+  agency that holds the line.  The dial that is shown goes on: it
+  makes no request again, and the chooser stays where it was scrolled
+  to.  A colour reaches the watch only with a departure of its line
+  on a dial that is open.  So a target keeps its colours while no
+  open dial has had a departure of its lines.  A build target keeps
+  the colours of its file in the chooser.
 - A saved file that cannot be read counts as empty, so that the app
   still starts.  The next target that is set up replaces the file.
-- When the file cannot be written, a new target or a new name works
-  until the app is closed and is gone at the next start.  The app
-  gives no notice of it.
+- When the file cannot be written, a new target, a new name or a new
+  colour works until the app is closed and is gone at the next
+  start.  The app gives no notice of it.
 
 ## The server's address and access token
 

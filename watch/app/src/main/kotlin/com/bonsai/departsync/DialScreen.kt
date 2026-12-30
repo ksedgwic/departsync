@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.ImageBitmap
@@ -26,6 +27,10 @@ import kotlinx.coroutines.flow.filterNotNull
  * position to the target's entrance.  [clockMillis] is a clock that the
  * system's time setting does not move; the fixes carry its time.  [logo] is
  * the logo of the target's agency, or null while the app has none.
+ *
+ * [onColours] gets the colours of each new answer; see [coloursIn].  A
+ * [target] that differs from the one before in the colours of its lines
+ * alone is the same dial, and its requests go on.
  */
 @Composable
 fun DialScreen(
@@ -35,6 +40,7 @@ fun DialScreen(
     clockMillis: () -> Long,
     fixes: Flow<Fix>,
     logo: ImageBitmap?,
+    onColours: (Map<String, Long>) -> Unit = {},
 ) {
     var departures by remember { mutableStateOf(Departures()) }
     var fix by remember { mutableStateOf<Fix?>(null) }
@@ -44,9 +50,15 @@ fun DialScreen(
     // The loops are apart so that a request that is slow to end does not
     // hold the clock when the dial comes back to the screen.
     val lifecycleOwner = LocalLifecycleOwner.current
+    val tellColours by rememberUpdatedState(onColours)
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            pollDepartures(departures, fetch, clockMillis) { departures = it }
+            pollDepartures(departures, fetch, clockMillis) { now ->
+                // A failed request keeps the last answer, whose colours are told already.
+                val isNewAnswer = now.reading != departures.reading
+                departures = now
+                if (isNewAnswer) now.reading?.let { tellColours(coloursIn(it.answer)) }
+            }
         }
     }
     LaunchedEffect(lifecycleOwner, fixes) {
@@ -62,7 +74,8 @@ fun DialScreen(
             }
         }
     }
-    LaunchedEffect(lifecycleOwner, target) {
+    // New colours of the target's lines do not ask for the walk again.
+    LaunchedEffect(lifecycleOwner, target.withoutColours()) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             // The user may have come to another place since the dial was last on the screen.
             walkSecondsPerMetre = null

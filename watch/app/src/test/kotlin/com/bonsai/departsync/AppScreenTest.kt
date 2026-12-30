@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -24,8 +25,10 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import com.bonsai.departsync.dial.DIAL_SIZE
+import com.bonsai.departsync.dial.Line
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -65,6 +68,13 @@ class AppScreenTest {
     /** The targets whose requests the screen has taken, and what it has told about its dial. */
     private val requested = mutableListOf<Target>()
     private val dials = mutableListOf<Target?>()
+
+    /** The server's answers to a dial's requests for departures, one for each.  Without one a request does not end. */
+    private val answers = Channel<DeparturesAnswer>(Channel.UNLIMITED)
+
+    /** How often a dial has asked for departures, and for a walking route. */
+    private var departuresAsked = 0
+    private var routesAsked = 0
 
     /** The agencies' logos that the app has, and the agencies whose logos the screen has asked for. */
     private val logos = mutableStateMapOf<String, ImageBitmap>()
@@ -111,7 +121,16 @@ class AppScreenTest {
                     targets,
                     requestsFor = {
                         requested += it
-                        DialRequests(fetch = { awaitCancellation() }, route = { awaitCancellation() })
+                        DialRequests(
+                            fetch = {
+                                departuresAsked++
+                                answers.receive()
+                            },
+                            route = {
+                                routesAsked++
+                                awaitCancellation()
+                            },
+                        )
                     },
                     setup = setup,
                     clockMillis = { compose.mainClock.currentTime },
@@ -160,6 +179,23 @@ class AppScreenTest {
         val picture = ImageIO.read(file)
         val y = ((DIAL_SIZE / 2 - units) * picture.height / DIAL_SIZE).toInt()
         return picture.getRGB(picture.width / 2, y) and 0xFFFFFF
+    }
+
+    /** The server answers a dial's request with a departure of the line [line], and [colour] as the line's colour. */
+    private fun departureIn(line: String, colour: String?) {
+        answers.trySend(DeparturesAnswer(serverTime = 1_000_000, departures = listOf(TimedDeparture(line, 1_000_300, colour))))
+        compose.mainClock.advanceTimeBy(500)
+    }
+
+    /** The colours of the boxes that the chooser shows for the line named [name], from the top. */
+    private fun boxesOfTheLine(name: String): List<Int> {
+        val file = File("build/outputs/roborazzi/app-screen-probe.png")
+        compose.onRoot().captureRoboImage(file.path)
+        val picture = ImageIO.read(file)
+        // A button's texts are one node; unmerged, the line's name is a node of its own.
+        return compose.onAllNodesWithText(name, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.sortedBy { it.top }
+            // A line's box is 3 dp wider than its name on each side.
+            .map { picture.getRGB(it.left.toInt() - 3, it.center.y.toInt()) and 0xFFFFFF }
     }
 
     /** The user scrolls to the end of the chooser and taps its last button. */
@@ -542,6 +578,142 @@ class AppScreenTest {
         fixAt(LIBRARY)
         assertNull(dials.last())
         assertShown("Market", "Hills", "Lake")
+    }
+
+    /** Two targets that the user set up at the market, each with the line N in a red. */
+    private val nInRed = Line(0xFFC41F51, "N")
+    private val nInBlue = Line(0xFF002F87, "N")
+    private val toTheBeach = targetTo("Beach", "Market", MARKET).copy(lines = mapOf("N" to nInRed))
+    private val toTheZoo = targetTo("Zoo", "Market", MARKET).copy(lines = mapOf("7" to Line(0xFF87D2DF, "7"), "N" to nInRed))
+    private val beachInBlue = toTheBeach.copy(lines = mapOf("N" to nInBlue))
+    private val zooInBlue = toTheZoo.copy(lines = mapOf("7" to Line(0xFF87D2DF, "7"), "N" to nInBlue))
+
+    @Test
+    fun aNewColourOfALineIsSavedAndTheChooserDrawsIt() {
+        store.write(listOf(toTheBeach, toTheZoo))
+        show(emptyList())
+        fixAt(MARKET)
+        assertEquals(listOf(0xC41F51, 0xC41F51), boxesOfTheLine("N"))
+
+        // The departures of one target bring the colour, and every saved target with the line gets it.
+        tap("Beach")
+        departureIn("N", "#002f87")
+        assertEquals(listOf(beachInBlue, zooInBlue), targets.all)
+        assertEquals(listOf(beachInBlue, zooInBlue), store.read())
+
+        swipeToTheRight()
+        assertEquals(listOf(0x002F87, 0x002F87), boxesOfTheLine("N"))
+        assertEquals(listOf(0x87D2DF), boxesOfTheLine("7"))
+        // The chooser's targets are the saved ones: a long press opens the edit screen.
+        longPress("Zoo")
+        assertShown(RENAME)
+    }
+
+    @Test
+    fun withANewColourTheDialGoesOn() {
+        store.write(listOf(toTheBeach, toTheZoo))
+        show(emptyList())
+        fixAt(MARKET)
+        tap("Beach")
+        // The dial asks for the walking route from the first fix that it reads.
+        fixAt(north(MARKET, 500.0))
+        assertEquals(1, routesAsked)
+        assertEquals(1, departuresAsked)
+
+        departureIn("N", "#002f87")
+        assertEquals(listOf(beachInBlue, zooInBlue), targets.all)
+        // Its requests are not taken again, and it is not told as a new dial.
+        assertEquals(listOf(toTheBeach), requested)
+        assertEquals(listOf(toTheBeach), dials.filterNotNull())
+        assertEquals(1, position.subscriptionCount.value)
+        assertNotShown("Market")
+        // It is the dial that it was: the next request for departures is due in a minute, and the dial has
+        // its fix and its route, so another fix asks for no route.
+        assertEquals(1, departuresAsked)
+        fixAt(north(MARKET, 400.0))
+        assertEquals(1, routesAsked)
+        compose.mainClock.advanceTimeBy(POLL_MILLIS - 2_000)
+        assertEquals(1, departuresAsked)
+        compose.mainClock.advanceTimeBy(2_000)
+        assertEquals(2, departuresAsked)
+
+        // The same colour again, no colour, and the colour of a line that the targets do not have change nothing.
+        for ((line, colour) in listOf("N" to "#002f87", "N" to null, "N" to "blue", "9" to "#123456")) {
+            departureIn(line, colour)
+            assertEquals("$line $colour", listOf(beachInBlue, zooInBlue), store.read())
+            compose.mainClock.advanceTimeBy(POLL_MILLIS)
+        }
+        assertEquals(listOf(toTheBeach), requested)
+        assertEquals(6, departuresAsked)
+    }
+
+    @Test
+    fun aNewColourDoesNotEndTheWaitForThePosition() {
+        store.write(listOf(toTheBeach, toTheZoo))
+        show(listOf(TO_HARBOR))
+        fixAt(MARKET)
+        tap("Beach")
+
+        // Back on the screen the dial waits for the position, and the colour comes first.
+        onScreen(false)
+        compose.mainClock.advanceTimeBy(60_000)
+        onScreen(true)
+        departureIn("N", "#002f87")
+        assertEquals(listOf(TO_HARBOR, beachInBlue, zooInBlue), targets.all)
+        fixAt(MARKET)
+        assertNotShown("Market")
+
+        // An hour later the dial stays, because its target is near: the dial is the target with the new colour.
+        onScreen(false)
+        compose.mainClock.advanceTimeBy(3_600_000)
+        onScreen(true)
+        fixAt(MARKET)
+        assertNotShown("Market")
+        assertEquals(listOf(toTheBeach), requested)
+
+        // Far from it the app selects again, also when a colour came during the wait.
+        onScreen(false)
+        compose.mainClock.advanceTimeBy(3_600_000)
+        onScreen(true)
+        departureIn("N", "#00833e")
+        fixAt(LIBRARY)
+        assertEquals(TO_HARBOR, dials.last())
+        assertEquals(listOf(toTheBeach, TO_HARBOR), requested)
+    }
+
+    @Test
+    fun aNewColourLeavesTheChooserWhereItWasScrolledTo() {
+        store.write(listOf(MALL_BY_FERRY))
+        fixes = emptyFlow()
+        show(FOUR_TARGETS)
+        // The saved target is the last of the list, below the screen until the user scrolls.
+        scrollToTheEnd()
+        val top = compose.onNodeWithText("Harbor Mall").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        tap("Harbor Mall")
+
+        departureIn("7", "#002f87")
+        val recoloured = MALL_BY_FERRY.copy(lines = mapOf("7" to Line(0xFF002F87, "7")))
+        assertEquals(listOf(recoloured), store.read())
+
+        swipeToTheRight()
+        assertEquals(top, compose.onNodeWithText("Harbor Mall").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+        compose.onNodeWithText("Library").assertIsNotDisplayed()
+    }
+
+    @Test
+    fun aBuildTargetKeepsItsColourInTheChooser() {
+        show(FOUR_TARGETS)
+        fixAt(LIBRARY)
+        assertEquals(TO_HARBOR, dials.last())
+
+        departureIn("7", "#002f87")
+        assertEquals(FOUR_TARGETS, targets.all)
+        assertEquals(emptyList<Target>(), store.read())
+        assertEquals(listOf(TO_HARBOR), requested)
+
+        // The first button is the dial's target.  A button near the screen's edge is drawn dimmed.
+        swipeToTheRight()
+        assertEquals(0x87D2DF, boxesOfTheLine("7").first())
     }
 
     @Test

@@ -36,6 +36,42 @@ class DeparturesTest {
     private fun reading(feedAge: Long? = 20) = Reading(answer(feedAge), 1_000_000_000L - 5_000)
 
     @Test
+    fun theColoursOfAnAnswerAreThoseThatTheServerGaveWithItsDepartures() {
+        val answer = DeparturesAnswer(
+            serverTime = 1_000_000,
+            departures = listOf(
+                TimedDeparture("Red-N", 1_000_100, colour = "#F20000"),
+                TimedDeparture("N", 1_000_200, colour = "#002f87"),
+                TimedDeparture("Red-N", 1_000_300, colour = "#F20000"),
+                // A line of another target's, which the server was not asked for, has its colour as well.
+                TimedDeparture("9", 1_000_350, colour = "#000001"),
+                // Without a colour, and with one that is no colour, a line is not there.
+                TimedDeparture("Yellow-N", 1_000_400),
+                TimedDeparture("Orange-N", 1_000_500, colour = "orange"),
+                TimedDeparture("Green-N", 1_000_600, colour = "abcdef"),
+                TimedDeparture("Blue-N", 1_000_700, colour = "#abc"),
+                TimedDeparture("L", 1_000_800, colour = "#abcdef0"),
+                TimedDeparture("M", 1_000_900, colour = ""),
+            ),
+        )
+
+        assertEquals(mapOf("Red-N" to 0xFFF20000, "N" to 0xFF002F87, "9" to 0xFF000001), coloursIn(answer))
+        assertEquals(emptyMap<String, Long>(), coloursIn(answer()))
+        assertEquals(emptyMap<String, Long>(), coloursIn(DeparturesAnswer(serverTime = 1_000_000, departures = emptyList())))
+    }
+
+    @Test
+    fun aLineWithADepartureWithoutAColourKeepsTheColourOfItsOtherDepartures() {
+        val departures = listOf(
+            TimedDeparture("N", 1_000_100),
+            TimedDeparture("N", 1_000_200, colour = "#002f87"),
+            TimedDeparture("N", 1_000_300, colour = "blue"),
+        )
+
+        assertEquals(mapOf("N" to 0xFF002F87), coloursIn(DeparturesAnswer(serverTime = 1_000_000, departures = departures)))
+    }
+
+    @Test
     fun aDepartureHasTheColourThatTheServerGaveWithIt() {
         val orange = Line(0xFFF29130, "O")
         val answer = DeparturesAnswer(

@@ -2,6 +2,9 @@ package com.bonsai.departsync
 
 import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
@@ -255,6 +258,127 @@ class DialScreenTest {
         secondAnswer.complete(WalkAnswer(804))
         compose.mainClock.advanceTimeBy(1_000)
         assertEquals(WHITE, usersBoxAtAQuarterOfAnHour())
+    }
+
+    @Test
+    fun itTellsTheColoursOfEachNewAnswer() {
+        val told = mutableListOf<Map<String, Long>>()
+        var asked = 0
+        val fetch: suspend () -> DeparturesAnswer = {
+            asked++
+            when (asked) {
+                1 -> DeparturesAnswer(serverTime = 1_000_000, departures = listOf(TimedDeparture("Red-N", 1_000_340, "#f20000")))
+                // A request that fails keeps the answer before it.
+                2 -> throw IOException("no server")
+                3 -> DeparturesAnswer(serverTime = 1_000_075, departures = listOf(TimedDeparture("Red-N", 1_000_340)))
+                else -> DeparturesAnswer(serverTime = 1_000_075L + 60 * (asked - 3), departures = listOf(TimedDeparture("Red-N", 1_000_940, "#ff0000")))
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        show(Lifecycle.State.STARTED)
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides screen) {
+                DialScreen(target, fetch, { WalkAnswer(804) }, { compose.mainClock.currentTime }, fixes, logo = null, onColours = { told += it })
+            }
+        }
+
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(listOf(mapOf("Red-N" to 0xFFF20000)), told)
+        compose.mainClock.advanceTimeBy(POLL_MILLIS)
+        assertEquals(2, asked)
+        assertEquals(1, told.size)
+        compose.mainClock.advanceTimeBy(RETRY_MILLIS)
+        assertEquals(3, asked)
+        assertEquals(listOf(mapOf("Red-N" to 0xFFF20000), emptyMap()), told)
+        compose.mainClock.advanceTimeBy(POLL_MILLIS)
+        assertEquals(4, asked)
+        assertEquals(mapOf("Red-N" to 0xFFFF0000), told.last())
+        assertEquals(3, told.size)
+    }
+
+    @Test
+    fun theColoursGoToTheListenerOfTheMoment() {
+        val first = mutableListOf<Map<String, Long>>()
+        val second = mutableListOf<Map<String, Long>>()
+        var listener: (Map<String, Long>) -> Unit by mutableStateOf({ first += it })
+        var asked = 0
+        val fetch: suspend () -> DeparturesAnswer = {
+            asked++
+            DeparturesAnswer(serverTime = 1_000_000L + 60 * asked, departures = listOf(TimedDeparture("Red-N", 1_000_940, "#f20000")))
+        }
+        compose.mainClock.autoAdvance = false
+        show(Lifecycle.State.STARTED)
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides screen) {
+                DialScreen(target, fetch, { WalkAnswer(804) }, { compose.mainClock.currentTime }, fixes, logo = null, onColours = listener)
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(1, first.size)
+
+        // The screen is drawn again with another listener.  The requests go on, and the next answer goes to it.
+        listener = { second += it }
+        compose.mainClock.advanceTimeBy(POLL_MILLIS)
+        assertEquals(2, asked)
+        assertEquals(1, first.size)
+        assertEquals(listOf(mapOf("Red-N" to 0xFFF20000)), second)
+    }
+
+    @Test
+    fun withNewColoursOfTheTargetsLinesTheDialMakesNoRequestAgain() {
+        var shown by mutableStateOf(target)
+        var departuresAsked = 0
+        val askedTo = mutableListOf<Position>()
+        compose.mainClock.autoAdvance = false
+        show(Lifecycle.State.STARTED)
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides screen) {
+                val to = shown.entrance
+                DialScreen(
+                    shown,
+                    {
+                        departuresAsked++
+                        DeparturesAnswer(serverTime = 1_000_000L + 60 * departuresAsked, departures = emptyList())
+                    },
+                    {
+                        askedTo += to
+                        WalkAnswer(804)
+                    },
+                    { compose.mainClock.currentTime },
+                    fixes,
+                    logo,
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        fixes.tryEmit(Fix(aQuarterOfAnHourAway, compose.mainClock.currentTime, accuracyMetres = 10f))
+        compose.mainClock.advanceTimeBy(5_000)
+        assertEquals(1, departuresAsked)
+        assertEquals(listOf(entrance), askedTo)
+        assertEquals(WHITE, usersBoxAtAQuarterOfAnHour())
+
+        shown = target.copy(lines = mapOf("Red-N" to Line(0xFFF20000)))
+        compose.mainClock.advanceTimeBy(5_000)
+        // The next request for departures is due a minute after the answer, as before.
+        assertEquals(1, departuresAsked)
+        assertEquals(listOf(entrance), askedTo)
+        // The route's answer still holds: the user's box is not an outline.
+        assertEquals(WHITE, usersBoxAtAQuarterOfAnHour())
+        compose.mainClock.advanceTimeBy(48_000)
+        assertEquals(1, departuresAsked)
+        compose.mainClock.advanceTimeBy(2_000)
+        assertEquals(2, departuresAsked)
+
+        // A later fix asks for no route.  A target with another entrance asks again, from the next fix.
+        fixes.tryEmit(Fix(aQuarterOfAnHourAway, compose.mainClock.currentTime, accuracyMetres = 10f))
+        compose.mainClock.advanceTimeBy(5_000)
+        assertEquals(listOf(entrance), askedTo)
+        val other = north(entrance, 100.0)
+        shown = shown.copy(entrance = other)
+        compose.mainClock.advanceTimeBy(1_000)
+        fixes.tryEmit(Fix(aQuarterOfAnHourAway, compose.mainClock.currentTime, accuracyMetres = 10f))
+        compose.mainClock.advanceTimeBy(5_000)
+        assertEquals(listOf(entrance, other), askedTo)
     }
 
     @Test

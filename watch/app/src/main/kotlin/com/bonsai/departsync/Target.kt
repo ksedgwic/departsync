@@ -41,6 +41,21 @@ data class Target(
      */
     fun isSameEntryAs(other: Target): Boolean =
         agency == other.agency && destination == other.destination && stopIds.any { it in other.stopIds }
+
+    /**
+     * This target with the colours of [colours] for its lines.  [colours]
+     * hold each colour as 0xAARRGGBB, under the line's name in the agency's
+     * feed.  A line that they do not hold keeps its colour.
+     */
+    fun withColours(colours: Map<String, Long>): Target =
+        copy(lines = lines.mapValues { (id, line) -> colours[id]?.let { line.copy(colour = it) } ?: line })
+
+    /**
+     * This target without the colours of its lines.  Targets that differ in
+     * those colours alone give equal ones: they are one button of the
+     * chooser and one dial.
+     */
+    fun withoutColours(): Target = copy(lines = lines.mapValues { (_, line) -> line.copy(colour = 0) })
 }
 
 // Entrance B4 of 19th Street station, on 20th Street east of Broadway.

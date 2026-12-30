@@ -170,6 +170,47 @@ class TargetTest {
         assertFalse(text, text.contains("\"stopId\""))
     }
 
+    @Test
+    fun aTargetTakesTheColoursOfItsLinesThatAreGiven() {
+        val target = TO_HARBOR.copy(lines = mapOf("7" to Line(0xFF87D2DF, "7"), "N" to Line(0xFFC41F51, "N"), "Red-N" to Line(0xFFF20000)))
+
+        val recoloured = target.withColours(mapOf("N" to 0xFF002F87, "Red-N" to 0xFFFF0000, "9" to 0xFF123456))
+
+        // A line keeps its name and its place.  A line that is not given keeps its colour, and no line is added.
+        assertEquals(
+            listOf("7" to Line(0xFF87D2DF, "7"), "N" to Line(0xFF002F87, "N"), "Red-N" to Line(0xFFFF0000)),
+            recoloured.lines.toList(),
+        )
+        assertEquals(target, recoloured.copy(lines = target.lines))
+        // With the colours that it has, and with none, it is the same target.
+        assertEquals(target, target.withColours(mapOf("N" to 0xFFC41F51, "7" to 0xFF87D2DF)))
+        assertEquals(target, target.withColours(emptyMap()))
+    }
+
+    @Test
+    fun targetsThatDifferInTheColoursOfTheirLinesAloneAreEqualWithoutThem() {
+        val target = TO_HARBOR.copy(lines = mapOf("7" to Line(0xFF87D2DF, "7"), "N" to Line(0xFFC41F51, "N")))
+        val without = target.withoutColours()
+
+        assertEquals(without, target.withColours(mapOf("N" to 0xFF002F87)).withoutColours())
+        assertEquals(without, target.withColours(mapOf("7" to 0xFF000001, "N" to 0xFFFFFFFF)).withoutColours())
+        // Nothing but the colours is left out.
+        assertEquals(target, without.withColours(mapOf("7" to 0xFF87D2DF, "N" to 0xFFC41F51)))
+        val others = listOf(
+            target.copy(lines = mapOf("7" to Line(0xFF87D2DF, "7"), "N" to Line(0xFFC41F51, "M"))),
+            target.copy(lines = mapOf("7" to Line(0xFF87D2DF, "7"))),
+            target.copy(lines = mapOf("7" to Line(0xFF87D2DF, "7"), "M" to Line(0xFFC41F51, "N"))),
+            target.copy(destination = "Hills"),
+            target.copy(stopIds = listOf("55556")),
+            target.copy(agency = "YY"),
+            target.copy(stop = listOf("Market")),
+            target.copy(via = "ferry"),
+            target.copy(entrance = MARKET),
+            target.copy(secondsToPlatform = 5),
+        )
+        for (other in others) assertFalse("$other", without == other.withoutColours())
+    }
+
     /** Fails when this machine has a `local-targets.json` that the app could not start with. */
     @Test
     fun theTargetsFileOfThisBuildCanBeRead() {

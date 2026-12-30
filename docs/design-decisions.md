@@ -425,8 +425,8 @@ section holds the decisions behind them.
   answer's own colour is not taken.
 
 - **Decided: the dial takes a line's colour from the server with each
-  departure, and the chooser keeps the colours of the setup.**  (Ken,
-  2026-12-27)
+  departure, and the chooser draws the colours that are saved with
+  the target.**  (Ken, 2026-12-27)
   The server sends the kept colour with each departure.  So the dial
   follows a colour that changed after the target was set up.
   Without one the dial uses the colour that is saved with the
@@ -435,8 +435,19 @@ section holds the decisions behind them.
   without reading glasses the colours tell him which target it is.
   Not chosen: plain boxes in the chooser and no colour saved on the
   watch.
-  A saved colour is not updated for now.  Ken: removing a target and
-  setting it up again gives the new colours, and that is good enough.
+
+- **Decided: the app saves a colour that the departures bring, so
+  the chooser follows the server too.**  (Ken, 2026-12-30)
+  Until then a saved colour was not updated, and only a new setup of
+  the target replaced it.  After the rule for the pictures' colours
+  the chooser would have kept the old colour of Muni's N for every
+  target that was set up before.  Ken: a colour that is fixed later
+  then reaches the targets that are already on the watch.
+  As built, a colour that comes with a dial's departures and differs
+  from the saved one is saved with every saved target of that agency
+  that holds the line.  A target keeps its colours while no open
+  dial has had a departure of its lines, and so does a target of the
+  build.
 
 - **Decided: the server keeps Google's line colours for now.**  (Ken,
   2026-12-28)

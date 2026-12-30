@@ -3,6 +3,7 @@ package com.bonsai.departsync
 import android.app.Application
 import android.content.pm.ApplicationInfo
 import androidx.test.core.app.ApplicationProvider
+import com.bonsai.departsync.dial.Line
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -265,6 +266,75 @@ class SavedTargetsTest {
         targets.remove(withOtherLines)
         assertEquals(listOf(TO_HARBOR), targets.all)
         assertFalse(file.exists())
+    }
+
+    @Test
+    fun aNewColourIsSavedWithEverySavedTargetOfTheAgencyThatHoldsTheLine() {
+        val nRed = Line(0xFFC41F51, "N")
+        val nBlue = Line(0xFF002F87, "N")
+        val seven = TO_HARBOR.lines.getValue("7")
+        val toTheBeach = TO_LAKE.copy(destination = "Beach", lines = mapOf("N" to nRed, "7" to seven))
+        val toTheZoo = TO_HILLS.copy(destination = "Zoo", lines = mapOf("7" to seven, "N" to nRed))
+        val withoutTheLine = TO_DEPOT.copy(destination = "Docks")
+        val ofAnotherAgency = TO_DEPOT.copy(agency = "YY", lines = mapOf("N" to nRed))
+        val targets = TargetList(listOf(TO_HARBOR), store)
+        for (target in listOf(toTheBeach, withoutTheLine, ofAnotherAgency, toTheZoo)) targets.save(target)
+
+        val recoloured = targets.recolour("XX", mapOf("N" to nBlue.colour, "8" to 0xFF123456))
+
+        val beachInBlue = toTheBeach.copy(lines = mapOf("N" to nBlue, "7" to seven))
+        val zooInBlue = toTheZoo.copy(lines = mapOf("7" to seven, "N" to nBlue))
+        assertEquals(mapOf(toTheBeach to beachInBlue, toTheZoo to zooInBlue), recoloured)
+        // Each target keeps its place, and the others are as they were.
+        assertEquals(listOf(TO_HARBOR, beachInBlue, withoutTheLine, ofAnotherAgency, zooInBlue), targets.all)
+        assertEquals(listOf(beachInBlue, withoutTheLine, ofAnotherAgency, zooInBlue), store.read())
+        assertTrue(targets.isSaved(beachInBlue))
+        assertFalse(targets.isSaved(toTheBeach))
+    }
+
+    @Test
+    fun coloursThatTheSavedTargetsHaveAlreadyWriteNothing() {
+        val targets = TargetList(listOf(TO_HARBOR), store)
+        targets.save(TO_LAKE)
+        // The file is gone: a write would make it again.
+        assertTrue(file.delete())
+
+        assertEquals(emptyMap<Target, Target>(), targets.recolour("XX", mapOf("7" to TO_LAKE.lines.getValue("7").colour)))
+        assertEquals(emptyMap<Target, Target>(), targets.recolour("XX", mapOf("9" to 0xFF123456)))
+        assertEquals(emptyMap<Target, Target>(), targets.recolour("XX", emptyMap()))
+        assertEquals(emptyMap<Target, Target>(), targets.recolour("YY", mapOf("7" to 0xFF123456)))
+        assertFalse(file.exists())
+        assertEquals(listOf(TO_HARBOR, TO_LAKE), targets.all)
+
+        // A new colour does write.
+        assertEquals(1, targets.recolour("XX", mapOf("7" to 0xFF123456)).size)
+        assertTrue(file.exists())
+    }
+
+    @Test
+    fun aBuildTargetKeepsItsColours() {
+        val targets = TargetList(listOf(TO_HARBOR, TO_HILLS), store)
+        targets.save(TO_LAKE)
+
+        val recoloured = targets.recolour("XX", mapOf("7" to 0xFF123456))
+
+        val lakeRecoloured = TO_LAKE.copy(lines = mapOf("7" to Line(0xFF123456, "7")))
+        assertEquals(mapOf(TO_LAKE to lakeRecoloured), recoloured)
+        assertEquals(listOf(TO_HARBOR, TO_HILLS, lakeRecoloured), targets.all)
+        assertFalse(targets.isSaved(TO_HARBOR))
+        assertEquals(listOf(lakeRecoloured), store.read())
+    }
+
+    @Test
+    fun aNewColourThatCannotBeWrittenHoldsWhileTheAppIsOpen() {
+        val targets = TargetList(emptyList(), store)
+        targets.save(TO_LAKE)
+        blockWrites()
+
+        val lakeRecoloured = TO_LAKE.copy(lines = mapOf("7" to Line(0xFF123456, "7")))
+        assertEquals(mapOf(TO_LAKE to lakeRecoloured), targets.recolour("XX", mapOf("7" to 0xFF123456)))
+        assertEquals(listOf(lakeRecoloured), targets.all)
+        assertEquals(listOf(TO_LAKE), store.read())
     }
 
     /** A directory where the store makes its new file, so that no write can start. */

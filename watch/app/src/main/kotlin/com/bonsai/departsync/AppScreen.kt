@@ -76,6 +76,12 @@ private sealed interface Aside {
  * the new name is asked for with the recognizer of [setup].  A swipe to the
  * right goes from either back to the chooser.  While one of the two is in
  * front, the screen does not select by the position.
+ *
+ * A dial's departures come with the colours that the server has for their
+ * lines.  A colour that differs from the saved one is saved in [targets];
+ * see [TargetList.recolour].  The chooser draws the line in it from then
+ * on.  The dial that is shown stays as it is, and so does the place that
+ * the chooser's list is scrolled to.
  */
 @Composable
 fun AppScreen(
@@ -105,6 +111,7 @@ fun AppScreen(
                     else -> {
                         val awayMillis = clockMillis() - leftAtMillis
                         // The wait ends when the user taps or swipes: what the user chose stays, whatever the position.
+                        // New colours of the lines do not end it: the user has chosen nothing by them.
                         val fix = channelFlow {
                             launch {
                                 send(
@@ -116,15 +123,16 @@ fun AppScreen(
                                 )
                             }
                             launch {
-                                snapshotFlow { selection != before || aside != null }.first { it }
+                                snapshotFlow { !selection.showsTheSameAs(before) || aside != null }.first { it }
                                 send(null)
                             }
                         }.first()
-                        if (selection == before && aside == null) {
-                            selection = if (before == null) {
+                        val waited = selection
+                        if (waited.showsTheSameAs(before) && aside == null) {
+                            selection = if (waited == null) {
                                 selectionAt(targets.all, fix?.position)
                             } else {
-                                selectionOnReturn(targets.all, before, fix?.position, awayMillis)
+                                selectionOnReturn(targets.all, waited, fix?.position, awayMillis)
                             }
                         }
                     }
@@ -137,7 +145,8 @@ fun AppScreen(
     }
 
     val shown = selection
-    DisposableEffect(shown?.dial) {
+    // A dial whose lines have new colours is the same dial, and is not told again.
+    DisposableEffect(shown?.dial?.withoutColours()) {
         onDial(shown?.dial)
         onDispose {}
     }
@@ -203,19 +212,32 @@ fun AppScreen(
         null -> if (dial == null) {
             chooser(true)
         } else {
-            val requests = remember(dial) { requestsFor(dial) }
-            key(dial) {
-                BasicSwipeToDismissBox(onDismissed = { selection = shown.inChooser() }) { behind ->
+            // With new colours of its lines the dial goes on: it asks for the same departures and the same walk.
+            val sameDial = dial.withoutColours()
+            val requests = remember(sameDial) { requestsFor(dial) }
+            key(sameDial) {
+                // The selection of this moment: new colours can have come since the screen was drawn.
+                BasicSwipeToDismissBox(onDismissed = { selection = selection?.inChooser() }) { behind ->
                     if (behind) {
                         chooser(false)
                     } else {
-                        DialScreen(dial, requests.fetch, requests.route, clockMillis, fixes, logoOf(dial.agency))
+                        DialScreen(dial, requests.fetch, requests.route, clockMillis, fixes, logoOf(dial.agency), onColours = { colours ->
+                            val recoloured = targets.recolour(dial.agency, colours)
+                            if (recoloured.isNotEmpty()) selection = selection?.withRecoloured(recoloured)
+                        })
                     }
                 }
             }
         }
     }
 }
+
+/**
+ * The two selections show the same, whatever the colours of their targets'
+ * lines.  New colours come with a dial's departures, and the user has chosen
+ * nothing by them.
+ */
+private fun Selection?.showsTheSameAs(other: Selection?) = this?.withoutColours() == other?.withoutColours()
 
 /**
  * The first fix of this flow that is good enough to select by: not old, and

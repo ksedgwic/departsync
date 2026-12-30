@@ -52,6 +52,16 @@ data class Selection(
     fun withRenamed(old: Target, renamed: Target, all: List<Target>) =
         Selection(copy(targets = targets.map { if (it == old) renamed else it }).inTheOrderShown(all), dial = null)
 
+    /**
+     * Some targets have new colours for their lines: [recoloured] holds each
+     * of them under the target that it was.  What the app shows stays.
+     */
+    fun withRecoloured(recoloured: Map<Target, Target>) =
+        copy(targets = targets.map { recoloured[it] ?: it }, dial = dial?.let { recoloured[it] ?: it })
+
+    /** This selection without the colours of its targets' lines; see [Target.withoutColours]. */
+    fun withoutColours() = copy(targets = targets.map { it.withoutColours() }, dial = dial?.withoutColours())
+
     /** [all] in the order of [targets]; a target that [targets] do not hold comes after them. */
     private fun inTheOrderShown(all: List<Target>): List<Target> = targets.filter { it in all } + all.filter { it !in targets }
 }

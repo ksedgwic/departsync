@@ -141,10 +141,11 @@ fun groupedByStop(targets: List<Target>): List<StopGroup> =
  *
  * A list for other targets opens there again.  A new name of a target alone
  * leaves the list where it is: its rows are the same, and the user sees the
- * renamed target where the old name was.
+ * renamed target where the old name was.  New colours of the targets' lines
+ * leave the list where it is as well.
  */
 @Composable
-fun rememberChooserList(targets: List<Target>): ScalingLazyListState = key(targets.map { it.copy(destination = "") }) {
+fun rememberChooserList(targets: List<Target>): ScalingLazyListState = key(targets.map { it.copy(destination = "").withoutColours() }) {
     // The list's items: a stop's name, then its targets.  After the last target comes the button for a new one.
     val first = groupedByStop(targets).firstOrNull()
     val above = if (first != null && first.targets.size > 2) with(LocalDensity.current) { FIRST_BUTTON_ABOVE_THE_MIDDLE.roundToPx() } else 0

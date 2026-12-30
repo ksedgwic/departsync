@@ -248,6 +248,51 @@ class SelectionTest {
     }
 
     @Test
+    fun newColoursOfTheLinesLeaveWhatIsShown() {
+        val lakeRecoloured = TO_LAKE.copy(lines = mapOf("7" to Line(0xFF002F87, "7")))
+        val depotRecoloured = TO_DEPOT.copy(lines = mapOf("7" to Line(0xFF002F87, "7")))
+        val recoloured = mapOf(TO_LAKE to lakeRecoloured, TO_DEPOT to depotRecoloured)
+        val chooser = selectionAt(FOUR_TARGETS, MARKET)
+        assertEquals(listOf(TO_HILLS, TO_LAKE, TO_HARBOR, TO_DEPOT), chooser.targets)
+
+        assertEquals(Selection(listOf(TO_HILLS, lakeRecoloured, TO_HARBOR, depotRecoloured), dial = null), chooser.withRecoloured(recoloured))
+        // The dial stays, and so does that the user chose it.
+        assertEquals(
+            Selection(listOf(TO_HILLS, lakeRecoloured, TO_HARBOR, depotRecoloured), dial = lakeRecoloured, byHand = true),
+            chooser.chosen(TO_LAKE).withRecoloured(recoloured),
+        )
+        assertEquals(
+            Selection(listOf(TO_HILLS, lakeRecoloured, TO_HARBOR, depotRecoloured), dial = TO_HARBOR, byHand = true),
+            chooser.chosen(TO_HARBOR).withRecoloured(recoloured),
+        )
+        // A dial that the position opened stays one.
+        val byThePosition = selectionAt(FOUR_TARGETS, POOL)
+        assertEquals(TO_DEPOT, byThePosition.dial)
+        assertFalse(byThePosition.byHand)
+        assertEquals(
+            Selection(listOf(depotRecoloured, TO_HILLS, lakeRecoloured, TO_HARBOR), dial = depotRecoloured, byHand = false),
+            byThePosition.withRecoloured(recoloured),
+        )
+        assertEquals(chooser, chooser.withRecoloured(emptyMap()))
+    }
+
+    @Test
+    fun selectionsThatDifferInTheColoursOfTheLinesAloneAreEqualWithoutThem() {
+        val lakeRecoloured = TO_LAKE.copy(lines = mapOf("7" to Line(0xFF002F87, "7")))
+        val shown = selectionAt(FOUR_TARGETS, MARKET).chosen(TO_LAKE)
+        val recoloured = shown.withRecoloured(mapOf(TO_LAKE to lakeRecoloured))
+        assertFalse(shown == recoloured)
+
+        assertEquals(shown.withoutColours(), recoloured.withoutColours())
+        assertEquals(shown.inChooser().withoutColours(), recoloured.inChooser().withoutColours())
+        // Another dial, another order and another way to the dial are still told apart.
+        assertFalse(shown.withoutColours() == recoloured.chosen(TO_HILLS).withoutColours())
+        assertFalse(shown.withoutColours() == recoloured.inChooser().withoutColours())
+        assertFalse(shown.withoutColours() == recoloured.copy(byHand = false).withoutColours())
+        assertFalse(shown.withoutColours() == recoloured.copy(targets = recoloured.targets.reversed()).withoutColours())
+    }
+
+    @Test
     fun withoutAPositionTheSelectionStays() {
         val shownOnes = listOf(
             selectionAt(FOUR_TARGETS, LIBRARY),
