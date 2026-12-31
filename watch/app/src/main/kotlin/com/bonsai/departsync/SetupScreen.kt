@@ -27,6 +27,7 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumnDefaults
 import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
@@ -61,6 +62,14 @@ class SetupRequests(
  */
 const val SETUP_POSITION_WAIT_MILLIS = 10_000L
 
+/**
+ * How long the setup shows a question on its own screen before it opens the
+ * speech recognizer.  The recognizer is another app's screen and covers the
+ * question, and a watch's recognizer may not show the question that it is
+ * given.  This is then the time that the user has to read it.
+ */
+const val SETUP_QUESTION_SHOWN_MILLIS = 2_000L
+
 /** Where the targets of a setup start: which button of the setup's first screen the user tapped. */
 internal enum class SetupStart {
     /** At a station, stop or dock that the user names. */
@@ -82,7 +91,7 @@ private sealed interface Step {
      */
     data class Start(val notHeard: Boolean = false) : Step
 
-    /** The speech recognizer is in front and asks [question]. */
+    /** The setup shows [question], and then the speech recognizer is in front and asks it. */
     data class Asking(val question: String) : Step
 
     data object NoRecognizer : Step
@@ -121,8 +130,9 @@ private sealed interface Work {
  * stop or dock that the user names, the watch's position, or another place
  * that the user names and walks from.  After a tap the setup asks for that
  * place, unless it is the watch's position, and then for the destination,
- * each with [SetupRequests.hear].  Then it reads the watch's position from
- * [fixes] and asks the server with [SetupRequests.find].  It shows the
+ * each with [SetupRequests.hear].  It shows each question for
+ * [SETUP_QUESTION_SHOWN_MILLIS] first.  Then it reads the watch's position
+ * from [fixes] and asks the server with [SetupRequests.find].  It shows the
  * places that the server found and a button for each target that leads to
  * the destination, under its stop's name with the logo of the stop's agency
  * from [logoOf].  [onChosen] gets the target of the button that the user
@@ -164,6 +174,8 @@ fun SetupScreen(
         // What the user says to [question].  Null: the recognizer gave no words, and the screen says so.
         suspend fun ask(question: String): String? {
             step = Step.Asking(question)
+            // The user reads the question here: the recognizer's screen covers it.
+            delay(SETUP_QUESTION_SHOWN_MILLIS)
             return when (val heard = requests.hear(question)) {
                 is Heard.Words -> heard.text
                 Heard.NoWords -> {

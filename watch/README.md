@@ -229,10 +229,15 @@ that lead from the one to the other.
   the question `Ride to where?`.  A tap on `I know it` opens it with
   `Which station, stop or dock?`, and a tap on `Walk from elsewhere`
   with `Walk from where?`.  After the answer to either, the
-  recognizer opens again at once with `Ride to where?`.  The app
-  sends a departure point and another place to the server in the
+  recognizer opens again with `Ride to where?`, without a tap.  The
+  app sends a departure point and another place to the server in the
   same way, as the start place.  The two buttons differ in the
   question and in the label that the answer has for the place.
+- The setup shows each question on its own screen for 2 seconds
+  before it opens the recognizer with it.  The recognizer's screen
+  covers the question, and a watch's recognizer may not show the
+  question that it is given.  A swipe to the right in that time goes
+  back to the chooser, and the recognizer does not open.
 - The recognizer is another app's screen.  This app records no sound
   and has no permission for the microphone.
 - After the recognizer has closed with the destination, the app reads

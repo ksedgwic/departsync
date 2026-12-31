@@ -150,9 +150,18 @@ class SetupScreenTest {
         compose.mainClock.advanceTimeBy(500)
     }
 
+    /**
+     * The user taps the button with [text].  A button of the first screen asks one question or two, and the time
+     * that the setup shows each for passes: the recognizer has been asked them.
+     */
     private fun tap(text: String) {
         compose.onNodeWithText(text).performClick()
-        compose.mainClock.advanceTimeBy(500)
+        val questionsAsked = when (text) {
+            WALK_FROM_HERE -> 1
+            I_KNOW_IT, WALK_FROM_ELSEWHERE -> 2
+            else -> 0
+        }
+        compose.mainClock.advanceTimeBy(questionsAsked * SETUP_QUESTION_SHOWN_MILLIS + 500)
     }
 
     private fun assertShown(vararg texts: String) = texts.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
@@ -219,6 +228,47 @@ class SetupScreenTest {
         assertEquals(emptyList<Pair<String, Position>>(), asked)
         // The title and the words of the three buttons are on the round screen.
         assertTheWordsAreOnTheRoundScreen(pictureAs("start"))
+    }
+
+    @Test
+    fun itShowsAQuestionForItsTimeBeforeTheRecognizerIsAsked() {
+        show()
+        compose.onNodeWithText(WALK_FROM_HERE).performClick()
+        compose.mainClock.advanceTimeBy(500)
+
+        // The recognizer's screen covers the question, so the user reads it here first.
+        assertShown(RIDE_TO_WHERE)
+        assertNotShown(DEPARTURE_POINT, I_KNOW_IT, WALK_FROM_HERE, WALK_FROM_ELSEWHERE)
+        assertEquals(emptyList<String>(), questions)
+
+        compose.mainClock.advanceTimeBy(SETUP_QUESTION_SHOWN_MILLIS - 700)
+        assertEquals(emptyList<String>(), questions)
+
+        compose.mainClock.advanceTimeBy(400)
+        assertEquals(listOf(RIDE_TO_WHERE), questions)
+        assertShown(RIDE_TO_WHERE)
+    }
+
+    @Test
+    fun itShowsTheSecondQuestionForItsTimeAsWell() {
+        heard += Heard.Words("city hall")
+        show()
+        compose.onNodeWithText(WALK_FROM_ELSEWHERE).performClick()
+        compose.mainClock.advanceTimeBy(500)
+        assertShown(WALK_FROM_WHERE)
+        assertEquals(emptyList<String>(), questions)
+
+        // The recognizer gives the start at once, and the next question is on the screen.
+        compose.mainClock.advanceTimeBy(SETUP_QUESTION_SHOWN_MILLIS)
+        assertEquals(listOf(WALK_FROM_WHERE), questions)
+        assertShown(RIDE_TO_WHERE)
+        assertNotShown(WALK_FROM_WHERE)
+
+        compose.mainClock.advanceTimeBy(SETUP_QUESTION_SHOWN_MILLIS - 700)
+        assertEquals(listOf(WALK_FROM_WHERE), questions)
+
+        compose.mainClock.advanceTimeBy(400)
+        assertEquals(listOf(WALK_FROM_WHERE, RIDE_TO_WHERE), questions)
     }
 
     @Test

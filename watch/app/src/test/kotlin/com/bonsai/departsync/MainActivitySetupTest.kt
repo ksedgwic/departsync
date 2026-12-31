@@ -73,8 +73,20 @@ class MainActivitySetupTest {
         compose.waitForIdle()
     }
 
-    /** The recognizer that the activity has started and that has not been taken here before. */
-    private fun startedRecognizer(): Intent = shadowOf(compose.activity).nextStartedActivityForResult.intent
+    /** The time that the setup shows a question for passes. */
+    private fun theQuestionsTimePasses() {
+        compose.mainClock.advanceTimeBy(SETUP_QUESTION_SHOWN_MILLIS)
+        compose.waitForIdle()
+    }
+
+    /**
+     * The recognizer that the activity starts when the setup has shown its question for its time, and that has
+     * not been taken here before.
+     */
+    private fun startedRecognizer(): Intent {
+        theQuestionsTimePasses()
+        return shadowOf(compose.activity).nextStartedActivityForResult.intent
+    }
 
     /** The recognizer started with [question] closes with [resultCode] and [results]. */
     private fun recognizerGives(question: Intent, resultCode: Int, results: List<String>?) {
@@ -90,6 +102,9 @@ class MainActivitySetupTest {
         // The setup opens no recognizer by itself.
         assertNull(shadowOf(compose.activity).nextStartedActivityForResult)
         tap("Walk from here")
+        // The setup shows the question on its own screen first.
+        compose.onNodeWithText("Ride to where?").assertIsDisplayed()
+        assertNull(shadowOf(compose.activity).nextStartedActivityForResult)
 
         val question = startedRecognizer()
         assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, question.action)
@@ -130,7 +145,9 @@ class MainActivitySetupTest {
         val first = startedRecognizer()
         assertEquals("Which station, stop or dock?", first.getStringExtra(RecognizerIntent.EXTRA_PROMPT))
         recognizerGives(first, Activity.RESULT_OK, listOf(" city hall ", "city hull"))
-        // The second question follows the first answer at once, without a tap.
+        // The second question follows the first answer without a tap: the setup shows it, then the recognizer opens.
+        compose.onNodeWithText("Ride to where?").assertIsDisplayed()
+        assertNull(shadowOf(compose.activity).nextStartedActivityForResult)
         val second = startedRecognizer()
         assertEquals("Ride to where?", second.getStringExtra(RecognizerIntent.EXTRA_PROMPT))
         // The start alone asks the server nothing.
@@ -138,6 +155,7 @@ class MainActivitySetupTest {
 
         recognizerGives(second, Activity.RESULT_OK, listOf(" harbor mall ", "harbour maul"))
         // No third question.
+        theQuestionsTimePasses()
         assertNull(shadowOf(compose.activity).nextStartedActivityForResult)
         compose.onNodeWithText("harbor mall").assertIsDisplayed()
         compose.onNodeWithText("from city hall").assertIsDisplayed()
@@ -195,6 +213,7 @@ class MainActivitySetupTest {
         recognizerGives(startedRecognizer(), Activity.RESULT_OK, listOf("  "))
         compose.onNodeWithText("Nothing heard").assertIsDisplayed()
         compose.onNodeWithText("Departure point").assertIsDisplayed()
+        theQuestionsTimePasses()
         assertNull(shadowOf(compose.activity).nextStartedActivityForResult)
 
         // Without words for the destination the first screen is back as well.
@@ -212,6 +231,7 @@ class MainActivitySetupTest {
         shadowOf(app).checkActivities(true)
         openTheSetup()
         tap("Walk from here")
+        theQuestionsTimePasses()
 
         compose.onNodeWithText("No speech input on this watch").assertIsDisplayed()
         assertNull(shadowOf(compose.activity).nextStartedActivityForResult)

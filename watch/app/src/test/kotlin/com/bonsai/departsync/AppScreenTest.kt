@@ -173,9 +173,18 @@ class AppScreenTest {
         compose.mainClock.advanceTimeBy(500)
     }
 
+    /**
+     * The user taps the button with [text].  A button of the setup's first screen asks one question or two, and
+     * the time that the setup shows each for passes: the recognizer has been asked them.
+     */
     private fun tap(text: String) {
         compose.onNodeWithText(text).performClick()
-        compose.mainClock.advanceTimeBy(500)
+        val questionsAsked = when (text) {
+            WALK_FROM_HERE -> 1
+            WALK_FROM_ELSEWHERE -> 2
+            else -> 0
+        }
+        compose.mainClock.advanceTimeBy(questionsAsked * SETUP_QUESTION_SHOWN_MILLIS + 500)
     }
 
     private fun swipeToTheRight() {
@@ -899,6 +908,27 @@ class AppScreenTest {
         assertShown("Depot")
         assertAddTripShown()
         assertEquals(FOUR_TARGETS, targets.all)
+        assertEquals(emptyList<Pair<String, Position>>(), asked)
+    }
+
+    @Test
+    fun aSwipeWhileTheSetupShowsItsQuestionAsksTheRecognizerNothing() {
+        heard += Heard.Words("harbor mall")
+        found = MALL
+        show(FOUR_TARGETS)
+        fixAt(MARKET)
+
+        openTheSetup()
+        compose.onNodeWithText(WALK_FROM_HERE).performClick()
+        compose.mainClock.advanceTimeBy(500)
+        assertShown(RIDE_TO_WHERE)
+
+        // The user goes back before the recognizer opens.  It does not open over the chooser later.
+        swipeToTheRight()
+        compose.mainClock.advanceTimeBy(2 * SETUP_QUESTION_SHOWN_MILLIS)
+        assertNotShown(RIDE_TO_WHERE)
+        assertShown("Depot")
+        assertEquals(listOf<Heard>(Heard.Words("harbor mall")), heard.toList())
         assertEquals(emptyList<Pair<String, Position>>(), asked)
     }
 
