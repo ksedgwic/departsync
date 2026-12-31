@@ -22,11 +22,15 @@ user does not know.
   it.
 - The chooser.  A target is one stop, or the platforms, gates or
   bays of one station, and the lines that take the user from there to
-  one destination.  The app selects a target by the watch's position.
-  With several targets near, the user picks one.
-- The setup of a target.  The user says where to go, and where from
-  when that is not the watch's position.  The app offers the stops
-  and lines that lead there, and a tap saves one as a target.
+  one destination.  The screens call a target a trip.  The app
+  selects a target by the watch's position.  With several targets
+  near, the user picks one.  The chooser's `Add trip` buttons open
+  the setup.
+- The setup of a target.  The user chooses where the targets start:
+  at a station, stop or dock that the user names, at the watch's
+  position, or at another place that the user names and walks from.
+  Then the user says where to go.  The app offers the stops and
+  lines that lead there, and a tap saves one as a target.
 
 ## The parts
 

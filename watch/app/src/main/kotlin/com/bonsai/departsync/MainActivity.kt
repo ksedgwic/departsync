@@ -56,8 +56,10 @@ class MainActivity : ComponentActivity() {
             ?.firstOrNull()
             ?.trim()
         // An activity that the system made anew while the recognizer was open has no one waiting.
-        hearing?.complete(if (words.isNullOrEmpty()) Heard.NoWords else Heard.Words(words))
+        // The setup asks its next question when this one is answered, so the place is free before the answer is given.
+        val waiting = hearing
         hearing = null
+        waiting?.complete(if (words.isNullOrEmpty()) Heard.NoWords else Heard.Words(words))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

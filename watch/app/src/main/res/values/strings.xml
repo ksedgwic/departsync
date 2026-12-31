@@ -9,18 +9,25 @@
     <string name="reading_position">Reading the position</string>
     <!-- In the chooser, on its own row between a stop's name and the buttons of its targets.  Each button names a destination. -->
     <string name="to_before_destinations">to</string>
-    <!-- The chooser's last button.  It opens the setup of a target. -->
-    <string name="new_target">New target</string>
-    <!-- Above the setup's button for the start place, and above the start place that the server found. -->
-    <string name="from_label">From</string>
-    <!-- On the button for the start place until the user names one: the targets start at the watch's position.  A user who says these words for the start place gets the watch's position back. -->
-    <string name="current_location">Current location</string>
-    <!-- The setup's question for the start place.  The speech recognizer shows it. -->
-    <string name="where_from">Where from?</string>
-    <!-- Above the setup's button for the destination, and above the destination that the server found for a user who named a start place. -->
-    <string name="to_label">To</string>
-    <!-- The setup's button for the destination, and its question.  The speech recognizer shows it. -->
-    <string name="where_to">Where to?</string>
+    <!-- The screens call a target a trip.  The chooser's button for a new one opens the setup.  With targets in the list it stands above the first stop and after the last. -->
+    <string name="add_trip">Add trip</string>
+    <!-- The title of the setup's first screen, and the label above a departure point that the server found: the station, stop or dock that the targets leave from. -->
+    <string name="departure_point">Departure point</string>
+    <!-- The first screen's buttons.  The user names the departure point; the targets start at the watch's position; they start at a place that the user names. -->
+    <string name="i_know_it">I know it</string>
+    <string name="walk_from_here">Walk from here</string>
+    <string name="walk_from_elsewhere">Walk from elsewhere</string>
+    <!-- The setup's questions for the departure point and for the place that the walk starts at.  The speech recognizer shows them. -->
+    <string name="which_departure_point">Which station, stop or dock?</string>
+    <string name="walk_from_where">Walk from where?</string>
+    <!-- The setup's question for the destination.  The speech recognizer shows it. -->
+    <string name="ride_to_where">Ride to where?</string>
+    <!-- Above the place that the server found for the start of the walk. -->
+    <string name="walk_from_label">Walk from</string>
+    <!-- Above the destination that the server found. -->
+    <string name="ride_to_label">Ride to</string>
+    <!-- Above the stops that the server found: a tap on a button under a stop saves that target. -->
+    <string name="tap_a_trip">Tap a trip to add it</string>
     <!-- Under the destination's words: the start place that the user named. -->
     <string name="from_place">from %1$s</string>
     <!-- The speech recognizer gave no words. -->
@@ -33,7 +40,7 @@
     <string name="no_position">No position</string>
     <string name="no_position_detail">The setup needs the precise location.</string>
     <string name="no_answer">No answer from the server</string>
-    <!-- Goes back to the setup's first screen, where the user names the places again. -->
+    <!-- Goes back to the setup's first screen, where the user chooses the start again. -->
     <string name="ask_again">Ask again</string>
     <!-- Asks the server again with the same words. -->
     <string name="try_again">Try again</string>

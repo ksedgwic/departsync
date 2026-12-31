@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -21,6 +22,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -31,6 +34,9 @@ import com.bonsai.departsync.dial.Line
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -42,6 +48,15 @@ import java.io.File
 import javax.imageio.ImageIO
 import kotlin.math.cos
 import kotlin.math.sin
+
+/** The word on the chooser's buttons for a new target.  The screens call a target a trip. */
+private const val ADD_TRIP = "Add trip"
+
+/**
+ * The last button of a stop has 5 dp under it in its row, for the border.  So it is 2.5 dp above the row's
+ * middle, in pixels.
+ */
+private const val LAST_BUTTON_ABOVE_ITS_ROWS_MIDDLE = 5f
 
 /**
  * The chooser on a round screen of 192 dp.  The tests also write its picture
@@ -89,11 +104,44 @@ class ChooserTest {
     }
 
     /**
-     * The chooser for [targets].  Its list opens as in the app, or with the row [opensAt] in the middle, or that
-     * row [above] pixels above the middle.  It fills the screen, or the place that [modifier] gives it.
+     * The row with [text] is in the middle of the screen, where a list opens.  The text is [below] the row's
+     * middle, in pixels.
      */
-    private fun show(targets: List<Target>, opensAt: Int? = null, above: Int = 0, modifier: Modifier = Modifier) = compose.setContent {
-        list = if (opensAt == null) rememberChooserList(targets) else rememberScalingLazyListState(opensAt, above)
+    private fun assertInTheMiddle(text: String, below: Float = 0f) {
+        val row = boundsOf(text)
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue("$text at ${row.center.y} of ${screen.height}", kotlin.math.abs(row.center.y - below - screen.center.y) <= 2f)
+    }
+
+    /**
+     * The chooser's buttons for a new target that the list draws now, from the top.  A list with targets has
+     * two, and draws the ones that are on the screen or just beyond its edge.  A list keeps a row that it has
+     * scrolled away, and such a row has no place: it does not count.
+     */
+    private fun addTripButtons() =
+        compose.onAllNodesWithText(ADD_TRIP).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }.map { it.boundsInRoot }.sortedBy { it.top }
+
+    /** Of the buttons for a new target that the list draws now, the one nearest to the top, or with [last] to the bottom. */
+    private fun addTripButton(last: Boolean): SemanticsNodeInteraction {
+        val buttons = compose.onAllNodesWithText(ADD_TRIP)
+        val drawn = buttons.fetchSemanticsNodes().withIndex().filter { it.value.layoutInfo.isPlaced }
+        val button = if (last) drawn.maxBy { it.value.boundsInRoot.top } else drawn.minBy { it.value.boundsInRoot.top }
+        return buttons[button.index]
+    }
+
+    /**
+     * The chooser for [targets].  Its list opens as in the app, there with [at] as the target to open at, or
+     * with the row [opensAt] in the middle, or that row [above] pixels above the middle.  The button for a new
+     * target is row 0 of a list with targets.  It fills the screen, or the place that [modifier] gives it.
+     */
+    private fun show(
+        targets: List<Target>,
+        opensAt: Int? = null,
+        above: Int = 0,
+        modifier: Modifier = Modifier,
+        at: Target? = null,
+    ) = compose.setContent {
+        list = if (opensAt == null) rememberChooserList(targets, at) else rememberScalingLazyListState(opensAt, above)
         Chooser(
             targets,
             list,
@@ -329,7 +377,7 @@ class ChooserTest {
     fun eachStopHasTheWordToUnderItsName() {
         // The first stop's second button is in the middle of the screen.  The stop's name is at the top, and the
         // second stop's name is at the bottom.
-        show(SAMPLE_TARGETS, opensAt = 2)
+        show(SAMPLE_TARGETS, opensAt = 3)
 
         compose.onAllNodesWithText("to").assertCountEquals(2)
         val second = boundsOf("Broadway & 17th St")
@@ -343,6 +391,8 @@ class ChooserTest {
         val groups = groupedByStop(SAMPLE_TARGETS)
 
         assertEquals(listOf(0..2, 3..4), rowsOfStops(groups, firstRow = 0))
+        // In the chooser, where the button for a new target is above the stops.
+        assertEquals(listOf(1..3, 4..5), rowsOfStops(groups, firstRow = 1))
         // In a list with two rows above the stops.
         assertEquals(listOf(2..4, 5..6), rowsOfStops(groups, firstRow = 2))
         assertEquals(emptyList<IntRange>(), rowsOfStops(emptyList(), firstRow = 0))
@@ -351,7 +401,7 @@ class ChooserTest {
     @Test
     fun aBorderGoesAroundAStopsNameAndItsTargets() {
         // The second stop's one button is in the middle of the screen, at its full size.
-        show(SAMPLE_TARGETS, opensAt = 4)
+        show(SAMPLE_TARGETS, opensAt = 5)
         val button = boundsOf("Jack London Sq")
         val colourAt = pictureAs("chooser-border")
         val y = button.center.y.toInt()
@@ -369,8 +419,8 @@ class ChooserTest {
         val under = button.bottom.toInt()
         assertEquals(SCREEN_COLOUR, colourAt(192, under + 5))
         for (dy in 6..9) assertEquals("$dy under the button", BORDER_COLOUR, colourAt(192, under + dy))
-        // The button for a new target is outside the border: 4 dp under it, and no line beside it.
-        val newTarget = boundsOf("New target")
+        // The button for a new target after the last stop is outside the border: 4 dp under it, and no line beside it.
+        val newTarget = addTripButtons().single { it.top > button.bottom }
         assertEquals(under + 18f, newTarget.top, 0.5f)
         for (dy in listOf(10, 17)) assertEquals("$dy under the button", SCREEN_COLOUR, colourAt(192, under + dy))
         for (x in LEFT_LINE + RIGHT_LINE) assertTrue("at $x", colourAt(x, newTarget.center.y.toInt()) != BORDER_COLOUR)
@@ -379,7 +429,7 @@ class ChooserTest {
     @Test
     fun aBordersUpperEdgeIsAboveTheStopsName() {
         // The second stop's name is in the middle of the screen, at its full size.
-        show(SAMPLE_TARGETS, opensAt = 3)
+        show(SAMPLE_TARGETS, opensAt = 4)
         val above = boundsOf("Broadway & 17th St").top.toInt()
         val colourAt = pictureAs("chooser-border-name")
 
@@ -400,7 +450,7 @@ class ChooserTest {
 
     @Test
     fun aLongNameKeepsItsRoomFromTheBorder() {
-        show(listOf(SAMPLE_TARGETS.last().copy(stop = listOf("Ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz"))), opensAt = 0)
+        show(listOf(SAMPLE_TARGETS.last().copy(stop = listOf("Ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz"))), opensAt = 1)
 
         // The name fills its rows.  They end 8 dp from the border's outer edge: 3 dp more than the buttons do.
         val name = compose.onNodeWithText("Ab cd", substring = true).fetchSemanticsNode().boundsInRoot
@@ -412,7 +462,7 @@ class ChooserTest {
     @Test
     fun aLogoAndANameThatTakeTheWholeWidthAreClearOfTheBordersCorners() {
         val bus = SAMPLE_TARGETS.last()
-        show(listOf(bus), opensAt = 0)
+        show(listOf(bus), opensAt = 1)
         // The widest logo that leaves this name its one row beside it, in a place of 148 dp: 296 pixels.
         logos[bus.agency] = plainLogo(296 - layoutOf("Broadway & 17th St").size.width - 8 - 10, 24, LOGO_BLUE)
 
@@ -449,7 +499,8 @@ class ChooserTest {
         val bus = SAMPLE_TARGETS.last()
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(2f, textSize)) {
-                Chooser(listOf(bus), rememberScalingLazyListState(0), logoOf = { null }, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
+                // The stop's name is in the middle of the screen.
+                Chooser(listOf(bus), rememberScalingLazyListState(1), logoOf = { null }, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
             }
         }
 
@@ -487,20 +538,24 @@ class ChooserTest {
     @Test
     fun aStopThatIsNotOnTheScreenHasNoBorderThere() {
         // Four stops with one target each.  The first stop's button is in the middle of the screen.
-        show(listOf(TO_HARBOR, TO_HILLS, TO_DEPOT, targetTo("Zoo", "Park", POOL)), opensAt = 1)
+        show(listOf(TO_HARBOR, TO_HILLS, TO_DEPOT, targetTo("Zoo", "Park", POOL)), opensAt = 2)
         compose.onNodeWithText("Park").assertDoesNotExist()
         val above = boundsOf("Library").top.toInt()
         val colourAt = pictureAs("chooser-border-first")
 
-        // Above the first stop's border the screen is black.
-        for (x in LEFT_LINE + RIGHT_LINE) assertEquals("at $x", SCREEN_COLOUR, colourAt(x, above - 20))
+        // The first stop's border begins 6 dp above its name.  Above it the screen is black for 4 dp, and no
+        // line is beside the button for a new target, which is further up.
+        for (x in LEFT_LINE + RIGHT_LINE) {
+            assertEquals("at $x", SCREEN_COLOUR, colourAt(x, above - 16))
+            for (y in 0 until above - 12) assertTrue("at $x, $y", colourAt(x, y) != BORDER_COLOUR)
+        }
     }
 
     @Test
     fun aBorderIsDrawnInTheListsPlaceAlone() {
         // The list begins 40 dp under the top of the screen.  The stop's name is above the list's upper edge.
         val six = listOf("Hills", "Lake", "Depot", "Mill", "Quay", "Zoo").map { targetTo(it, "Market", MARKET) }
-        show(six, opensAt = 3, modifier = Modifier.padding(top = 40.dp))
+        show(six, opensAt = 4, modifier = Modifier.padding(top = 40.dp))
         compose.onNodeWithText("Market").assertDoesNotExist()
         val colourAt = pictureAs("chooser-border-place")
 
@@ -514,7 +569,7 @@ class ChooserTest {
     fun theRowsKeepTheirSizeAtTheTopAndTheBottomOfTheScreen() {
         // The stop's third button is in the middle of the screen.  Its first button is at the top of the screen,
         // and its fourth button is at the bottom.
-        show(listOf("Hills", "Lake", "Depot", "Mill").map { targetTo(it, "Market", MARKET) }, opensAt = 3)
+        show(listOf("Hills", "Lake", "Depot", "Mill").map { targetTo(it, "Market", MARKET) }, opensAt = 4)
         val (hills, depot, mill) = listOf("Hills", "Depot", "Mill").map(::boundsOf)
         val colourAt = pictureAs("chooser-border-edges")
 
@@ -537,7 +592,7 @@ class ChooserTest {
         // Twice as wide as high.
         logos["BA"] = plainLogo(80, 40, LOGO_BLUE)
         // The first stop's first button is 36 dp above the middle of the screen, and the stop's name is at the top.
-        show(SAMPLE_TARGETS, opensAt = 1, above = 72)
+        show(SAMPLE_TARGETS, opensAt = 2, above = 72)
 
         val logo = compose.onNodeWithContentDescription("BART").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val name = boundsOf("19th Street Oakland")
@@ -553,7 +608,7 @@ class ChooserTest {
     @Test
     fun theBorderOfAStopThatIsHigherThanTheScreenGoesToTheScreensEdges() {
         // Six targets at one stop, and the third button is in the middle of the screen.
-        show(listOf("Hills", "Lake", "Depot", "Mill", "Quay", "Zoo").map { targetTo(it, "Market", MARKET) }, opensAt = 3)
+        show(listOf("Hills", "Lake", "Depot", "Mill", "Quay", "Zoo").map { targetTo(it, "Market", MARKET) }, opensAt = 4)
         compose.onNodeWithText("Market").assertDoesNotExist()
         compose.onNodeWithText("Zoo").assertDoesNotExist()
         val colourAt = pictureAs("chooser-border-high")
@@ -574,8 +629,10 @@ class ChooserTest {
         show(listOf(richmond, sf, sf.copy(destination = "Berkeley")))
 
         for (text in listOf("19th Street Oakland", "to", "Richmond", "SF", "Berkeley")) compose.onNodeWithText(text).assertIsDisplayed()
-        // The items: the stop's name with the word under it, then its three targets.  The first button is 6 dp above the middle.
-        compose.runOnIdle { assertEquals(1 to 12, list.centerItemIndex to list.centerItemScrollOffset) }
+        // The items: the button for a new target, the stop's name with the word under it, then its three targets.
+        // The first button is 6 dp above the middle.
+        compose.runOnIdle { assertEquals(2 to 12, list.centerItemIndex to list.centerItemScrollOffset) }
+        assertInTheMiddle("Richmond", below = -12f)
         pictureAs("chooser-one-stop")
         // The round screen does not cut into the logo before the stop's name, or into the name.
         val logo = compose.onNodeWithContentDescription("BART").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -599,7 +656,7 @@ class ChooserTest {
         for (targets in 4..5) {
             count = targets
             compose.waitForIdle()
-            compose.runOnIdle { assertEquals("$targets", 1 to 12, list.centerItemIndex to list.centerItemScrollOffset) }
+            compose.runOnIdle { assertEquals("$targets", 2 to 12, list.centerItemIndex to list.centerItemScrollOffset) }
             for (text in listOf("Market", "to", "Hills", "Lake")) compose.onNodeWithText(text).assertIsDisplayed()
         }
     }
@@ -611,7 +668,9 @@ class ChooserTest {
         for (text in listOf("19th Street Oakland", "Richmond", "SF", "Broadway & 17th St")) {
             compose.onNodeWithText(text).assertIsDisplayed()
         }
-        compose.runOnIdle { assertEquals(1 to 0, list.centerItemIndex to list.centerItemScrollOffset) }
+        // The first button is row 2: the button for a new target and the stop's name are above it.
+        compose.runOnIdle { assertEquals(2 to 0, list.centerItemIndex to list.centerItemScrollOffset) }
+        assertInTheMiddle("Richmond")
         // All of the first stop is on the screen: its border's upper edge and its lower edge.
         val colourAt = pictureAs("chooser-two-stops-border")
         val upper = boundsOf("19th Street Oakland").top.toInt() - 12
@@ -663,20 +722,91 @@ class ChooserTest {
     }
 
     @Test
-    fun theLastButtonIsForANewTarget() {
+    fun aButtonForANewTargetIsAboveTheFirstStopAndAnotherAfterTheLast() {
         show(listOf(TO_HARBOR))
 
-        compose.onNodeWithText("New target").assertIsDisplayed().performClick()
+        // The rows: the button, the stop's name, its one target, the button again.
+        compose.runOnIdle { assertEquals(4, list.layoutInfo.totalItemsCount) }
+        val buttons = addTripButtons()
+        assertEquals(2, buttons.size)
+        assertTrue("$buttons", buttons[0].bottom < boundsOf("Library").top)
+        assertTrue("$buttons", buttons[1].top > boundsOf("Harbor").bottom)
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/chooser-add-trip.png")
+
+        addTripButton(last = true).assertIsDisplayed().performClick()
         assertEquals(1, news)
+        // The user scrolls to the top of the list, where the first one is in the middle of the screen.
+        compose.onRoot().performTouchInput { swipeDown() }
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(0, list.centerItemIndex) }
+        addTripButton(last = false).assertIsDisplayed().performClick()
+        assertEquals(2, news)
         assertEquals(emptyList<Target>(), chosen)
-        compose.onRoot().captureRoboImage("build/outputs/roborazzi/chooser-new-target.png")
+    }
+
+    @Test
+    fun withOneTargetItOpensWithItsButtonInTheMiddle() {
+        show(listOf(TO_HARBOR))
+        pictureAs("chooser-one-target")
+
+        for (text in listOf("Library", "to", "Harbor")) compose.onNodeWithText(text).assertIsDisplayed()
+        // The rows: the button for a new target, the stop's name, then this button.
+        compose.runOnIdle { assertEquals(2 to 0, list.centerItemIndex to list.centerItemScrollOffset) }
+        assertInTheMiddle("Harbor", below = -LAST_BUTTON_ABOVE_ITS_ROWS_MIDDLE)
+    }
+
+    @Test
+    fun theButtonsForANewTargetAreTheFirstRowAndTheLastRowOfALongList() {
+        // Three stops with four targets: nine rows with the two buttons.
+        show(FOUR_TARGETS, opensAt = 0)
+        compose.runOnIdle { assertEquals(9, list.layoutInfo.totalItemsCount) }
+
+        // The first row is in the middle of the screen, and the other button is far below it.
+        assertEquals(1, addTripButtons().size)
+        assertEquals(192f, addTripButtons().single().center.y, 2f)
+        assertTrue(addTripButtons().single().bottom < boundsOf("Library").top)
+        addTripButton(last = false).performClick()
+        assertEquals(1, news)
+
+        // The user scrolls to the end of the list: the last row is in the middle, under the last stop's button.
+        repeat(3) {
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.waitForIdle()
+        }
+        compose.runOnIdle { assertEquals(8, list.centerItemIndex) }
+        assertEquals(1, addTripButtons().size)
+        assertTrue(addTripButtons().single().top > boundsOf("Depot").bottom)
+        addTripButton(last = true).performClick()
+        assertEquals(2, news)
+        assertEquals(emptyList<Target>(), chosen)
+    }
+
+    @Test
+    fun theFirstButtonForANewTargetIsAboveTheFirstStopsBorder() {
+        // The first stop's name is in the middle of the screen, at its full size.
+        show(SAMPLE_TARGETS, opensAt = 1)
+        val above = boundsOf("19th Street Oakland").top.toInt()
+        val button = addTripButtons().single { it.bottom <= above }
+        val colourAt = pictureAs("chooser-add-trip-above")
+
+        // The border's upper edge is 6 dp above the name.  The button is outside it: 4 dp above it, as wide as
+        // the list, and no line beside it.
+        for (dy in 9..12) assertEquals("$dy above the name", BORDER_COLOUR, colourAt(192, above - dy))
+        for (dy in listOf(13, 20)) assertEquals("$dy above the name", SCREEN_COLOUR, colourAt(192, above - dy))
+        assertEquals(above - 20f, button.bottom, 0.5f)
+        assertEquals(28f, button.left, 0.5f)
+        assertEquals(356f, button.right, 0.5f)
+        for (x in LEFT_LINE + RIGHT_LINE) assertTrue("at $x", colourAt(x, button.center.y.toInt()) != BORDER_COLOUR)
     }
 
     @Test
     fun withoutATargetTheButtonForANewTargetIsAloneInTheMiddle() {
         show(emptyList())
 
-        val button = compose.onNodeWithText("New target").assertIsDisplayed()
+        // One button, not one for each end of the list.
+        compose.onAllNodesWithText(ADD_TRIP).assertCountEquals(1)
+        compose.runOnIdle { assertEquals(1, list.layoutInfo.totalItemsCount) }
+        val button = compose.onNodeWithText(ADD_TRIP).assertIsDisplayed()
         compose.runOnIdle { assertEquals(0 to 0, list.centerItemIndex to list.centerItemScrollOffset) }
         val bounds = button.fetchSemanticsNode().boundsInRoot
         val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
@@ -684,6 +814,122 @@ class ChooserTest {
         button.performClick()
         assertEquals(1, news)
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/chooser-no-targets.png")
+    }
+
+    @Test
+    fun aTargetsButtonHasTheRowAfterTheButtonForANewTargetAndTheStopsNames() {
+        val (richmond, sf, jackLondon) = SAMPLE_TARGETS
+        val groups = groupedByStop(SAMPLE_TARGETS)
+
+        // Row 0 is the button for a new target and row 1 the first stop's name.
+        assertEquals(2, rowOfButton(richmond, groups))
+        assertEquals(3, rowOfButton(sf, groups))
+        // Row 4 is the second stop's name.
+        assertEquals(5, rowOfButton(jackLondon, groups))
+        // A target is under its stop's name, also when another stop's target is before it in the list.
+        assertEquals(3, rowOfButton(sf, groupedByStop(listOf(richmond, jackLondon, sf))))
+        assertEquals(5, rowOfButton(jackLondon, groupedByStop(listOf(richmond, jackLondon, sf))))
+        assertNull(rowOfButton(TO_HARBOR, groups))
+        assertNull(rowOfButton(richmond, emptyList()))
+    }
+
+    @Test
+    fun theRowOfATargetsButtonIsItsRowInTheChoosersList() {
+        val groups = groupedByStop(SAMPLE_TARGETS)
+        show(SAMPLE_TARGETS, opensAt = checkNotNull(rowOfButton(SAMPLE_TARGETS[2], groups)))
+
+        // The second stop's one button is in the middle of the screen.
+        assertInTheMiddle("Jack London Sq", below = -LAST_BUTTON_ABOVE_ITS_ROWS_MIDDLE)
+    }
+
+    @Test
+    fun withATargetToOpenAtItOpensWithThatTargetsButtonInTheMiddle() {
+        // A target of the third stop.  A list that opens at its first stop shows that stop further down, or not at all.
+        show(FOUR_TARGETS, at = TO_DEPOT)
+
+        // The rows: the button for a new target, the library with one target, the market with two, the pool's
+        // name, and this button.
+        compose.runOnIdle { assertEquals(7 to 0, list.centerItemIndex to list.centerItemScrollOffset) }
+        for (text in listOf("Pool", "Depot")) compose.onNodeWithText(text).assertIsDisplayed()
+        assertInTheMiddle("Depot", below = -LAST_BUTTON_ABOVE_ITS_ROWS_MIDDLE)
+        compose.onNodeWithText("Library").assertDoesNotExist()
+        // The stop before it and the button for a new target after it are on the screen as well.
+        compose.onNodeWithText("Lake").assertIsDisplayed()
+        addTripButton(last = true).assertIsDisplayed()
+        pictureAs("chooser-at-new-target")
+    }
+
+    @Test
+    fun withATargetToOpenAtInAStopOfThreeItOpensWithThatButtonInTheMiddle() {
+        val (hills, lake, depot) = listOf("Hills", "Lake", "Depot").map { targetTo(it, "Market", MARKET) }
+        show(listOf(hills, lake, depot, TO_HARBOR), at = lake)
+
+        // Not 6 dp above the middle, as the first button of such a stop is when the list opens at it.
+        compose.runOnIdle { assertEquals(3 to 0, list.centerItemIndex to list.centerItemScrollOffset) }
+        assertInTheMiddle("Lake")
+        pictureAs("chooser-at-second-button")
+    }
+
+    @Test
+    fun theListStaysWhereItIsWhenOnlyTheTargetToOpenAtChanges() {
+        var at by mutableStateOf<Target?>(null)
+        compose.setContent {
+            list = rememberChooserList(FOUR_TARGETS, at)
+            Chooser(FOUR_TARGETS, list, logoOf = { null }, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
+        }
+        val opened = compose.runOnIdle { list }
+        compose.runOnIdle { assertEquals(2 to 0, list.centerItemIndex to list.centerItemScrollOffset) }
+
+        // It is the list that it was, at the place that it opened at.
+        at = TO_DEPOT
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertSame(opened, list)
+            assertEquals(2 to 0, list.centerItemIndex to list.centerItemScrollOffset)
+        }
+
+        // And at the place that the user has scrolled it to.
+        compose.onRoot().performTouchInput { swipeUp() }
+        compose.waitForIdle()
+        val scrolledTo = compose.runOnIdle { list.centerItemIndex to list.centerItemScrollOffset }
+        assertTrue("$scrolledTo", scrolledTo.first > 2)
+        for (target in listOf(TO_HARBOR, TO_LAKE, null)) {
+            at = target
+            compose.waitForIdle()
+            compose.runOnIdle {
+                assertSame("$target", opened, list)
+                assertEquals("$target", scrolledTo, list.centerItemIndex to list.centerItemScrollOffset)
+            }
+        }
+    }
+
+    @Test
+    fun aListForOtherTargetsOpensAtTheTargetToOpenAt() {
+        var targets by mutableStateOf(FOUR_TARGETS)
+        var at by mutableStateOf<Target?>(null)
+        compose.setContent {
+            list = rememberChooserList(targets, at)
+            Chooser(targets, list, logoOf = { null }, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
+        }
+        val opened = compose.runOnIdle { list }
+        // The user scrolls to the end of the list.
+        repeat(3) {
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.waitForIdle()
+        }
+        compose.runOnIdle { assertEquals(8, list.centerItemIndex) }
+
+        // A target comes into the list after the library's, and the list is to open at it.
+        targets = listOf(TO_HARBOR, MALL_BY_FERRY, TO_HILLS, TO_LAKE, TO_DEPOT)
+        at = MALL_BY_FERRY
+        compose.waitForIdle()
+
+        // The rows: the button for a new target, the library with one target, the quay's name, and this button.
+        compose.runOnIdle {
+            assertNotSame(opened, list)
+            assertEquals(4 to 0, list.centerItemIndex to list.centerItemScrollOffset)
+        }
+        assertInTheMiddle("Harbor Mall", below = -LAST_BUTTON_ABOVE_ITS_ROWS_MIDDLE)
     }
 
     @Test

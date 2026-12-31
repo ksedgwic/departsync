@@ -58,7 +58,7 @@ private sealed interface Aside {
  * dial in front, which reads the position anyway, as long as it takes.  A
  * tap or a swipe ends the wait, and what the user chose by it stays.  With
  * one target in all there is nothing to select by the position: its dial
- * is shown.  Without a target the chooser is shown, which then holds its
+ * is shown.  Without a target the chooser is shown, which then holds one
  * button for a new target alone.
  *
  * A tap on a chooser button opens that target's dial, and a swipe to the
@@ -69,9 +69,11 @@ private sealed interface Aside {
  * The chooser, the setup and the dial show a stop with the logo of its
  * agency, which [logoOf] gives.
  *
- * The chooser's last button opens the setup of a new target, which makes
- * its requests with [setup].  The target that the user taps there is saved
- * in [targets] and its dial is shown.  A long press on the button of a
+ * The chooser's buttons for a new target open the setup, which makes its
+ * requests with [setup].  The target that the user taps there is saved in
+ * [targets] and its dial is shown.  The chooser then has the order for the
+ * position that the setup read, and its list is at the new target; see
+ * [selectionWithNew].  A long press on the button of a
  * saved target opens its edit screen, where the user renames or removes it;
  * the new name is asked for with the recognizer of [setup].  A swipe to the
  * right goes from either back to the chooser.  While one of the two is in
@@ -156,7 +158,7 @@ fun AppScreen(
     }
     // One list for the chooser in front and the chooser behind another
     // screen, so that a swipe from there comes back to where the list was.
-    val list = rememberChooserList(shown.targets)
+    val list = rememberChooserList(shown.targets, at = shown.listAt)
     val chooser: @Composable (inFront: Boolean) -> Unit = { inFront ->
         if (inFront) {
             Chooser(
@@ -178,9 +180,9 @@ fun AppScreen(
             if (behind) {
                 chooser(false)
             } else {
-                SetupScreen(setup, clockMillis, fixes, logoOf, onChosen = {
-                    targets.save(it)
-                    selection = shown.withNew(it, targets.all)
+                SetupScreen(setup, clockMillis, fixes, logoOf, onChosen = { target, watchPosition ->
+                    targets.save(target)
+                    selection = selectionWithNew(target, targets.all, watchPosition)
                     aside = null
                 })
             }

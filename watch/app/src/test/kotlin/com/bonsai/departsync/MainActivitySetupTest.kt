@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.speech.RecognizerIntent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -54,11 +55,16 @@ class MainActivitySetupTest {
     @get:Rule(order = 1)
     val compose = createAndroidComposeRule<MainActivity>()
 
-    /** From the one target's dial to the chooser, and a tap on its last button. */
+    /**
+     * From the one target's dial to the chooser, and a tap on its last button.  The chooser has a button for a
+     * new target above its one stop and another after it.
+     */
     private fun openTheSetup() {
         compose.onRoot().performTouchInput { swipeRight() }
         compose.waitForIdle()
-        compose.onNodeWithText("New target").performClick()
+        val buttons = compose.onAllNodesWithText("Add trip")
+        val last = buttons.fetchSemanticsNodes().withIndex().filter { it.value.layoutInfo.isPlaced }.maxBy { it.value.boundsInRoot.top }
+        buttons[last.index].performClick()
         compose.waitForIdle()
     }
 
@@ -83,12 +89,12 @@ class MainActivitySetupTest {
         openTheSetup()
         // The setup opens no recognizer by itself.
         assertNull(shadowOf(compose.activity).nextStartedActivityForResult)
-        tap("Where to?")
+        tap("Walk from here")
 
         val question = startedRecognizer()
         assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, question.action)
         assertEquals(RecognizerIntent.LANGUAGE_MODEL_FREE_FORM, question.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL))
-        assertEquals("Where to?", question.getStringExtra(RecognizerIntent.EXTRA_PROMPT))
+        assertEquals("Ride to where?", question.getStringExtra(RecognizerIntent.EXTRA_PROMPT))
         assertEquals(emptyList<Pair<String, Position>>(), app.setupsAsked)
 
         // The recognizer is another app's screen: this app is off the screen until it closes.
@@ -116,49 +122,87 @@ class MainActivitySetupTest {
     }
 
     @Test
-    fun theStartPlaceIsAskedWithItsOwnQuestionAndGoesToTheServerWithTheDestination() {
+    fun theDeparturePointAndTheDestinationAreAskedOneAfterTheOtherAndBothGoToTheServer() {
         app.setupAnswer = MALL_FROM_CITY_HALL
         openTheSetup()
-        tap("Current location")
+        tap("I know it")
 
-        val question = startedRecognizer()
-        assertEquals("Where from?", question.getStringExtra(RecognizerIntent.EXTRA_PROMPT))
-        recognizerGives(question, Activity.RESULT_OK, listOf(" city hall ", "city hull"))
-        compose.onNodeWithText("city hall").assertIsDisplayed()
+        val first = startedRecognizer()
+        assertEquals("Which station, stop or dock?", first.getStringExtra(RecognizerIntent.EXTRA_PROMPT))
+        recognizerGives(first, Activity.RESULT_OK, listOf(" city hall ", "city hull"))
+        // The second question follows the first answer at once, without a tap.
+        val second = startedRecognizer()
+        assertEquals("Ride to where?", second.getStringExtra(RecognizerIntent.EXTRA_PROMPT))
         // The start alone asks the server nothing.
         assertEquals(emptyList<Pair<String, Position>>(), app.setupsAsked)
 
-        tap("Where to?")
-        recognizerGives(startedRecognizer(), Activity.RESULT_OK, listOf("harbor mall"))
+        recognizerGives(second, Activity.RESULT_OK, listOf(" harbor mall ", "harbour maul"))
+        // No third question.
+        assertNull(shadowOf(compose.activity).nextStartedActivityForResult)
+        compose.onNodeWithText("harbor mall").assertIsDisplayed()
+        compose.onNodeWithText("from city hall").assertIsDisplayed()
+        compose.waitUntil { app.position.subscriptionCount.value == 1 }
+        app.position.tryEmit(Fix(LIBRARY, SystemClock.elapsedRealtime(), accuracyMetres = 10f))
+        compose.waitForIdle()
+        // Each answer is in its own place of the request.
+        assertEquals(listOf("harbor mall" to LIBRARY), app.setupsAsked)
+        assertEquals(listOf<String?>("city hall"), app.setupOrigins)
+        compose.onNodeWithText("Departure point").assertIsDisplayed()
+        compose.onNodeWithText("City Hall").assertIsDisplayed()
+        compose.onNodeWithText("Harbor Mall").assertIsDisplayed()
+    }
+
+    @Test
+    fun theStartOfAWalkFromElsewhereIsAskedWithItsOwnQuestionAndGoesToTheServerWithTheDestination() {
+        app.setupAnswer = MALL_FROM_CITY_HALL
+        openTheSetup()
+        tap("Walk from elsewhere")
+
+        val first = startedRecognizer()
+        assertEquals("Walk from where?", first.getStringExtra(RecognizerIntent.EXTRA_PROMPT))
+        recognizerGives(first, Activity.RESULT_OK, listOf("city hall"))
+        val second = startedRecognizer()
+        assertEquals("Ride to where?", second.getStringExtra(RecognizerIntent.EXTRA_PROMPT))
+        recognizerGives(second, Activity.RESULT_OK, listOf("harbor mall"))
         compose.waitUntil { app.position.subscriptionCount.value == 1 }
         app.position.tryEmit(Fix(LIBRARY, SystemClock.elapsedRealtime(), accuracyMetres = 10f))
         compose.waitForIdle()
         assertEquals(listOf("harbor mall" to LIBRARY), app.setupsAsked)
         assertEquals(listOf<String?>("city hall"), app.setupOrigins)
+        compose.onNodeWithText("Walk from").assertIsDisplayed()
         compose.onNodeWithText("City Hall").assertIsDisplayed()
     }
 
     @Test
     fun aRecognizerThatClosesWithoutWordsHeardNothing() {
         openTheSetup()
-        tap("Where to?")
+        tap("Walk from here")
 
         // The user closes the recognizer.  What it heard until then does not count.
         recognizerGives(startedRecognizer(), Activity.RESULT_CANCELED, listOf("harbor"))
         compose.onNodeWithText("Nothing heard").assertIsDisplayed()
 
-        tap("Where to?")
+        tap("Walk from here")
         recognizerGives(startedRecognizer(), Activity.RESULT_CANCELED, null)
         compose.onNodeWithText("Nothing heard").assertIsDisplayed()
 
-        tap("Where to?")
+        tap("Walk from here")
         recognizerGives(startedRecognizer(), Activity.RESULT_OK, emptyList())
         compose.onNodeWithText("Nothing heard").assertIsDisplayed()
 
-        tap("Current location")
+        // Without words for the departure point the destination is not asked for.
+        tap("I know it")
         recognizerGives(startedRecognizer(), Activity.RESULT_OK, listOf("  "))
         compose.onNodeWithText("Nothing heard").assertIsDisplayed()
-        compose.onNodeWithText("Current location").assertIsDisplayed()
+        compose.onNodeWithText("Departure point").assertIsDisplayed()
+        assertNull(shadowOf(compose.activity).nextStartedActivityForResult)
+
+        // Without words for the destination the first screen is back as well.
+        tap("Walk from elsewhere")
+        recognizerGives(startedRecognizer(), Activity.RESULT_OK, listOf("city hall"))
+        recognizerGives(startedRecognizer(), Activity.RESULT_CANCELED, null)
+        compose.onNodeWithText("Nothing heard").assertIsDisplayed()
+        compose.onNodeWithText("Walk from elsewhere").assertIsDisplayed()
         assertEquals(emptyList<Pair<String, Position>>(), app.setupsAsked)
     }
 
@@ -167,7 +211,7 @@ class MainActivitySetupTest {
         // From here on the start of an activity that the watch does not have fails, as on a watch.
         shadowOf(app).checkActivities(true)
         openTheSetup()
-        tap("Where to?")
+        tap("Walk from here")
 
         compose.onNodeWithText("No speech input on this watch").assertIsDisplayed()
         assertNull(shadowOf(compose.activity).nextStartedActivityForResult)

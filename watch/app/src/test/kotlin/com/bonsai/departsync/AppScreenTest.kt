@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.Lifecycle
@@ -45,9 +48,22 @@ import java.io.File
 import javax.imageio.ImageIO
 
 private const val NOTICE = "Reading the position"
-private const val NEW_TARGET = "New target"
-private const val WHERE_TO = "Where to?"
+
+/** The word on the chooser's buttons for a new target.  The screens call a target a trip. */
+private const val ADD_TRIP = "Add trip"
+
+/** The setup's first screen: its title and its three buttons. */
+private val SETUP_START = arrayOf("Departure point", "I know it", "Walk from here", "Walk from elsewhere")
+private const val WALK_FROM_HERE = "Walk from here"
+private const val WALK_FROM_ELSEWHERE = "Walk from elsewhere"
+private const val RIDE_TO_WHERE = "Ride to where?"
 private const val RENAME = "Rename"
+
+/**
+ * The last button of a stop has 5 dp under it in its row, for the border.  So it is 2.5 dp above the row's
+ * middle, in pixels.
+ */
+private const val LAST_BUTTON_ABOVE_ITS_ROWS_MIDDLE = 5f
 
 /** The app's screen on a round screen of 192 dp: what it selects, and what a tap and a swipe do. */
 @RunWith(RobolectricTestRunner::class)
@@ -87,14 +103,19 @@ class AppScreenTest {
     /** What the speech recognizer gives to each question in turn.  Without an answer left it stays open. */
     private val heard = ArrayDeque<Heard>()
 
-    /** The setup requests that the screen has made, and the answer to them.  Without one they do not end. */
+    /**
+     * The setup requests that the screen has made: the destination and the watch's position, and in [origins]
+     * the start place as the user named it.  [found] is the answer to them.  Without one they do not end.
+     */
     private val asked = mutableListOf<Pair<String, Position>>()
+    private val origins = mutableListOf<String?>()
     private var found: SetupAnswer? = null
 
     private val setup = SetupRequests(
         hear = { heard.removeFirstOrNull() ?: awaitCancellation() },
-        find = { destination, _, watchPosition ->
+        find = { destination, origin, watchPosition ->
             asked += destination to watchPosition
+            origins += origin
             found ?: awaitCancellation()
         },
     )
@@ -172,6 +193,11 @@ class AppScreenTest {
         compose.mainClock.advanceTimeBy(2_000)
     }
 
+    private fun scrollToTheTop() = repeat(2) {
+        compose.onRoot().performTouchInput { swipeDown() }
+        compose.mainClock.advanceTimeBy(2_000)
+    }
+
     /** The colour of the screen's picture [units] of the dial above its middle. */
     private fun colourAboveTheMiddle(units: Float): Int {
         val file = File("build/outputs/roborazzi/app-screen-probe.png")
@@ -198,18 +224,48 @@ class AppScreenTest {
             .map { picture.getRGB(it.left.toInt() - 3, it.center.y.toInt()) and 0xFFFFFF }
     }
 
+    /**
+     * Of the chooser's buttons for a new target that its list draws now, the one nearest to the top, or with
+     * [last] to the bottom.  A chooser with targets has one above the first stop and one after the last.
+     */
+    private fun addTripButton(last: Boolean): SemanticsNodeInteraction {
+        val buttons = compose.onAllNodesWithText(ADD_TRIP)
+        // A list keeps a row that it has scrolled away, and such a row has no place.
+        val drawn = buttons.fetchSemanticsNodes().withIndex().filter { it.value.layoutInfo.isPlaced }
+        val button = if (last) drawn.maxBy { it.value.boundsInRoot.top } else drawn.minBy { it.value.boundsInRoot.top }
+        return buttons[button.index]
+    }
+
+    /** The user taps the chooser's button for a new target after the last stop, which the list draws now. */
+    private fun tapAddTrip() {
+        addTripButton(last = true).performClick()
+        compose.mainClock.advanceTimeBy(500)
+    }
+
     /** The user scrolls to the end of the chooser and taps its last button. */
     private fun openTheSetup() {
         scrollToTheEnd()
-        tap(NEW_TARGET)
+        tapAddTrip()
     }
 
-    /** In the setup the user taps the button for the destination, which opens the recognizer. */
-    private fun askForTheDestination() = tap(WHERE_TO)
+    /** In the setup the user taps the button for a walk from the watch's position, which opens the recognizer for the destination. */
+    private fun walkFromHere() = tap(WALK_FROM_HERE)
 
     private fun assertShown(vararg texts: String) = texts.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
 
     private fun assertNotShown(vararg texts: String) = texts.forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+
+    /** The chooser shows a button for a new target: the lowest one that its list draws now. */
+    private fun assertAddTripShown() {
+        addTripButton(last = true).assertIsDisplayed()
+    }
+
+    /** The row with [text] is in the middle of the screen.  The text is [below] the row's middle, in pixels. */
+    private fun assertInTheMiddle(text: String, below: Float = 0f) {
+        val row = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue("$text at ${row.center.y} of ${screen.height}", kotlin.math.abs(row.center.y - below - screen.center.y) <= 2f)
+    }
 
     /** [texts] in the order in which the screen shows them from the top. */
     private fun textsFromTheTop(vararg texts: String) =
@@ -332,7 +388,8 @@ class AppScreenTest {
         // The chooser is the way to the setup of a second target.
         swipeToTheRight()
         assertNull(dials.last())
-        assertShown("Library", "Harbor", NEW_TARGET)
+        assertShown("Library", "Harbor")
+        assertAddTripShown()
         assertEquals(0, position.subscriptionCount.value)
 
         // Back on the screen the one target's dial opens again, with no position to wait for.
@@ -346,11 +403,13 @@ class AppScreenTest {
     fun withoutATargetTheChooserOpensAtOnceWithTheButtonForANewTargetAlone() {
         // The first frame shows it already, with no notice before it.
         show(emptyList(), settled = false)
-        assertShown(NEW_TARGET)
+        assertShown(ADD_TRIP)
         assertNotShown(NOTICE)
         compose.mainClock.advanceTimeBy(100)
 
-        assertShown(NEW_TARGET)
+        // One button, not one for each end of the list.
+        compose.onAllNodesWithText(ADD_TRIP).assertCountEquals(1)
+        assertShown(ADD_TRIP)
         assertNotShown(NOTICE)
         assertNull(dials.last())
         assertEquals(emptyList<Target>(), requested)
@@ -360,7 +419,7 @@ class AppScreenTest {
         // Back on the screen it is the same, at once.
         onScreen(false)
         onScreen(true)
-        assertShown(NEW_TARGET)
+        assertShown(ADD_TRIP)
         assertNotShown(NOTICE)
         assertEquals(0, position.subscriptionCount.value)
         assertEquals(emptyList<Target?>(), dials.filterNotNull())
@@ -372,9 +431,9 @@ class AppScreenTest {
         found = MALL
         show(emptyList())
 
-        tap(NEW_TARGET)
-        assertShown("Current location", WHERE_TO)
-        askForTheDestination()
+        tap(ADD_TRIP)
+        assertShown(*SETUP_START)
+        walkFromHere()
         fixAt(north(LIBRARY, 100.0))
         tap("ferry")
         assertEquals(MALL_BY_FERRY, dials.last())
@@ -384,12 +443,30 @@ class AppScreenTest {
 
         swipeToTheRight()
         assertNull(dials.last())
-        assertShown("Quay", "Harbor Mall", NEW_TARGET)
+        assertShown("Quay", "Harbor Mall")
+        assertAddTripShown()
 
         // It is the one target in all now: back on the screen its dial opens.
         onScreen(false)
         onScreen(true)
         assertEquals(MALL_BY_FERRY, dials.last())
+    }
+
+    @Test
+    fun afterTheFirstTargetIsSetUpTheChooserIsAtItsButton() {
+        heard += Heard.Words("harbor mall")
+        found = MALL
+        show(emptyList())
+        tap(ADD_TRIP)
+        walkFromHere()
+        fixAt(north(LIBRARY, 100.0))
+        tap("ferry")
+        assertEquals(MALL_BY_FERRY, dials.last())
+
+        // The chooser's list has the one target.  Its button is in the middle of the screen.
+        swipeToTheRight()
+        assertShown("Quay", "Harbor Mall")
+        assertInTheMiddle("Harbor Mall", below = -LAST_BUTTON_ABOVE_ITS_ROWS_MIDDLE)
     }
 
     @Test
@@ -403,14 +480,14 @@ class AppScreenTest {
         longPress("Harbor Mall")
         tap("Remove")
         assertNotShown(RENAME, "Harbor Mall", "Quay")
-        assertShown(NEW_TARGET)
+        assertShown(ADD_TRIP)
         assertNull(dials.last())
         assertEquals(emptyList<Target>(), targets.all)
         assertEquals(emptyList<Target>(), store.read())
 
         onScreen(false)
         onScreen(true)
-        assertShown(NEW_TARGET)
+        assertShown(ADD_TRIP)
         assertNotShown(NOTICE)
         assertNull(dials.last())
         assertEquals(listOf(MALL_BY_FERRY), requested)
@@ -799,7 +876,7 @@ class AppScreenTest {
         fixAt(MARKET)
 
         openTheSetup()
-        askForTheDestination()
+        walkFromHere()
         fixAt(north(LIBRARY, 100.0))
 
         assertShown("Quay", "ferry")
@@ -813,15 +890,37 @@ class AppScreenTest {
         fixAt(MARKET)
 
         openTheSetup()
-        assertShown("Current location", WHERE_TO)
-        assertNotShown(NEW_TARGET, "Market")
+        assertShown(*SETUP_START)
+        assertNotShown(ADD_TRIP, "Market")
         assertNull(dials.last())
 
         swipeToTheRight()
-        assertNotShown(WHERE_TO)
-        assertShown(NEW_TARGET, "Depot")
+        assertNotShown(*SETUP_START)
+        assertShown("Depot")
+        assertAddTripShown()
         assertEquals(FOUR_TARGETS, targets.all)
         assertEquals(emptyList<Pair<String, Position>>(), asked)
+    }
+
+    @Test
+    fun theChoosersFirstButtonOpensTheSetupAsWell() {
+        show(FOUR_TARGETS)
+        fixAt(MARKET)
+
+        // The button above the first stop is at the top of the list.
+        scrollToTheTop()
+        compose.onAllNodesWithText(ADD_TRIP).assertCountEquals(1)
+        assertEquals(listOf(ADD_TRIP, "Market", "Hills"), textsFromTheTop("Hills", "Market", ADD_TRIP))
+        tap(ADD_TRIP)
+        assertShown(*SETUP_START)
+        assertNotShown(ADD_TRIP, "Market")
+        assertNull(dials.last())
+
+        // A swipe goes back to where the chooser was.
+        swipeToTheRight()
+        assertNotShown(*SETUP_START)
+        assertEquals(listOf(ADD_TRIP, "Market", "Hills"), textsFromTheTop("Hills", "Market", ADD_TRIP))
+        assertEquals(FOUR_TARGETS, targets.all)
     }
 
     @Test
@@ -832,9 +931,10 @@ class AppScreenTest {
         fixAt(MARKET)
 
         openTheSetup()
-        askForTheDestination()
+        walkFromHere()
         fixAt(north(LIBRARY, 100.0))
         assertEquals(listOf("harbor mall" to north(LIBRARY, 100.0)), asked)
+        assertEquals(listOf<String?>(null), origins)
         assertShown("Harbor Mall", "Quay", "ferry")
         assertEquals(emptyList<Target>(), store.read())
 
@@ -844,9 +944,94 @@ class AppScreenTest {
         assertEquals(FOUR_TARGETS + MALL_BY_FERRY, targets.all)
         assertEquals(listOf(MALL_BY_FERRY), store.read())
 
-        // The chooser lists the new target first, and the others in the order they had.
+        // The chooser behind the dial has the order for the position that the setup asked the server with.
+        // There the library is nearer than the quay, so the new target is not first: it comes after the
+        // library's target and before the market's.  The list is at the new target's button.
         swipeToTheRight()
-        assertShown("Quay", "Harbor Mall", "Market", "Hills")
+        assertNull(dials.last())
+        assertEquals(listOf("Harbor", "Quay", "Harbor Mall", "Market"), textsFromTheTop("Market", "Harbor Mall", "Quay", "Harbor"))
+        assertInTheMiddle("Harbor Mall", below = -LAST_BUTTON_ABOVE_ITS_ROWS_MIDDLE)
+
+        // The list begins with the library's stop, which is the nearest.
+        scrollToTheTop()
+        assertEquals(listOf(ADD_TRIP, "Library", "Harbor"), textsFromTheTop("Harbor", "Library", ADD_TRIP))
+    }
+
+    @Test
+    fun afterASetupForAnotherPlaceTheChooserHasTheOrderForTheWatchsPositionAndIsAtTheNewTarget() {
+        // At the pool the user sets up a target that leaves from the quay, which is near the library.
+        heard += listOf(Heard.Words("city hall"), Heard.Words("harbor mall"))
+        found = MALL_FROM_CITY_HALL
+        show(FOUR_TARGETS)
+        fixAt(MARKET)
+
+        openTheSetup()
+        tap(WALK_FROM_ELSEWHERE)
+        fixAt(POOL)
+        assertEquals(listOf("harbor mall" to POOL), asked)
+        assertEquals(listOf<String?>("city hall"), origins)
+        // The answer opens at the destination, and the stops are further down.
+        compose.onRoot().performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(2_000)
+        tap("ferry")
+        assertEquals(MALL_BY_FERRY, dials.last())
+        assertEquals(FOUR_TARGETS + MALL_BY_FERRY, targets.all)
+
+        // From the pool the quay is further than the pool's stop and the market, and nearer than the library.
+        // The new target's button is in the middle of the screen, between the market's last target and the library.
+        swipeToTheRight()
+        assertNull(dials.last())
+        assertEquals(listOf("Lake", "Quay", "Harbor Mall", "Library"), textsFromTheTop("Library", "Harbor Mall", "Quay", "Lake"))
+        assertInTheMiddle("Harbor Mall", below = -LAST_BUTTON_ABOVE_ITS_ROWS_MIDDLE)
+
+        // The list begins with the pool's stop, which is the nearest.
+        scrollToTheTop()
+        assertEquals(listOf(ADD_TRIP, "Pool", "Depot"), textsFromTheTop("Depot", "Pool", ADD_TRIP))
+    }
+
+    @Test
+    fun aNewTargetThatIsTheNearestIsFirstInTheChooser() {
+        heard += Heard.Words("harbor mall")
+        found = MALL
+        show(FOUR_TARGETS)
+        fixAt(MARKET)
+
+        // The user is at the quay.
+        openTheSetup()
+        walkFromHere()
+        fixAt(north(LIBRARY, 300.0))
+        tap("ferry")
+        assertEquals(MALL_BY_FERRY, dials.last())
+
+        swipeToTheRight()
+        assertEquals(listOf("Quay", "Harbor Mall", "Library", "Harbor"), textsFromTheTop("Harbor", "Library", "Harbor Mall", "Quay"))
+        assertInTheMiddle("Harbor Mall", below = -LAST_BUTTON_ABOVE_ITS_ROWS_MIDDLE)
+        // The one row above the quay's name is the button for a new target.
+        val addTrip = addTripButton(last = false).fetchSemanticsNode().boundsInRoot
+        assertTrue("$addTrip", addTrip.bottom < compose.onNodeWithText("Quay").fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    @Test
+    fun theChooserStaysAtTheNewTargetWhileItsDialIsOpen() {
+        heard += Heard.Words("harbor mall")
+        found = MALL
+        show(FOUR_TARGETS)
+        fixAt(MARKET)
+        openTheSetup()
+        walkFromHere()
+        fixAt(north(LIBRARY, 100.0))
+        tap("ferry")
+
+        // New colours of its line come with the dial's departures, and the list is where it was.
+        departureIn("7", "#002f87")
+        assertEquals(listOf(MALL_BY_FERRY.copy(lines = mapOf("7" to Line(0xFF002F87, "7")))), store.read())
+        swipeToTheRight()
+        assertInTheMiddle("Harbor Mall", below = -LAST_BUTTON_ABOVE_ITS_ROWS_MIDDLE)
+
+        // The user opens the dial again and comes back: the list is still there.
+        tap("Harbor Mall")
+        swipeToTheRight()
+        assertInTheMiddle("Harbor Mall", below = -LAST_BUTTON_ABOVE_ITS_ROWS_MIDDLE)
     }
 
     @Test
@@ -854,7 +1039,7 @@ class AppScreenTest {
         show(FOUR_TARGETS)
         fixAt(MARKET)
         openTheSetup()
-        askForTheDestination()
+        walkFromHere()
 
         // The recognizer takes the app off the screen and brings it back.
         onScreen(false)
@@ -862,7 +1047,7 @@ class AppScreenTest {
         assertEquals(0, position.subscriptionCount.value)
         // At the library the dial to the harbor would open by itself.
         fixAt(LIBRARY)
-        assertShown(WHERE_TO)
+        assertShown(RIDE_TO_WHERE)
         assertNull(dials.last())
         assertEquals(emptyList<Target>(), requested)
     }
@@ -878,8 +1063,8 @@ class AppScreenTest {
         // The tap comes within the five seconds of the wait.
         compose.onRoot().performTouchInput { swipeUp() }
         compose.mainClock.advanceTimeBy(1_000)
-        tap(NEW_TARGET)
-        assertShown(WHERE_TO)
+        tapAddTrip()
+        assertShown(*SETUP_START)
         assertEquals(0, position.subscriptionCount.value)
     }
 
@@ -902,8 +1087,8 @@ class AppScreenTest {
         found = MALL.copy(targets = listOf(fromThePool))
         show(listOf(TO_HARBOR))
         swipeToTheRight()
-        tap(NEW_TARGET)
-        askForTheDestination()
+        tapAddTrip()
+        walkFromHere()
         fixAt(POOL)
         tap("bus")
         assertEquals(fromThePool, dials.last())
@@ -953,7 +1138,8 @@ class AppScreenTest {
         longPress("Harbor Mall")
         tap("Remove")
         assertNotShown(RENAME, "Harbor Mall", "Quay")
-        assertShown("Harbor", NEW_TARGET)
+        assertShown("Harbor")
+        assertAddTripShown()
         assertEquals(listOf(TO_HARBOR), targets.all)
         assertEquals(emptyList<Target>(), store.read())
         assertEquals(emptyList<Target>(), requested)
@@ -975,7 +1161,7 @@ class AppScreenTest {
         longPress("Harbor Mall")
         tap(RENAME)
         assertShown("Pier", "Save")
-        assertNotShown("Harbor", NEW_TARGET)
+        assertNotShown("Harbor", ADD_TRIP)
         // Until the user saves the name, the target has the old one.
         assertEquals(listOf(TO_HARBOR, MALL_BY_FERRY), targets.all)
         assertEquals(listOf(MALL_BY_FERRY), store.read())
@@ -1084,13 +1270,14 @@ class AppScreenTest {
         tap(RENAME)
         tap("Save")
         assertShown("Harbor", "In use at this stop", "Say again")
-        assertNotShown("Save", NEW_TARGET)
+        assertNotShown("Save", ADD_TRIP)
         assertEquals(listOf(TO_HARBOR, toThePier), targets.all)
         assertEquals(listOf(toThePier), store.read())
 
         tap("Say again")
         tap("Save")
-        assertShown("Harbor", "Docks", NEW_TARGET)
+        assertShown("Harbor", "Docks")
+        assertAddTripShown()
         assertEquals(listOf(TO_HARBOR, toThePier.copy(destination = "Docks")), targets.all)
     }
 

@@ -18,7 +18,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +52,7 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import com.bonsai.departsync.dial.Line
 import com.bonsai.departsync.dial.textColourOn
+import kotlinx.coroutines.flow.first
 
 private val BUTTON_GREY = Color(0xFF2B2B2B)
 internal val WORD_GREY = Color(0xFFBDBDBD)
@@ -133,11 +136,15 @@ fun groupedByStop(targets: List<Target>): List<StopGroup> =
 /**
  * How far the chooser's list for [targets] is scrolled.  The list opens with
  * the first button of the first stop in the middle of the screen.  The
- * stop's name and the word under it are above that button.  With one or two
+ * stop's name and the word under it are above that button, and above them
+ * the button for a new target shows at the screen's edge.  With one or two
  * targets all of that stop is on the screen.  With more, the list opens
  * [FIRST_BUTTON_ABOVE_THE_MIDDLE] further up, and the third button's
- * destination shows at the bottom.  Without a target the list holds the
+ * destination shows at the bottom.  Without a target the list holds one
  * button for a new target alone, in the middle of the screen.
+ *
+ * With [at], a target of [targets], the list opens with that target's
+ * button in the middle of the screen.
  *
  * A list for other targets opens there again.  A new name of a target alone
  * leaves the list where it is: its rows are the same, and the user sees the
@@ -145,12 +152,42 @@ fun groupedByStop(targets: List<Target>): List<StopGroup> =
  * leave the list where it is as well.
  */
 @Composable
-fun rememberChooserList(targets: List<Target>): ScalingLazyListState = key(targets.map { it.copy(destination = "").withoutColours() }) {
-    // The list's items: a stop's name, then its targets.  After the last target comes the button for a new one.
-    val first = groupedByStop(targets).firstOrNull()
-    val above = if (first != null && first.targets.size > 2) with(LocalDensity.current) { FIRST_BUTTON_ABOVE_THE_MIDDLE.roundToPx() } else 0
-    rememberScalingLazyListState(if (first == null) 0 else 1, above)
-}
+fun rememberChooserList(targets: List<Target>, at: Target? = null): ScalingLazyListState =
+    key(targets.map { it.copy(destination = "").withoutColours() }) {
+        val groups = groupedByStop(targets)
+        val first = groups.firstOrNull()
+        val rowOfAt = at?.let { rowOfButton(it, groups) }
+        val above = if (first != null && first.targets.size > 2) with(LocalDensity.current) { FIRST_BUTTON_ABOVE_THE_MIDDLE.roundToPx() } else 0
+        val (row, offset) = when {
+            rowOfAt != null -> rowOfAt to 0
+            first == null -> 0 to 0
+            else -> FIRST_STOP_ROW + 1 to above
+        }
+        // One call for every case: the list of these targets then stays where the user has scrolled it when [at] changes.
+        val list = rememberScalingLazyListState(row, offset)
+        // A short list cannot open at a row near its end at once.  The room under the last row, which lets that row
+        // come to the middle of the screen, is there only when the list has been laid out with that row.  So the
+        // list goes to its opening place once more when it has been laid out.
+        LaunchedEffect(list) {
+            snapshotFlow { list.layoutInfo.visibleItemsInfo.isNotEmpty() }.first { it }
+            list.scrollToItem(row, offset)
+        }
+        list
+    }
+
+/**
+ * The chooser's list with targets: the button for a new target is row 0,
+ * and the first stop's name is this row.  Each stop has the rows that
+ * [rowsOfStops] gives, and the second button for a new target comes last.
+ * Without a target the list is the one button.
+ */
+private const val FIRST_STOP_ROW = 1
+
+/** The row that the button of [target] has in the chooser's list of [groups]; null when no group holds the target. */
+internal fun rowOfButton(target: Target, groups: List<StopGroup>): Int? =
+    rowsOfStops(groups, firstRow = FIRST_STOP_ROW).zip(groups).firstNotNullOfOrNull { (rows, group) ->
+        group.targets.indexOf(target).takeIf { it >= 0 }?.let { rows.first + 1 + it }
+    }
 
 /**
  * The chooser: each stop's name with the logo of its agency from [logoOf],
@@ -159,9 +196,11 @@ fun rememberChooserList(targets: List<Target>): ScalingLazyListState = key(targe
  * and its targets.  The
  * stops are in the order of [targets].  [onChoose] gets the
  * target of the button that the user taps.  A long press on the button of a
- * target that [canEdit] accepts gives the target to [onEdit].  The last
- * button is for a new target, and a tap on it calls [onNew].  [list] is
- * from [rememberChooserList].
+ * target that [canEdit] accepts gives the target to [onEdit].  A button for
+ * a new target stands above the first stop and another after the last, so
+ * that a long list has one at each end; a tap on either calls [onNew].
+ * Without a target the list is one such button.  [list] is from
+ * [rememberChooserList].
  */
 @Composable
 fun Chooser(
@@ -178,13 +217,14 @@ fun Chooser(
     // A stop's buttons name destinations: the stop's name, "to", then the buttons.
     val to = stringResource(R.string.to_before_destinations)
     ScalingLazyColumn(
-        modifier = modifier.fillMaxSize().background(Color.Black).stopBorders(list, rowsOfStops(groups, firstRow = 0)),
+        modifier = modifier.fillMaxSize().background(Color.Black).stopBorders(list, rowsOfStops(groups, firstRow = FIRST_STOP_ROW)),
         state = list,
         contentPadding = PaddingValues(horizontal = LIST_MARGIN),
         scalingParams = FULL_SIZE_ROWS,
-        // The first stop's name can be scrolled down to the middle of the screen.
+        // The first row can be scrolled down to the middle of the screen.
         autoCentering = AutoCenteringParams(itemIndex = 0),
     ) {
+        if (groups.isNotEmpty()) item { WordButton(stringResource(R.string.add_trip), onNew) }
         for (group in groups) {
             stopRows(group, logoOf, wordUnderName = to) { target ->
                 TargetButton(
@@ -195,7 +235,7 @@ fun Chooser(
                 )
             }
         }
-        item { WordButton(stringResource(R.string.new_target), onNew) }
+        item { WordButton(stringResource(R.string.add_trip), onNew) }
     }
 }
 

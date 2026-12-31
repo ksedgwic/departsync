@@ -27,13 +27,16 @@ minutes.
   word `to` is on a row of its own, and under it are the buttons of
   the stop's targets.  Two agencies' stops of one name are listed
   apart.  A target's button shows the destination and the lines.  A
-  tap on it opens the target's dial.  The last button, `New target`,
-  opens the setup of a target.
+  tap on it opens the target's dial.  A button `Add trip` stands
+  above the first stop and another after the last stop, so that a
+  long list has one at each end.  A tap on either opens the setup of
+  a target.  The screens call a target a trip.
 - The chooser opens with the first button of the first stop in the
-  middle of the screen, and the stop's name and `to` above it.  With
-  three or more targets at that stop it opens 6 dp further up: the
-  name, `to` and three buttons are higher than the screen, and the
-  third button's destination then shows at the bottom.
+  middle of the screen, and the stop's name and `to` above it.  The
+  upper `Add trip` button shows above them at the screen's edge.
+  With three or more targets at that stop it opens 6 dp further up:
+  the name, `to` and three buttons are higher than the screen, and
+  the third button's destination then shows at the bottom.
 - A border goes around a stop's name and its targets.  It is one
   line, as wide as the list.  The rows keep their size at the top
   and the bottom of the screen, where a Wear list otherwise draws a
@@ -60,7 +63,7 @@ minutes.
 - With one target in all, the app shows that target's dial at once.
   A swipe to the right goes to the chooser, as from any dial.
 - With no target, the app shows the chooser at once and does not read
-  the position.  The chooser then holds the button `New target`
+  the position.  The chooser then holds one `Add trip` button
   alone.
 
 ## The dial
@@ -211,22 +214,27 @@ Ongoing Activity visible for longer.
 
 ## Setting up a target
 
-The chooser's last button, `New target`, opens the setup.  It takes a
-start place and a destination and offers the targets that lead from
-the one to the other.
+The chooser's `Add trip` buttons open the setup.  It takes the place
+that the targets start at and a destination, and offers the targets
+that lead from the one to the other.
 
-- The first screen has two buttons.  The button under `From` holds
-  the start place.  It reads `Current location` until the user names
-  another place: the targets then start at the watch's position.  The
-  button under `To` reads `Where to?`.  Each time the setup is
-  opened, the start place is `Current location` again.
-- A tap on the start place opens the watch's speech recognizer with
-  the question `Where from?`.  The button then shows the words that
-  the user said, and the targets start at the place that they name.
-  The words `current location` give the watch's position back.
-- A tap on `Where to?` opens the recognizer with that question.  The
-  recognizer is another app's screen.  This app records no sound and
-  has no permission for the microphone.
+- The first screen has the title `Departure point` and three buttons
+  for the place that the targets start at.  `I know it`: the user
+  names the station, stop or dock that the targets leave from.
+  `Walk from here`: the targets start at the watch's position.
+  `Walk from elsewhere`: the user names another place, and the
+  targets start with the walk from there.  The setup asks nothing
+  and reads no position until a tap.
+- A tap on `Walk from here` opens the watch's speech recognizer with
+  the question `Ride to where?`.  A tap on `I know it` opens it with
+  `Which station, stop or dock?`, and a tap on `Walk from elsewhere`
+  with `Walk from where?`.  After the answer to either, the
+  recognizer opens again at once with `Ride to where?`.  The app
+  sends a departure point and another place to the server in the
+  same way, as the start place.  The two buttons differ in the
+  question and in the label that the answer has for the place.
+- The recognizer is another app's screen.  This app records no sound
+  and has no permission for the microphone.
 - After the recognizer has closed with the destination, the app reads
   the watch's position.  Meanwhile the screen shows the words for the
   destination, and under them `from` with the words for a start place
@@ -237,21 +245,26 @@ the one to the other.
   goes along also with a start place that the user named: the server
   searches for both places near it.  The position is not rounded, as
   in a walk request.
-- The answer names the place that the server found, with its address,
-  so that the user sees a wrong place before a tap.  With a start
-  place that the user named, it names that place first, under `From`,
-  and the destination under `To`.  Under each stop's name there is a
-  button for each target that leaves from it.  The name has the logo
-  of the stop's agency before it or above it, and a border goes
-  around the name and the stop's buttons, as in the chooser.  The
-  button shows the kind of transit and the lines.  A tap on it saves
-  the target and opens its dial.  That dial stays as one that the
-  user chose in the chooser.  The chooser lists the new target first,
-  until the app comes back to the screen and has a position: then the
-  nearest target is first again.
+- The answer names the destination that the server found, under
+  `Ride to` and with its address, so that the user sees a wrong
+  place before a tap.  With a start place that the user named, it
+  names that place first: under `Departure point` after `I know it`,
+  and under `Walk from` after `Walk from elsewhere`.  The row
+  `Tap a trip to add it` follows the places.  Under each stop's name
+  there is a button for each target that leaves from it.  The name
+  has the logo of the stop's agency before it or above it, and a
+  border goes around the name and the stop's buttons, as in the
+  chooser.  The button shows the kind of transit and the lines.  A
+  tap on it saves the target and opens its dial.  That dial stays as
+  one that the user chose in the chooser.
+- The chooser behind the new dial has the targets in the order for
+  the position that the setup read, with the nearest first, and its
+  list is at the new target's button.  So a target that was set up
+  for another place is where the chooser has it the next time, and
+  the new target is first only when it is the nearest.
 - The server's warnings follow the buttons, such as a timetable that
   has ended.  The last button, `Ask again`, goes back to the first
-  screen.  The start place is kept there.
+  screen, where the next tap chooses the start anew.
 - A swipe to the right goes back to the chooser and saves nothing.
 - While the setup is in front, the app does not select a target by
   the position.
@@ -264,8 +277,10 @@ near its entrance.
 
 The setup says what it cannot go on from:
 
-- `Nothing heard`, above the two buttons: the recognizer closed
-  without words.  The start place is as it was before.
+- `Nothing heard`, under the title of the first screen: the
+  recognizer closed without words, at either question.  The setup
+  asks the server nothing then, and the next tap chooses the start
+  anew.
 - `No speech input on this watch`: the watch has no speech
   recognizer.  The setup has no other input.
 - `No position`: no position under the dial's limits came within 10

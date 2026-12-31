@@ -26,20 +26,17 @@ data class Selection(
     val dial: Target?,
     /** The user chose [dial] in the chooser. */
     val byHand: Boolean = false,
+    /**
+     * The target that the chooser's list opens at: one that the user has
+     * just set up.  Null: the list opens at its first stop.
+     */
+    val listAt: Target? = null,
 ) {
     /** The user has tapped [target] in the chooser. */
     fun chosen(target: Target) = copy(dial = target, byHand = true)
 
     /** The user has gone from the dial to the chooser. */
     fun inChooser() = copy(dial = null, byHand = false)
-
-    /**
-     * The user has set up [target], and the app's targets are now [all].
-     * The dial of [target] is shown as one that the user chose.  The
-     * chooser lists it first: it is the target that the user has in mind.
-     */
-    fun withNew(target: Target, all: List<Target>) =
-        Selection(listOf(target) + inTheOrderShown(all - target), dial = target, byHand = true)
 
     /** The user has removed a target, and the app's targets are now [all].  The chooser is shown. */
     fun without(all: List<Target>) = Selection(inTheOrderShown(all), dial = null)
@@ -57,10 +54,15 @@ data class Selection(
      * of them under the target that it was.  What the app shows stays.
      */
     fun withRecoloured(recoloured: Map<Target, Target>) =
-        copy(targets = targets.map { recoloured[it] ?: it }, dial = dial?.let { recoloured[it] ?: it })
+        copy(
+            targets = targets.map { recoloured[it] ?: it },
+            dial = dial?.let { recoloured[it] ?: it },
+            listAt = listAt?.let { recoloured[it] ?: it },
+        )
 
     /** This selection without the colours of its targets' lines; see [Target.withoutColours]. */
-    fun withoutColours() = copy(targets = targets.map { it.withoutColours() }, dial = dial?.withoutColours())
+    fun withoutColours() =
+        copy(targets = targets.map { it.withoutColours() }, dial = dial?.withoutColours(), listAt = listAt?.withoutColours())
 
     /** [all] in the order of [targets]; a target that [targets] do not hold comes after them. */
     private fun inTheOrderShown(all: List<Target>): List<Target> = targets.filter { it in all } + all.filter { it !in targets }
@@ -77,6 +79,17 @@ fun selectionAt(targets: List<Target>, position: Position?): Selection = Selecti
     targets = if (position == null) targets else targets.sortedBy { metresBetween(position, it.entrance) },
     dial = targets.singleOrNull() ?: position?.let { targetsNear(targets, it).singleOrNull() },
 )
+
+/**
+ * The selection after the user has set up [target] with the watch at
+ * [position], when the app's targets are [all].  The dial of [target] is
+ * shown as one that the user chose.  The chooser lists the targets as for a
+ * user at [position], the nearest first, and its list opens at [target]: a
+ * target that was set up for another place is then where the chooser has it
+ * the next time, and the user sees it there.
+ */
+fun selectionWithNew(target: Target, all: List<Target>, position: Position): Selection =
+    selectionAt(all, position).copy(dial = target, byHand = true, listAt = target)
 
 /**
  * The selection when the app comes back to the screen showing [shown], after

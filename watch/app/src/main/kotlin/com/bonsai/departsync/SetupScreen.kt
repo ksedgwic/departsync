@@ -61,14 +61,26 @@ class SetupRequests(
  */
 const val SETUP_POSITION_WAIT_MILLIS = 10_000L
 
+/** Where the targets of a setup start: which button of the setup's first screen the user tapped. */
+internal enum class SetupStart {
+    /** At a station, stop or dock that the user names. */
+    DEPARTURE_POINT,
+
+    /** At the watch's position. */
+    HERE,
+
+    /** At another place that the user names. */
+    ELSEWHERE,
+}
+
 /** What the setup screen shows. */
 private sealed interface Step {
     /**
-     * The setup's first screen: a button with the start place and a button
-     * that asks for the destination.  With [notHeard] it says that the
-     * recognizer gave no words.
+     * The setup's first screen: the three buttons for the place that the
+     * targets start at.  With [notHeard] it says that the recognizer gave
+     * no words.
      */
-    data class Places(val notHeard: Boolean = false) : Step
+    data class Start(val notHeard: Boolean = false) : Step
 
     /** The speech recognizer is in front and asks [question]. */
     data class Asking(val question: String) : Step
@@ -78,7 +90,8 @@ private sealed interface Step {
     /** The server is asked for the targets that lead to [destination], the user's words. */
     data class Looking(val destination: String) : Step
 
-    data class Offer(val found: SetupAnswer.Found) : Step
+    /** The server's answer to a request with the watch at [watchPosition]. */
+    data class Offer(val found: SetupAnswer.Found, val watchPosition: Position) : Step
 
     data class NothingFound(val destination: String, val reason: String) : Step
 
@@ -91,29 +104,36 @@ private sealed interface Step {
 private sealed interface Work {
     val number: Int
 
-    /** The user is asked for the start place. */
-    data class AskOrigin(override val number: Int) : Work
-
-    /** The user is asked for the destination, and the server for the targets. */
-    data class AskDestination(override val number: Int) : Work
+    /**
+     * The user is asked for the place that the targets start at, unless
+     * that is the watch's position, and then for the destination.  Then the
+     * server is asked for the targets.
+     */
+    data class Ask(override val number: Int, val start: SetupStart) : Work
 
     /** The server is asked again for the targets that lead to [destination]. */
     data class LookUp(override val number: Int, val destination: String) : Work
 }
 
 /**
- * The setup of a target.  Its first screen has a button with the start
- * place and a button that asks for the destination.  The start place is the
- * watch's position until the user taps its button and names another place.
- * The user names the places with [SetupRequests.hear].  After the
- * destination, the setup reads the watch's position from [fixes] and asks
- * the server with [SetupRequests.find].  Then it shows the places that the
- * server found and a button for each target that leads to the destination,
- * under its stop's name with the logo of the stop's agency from [logoOf].
- * [onChosen] gets the target of the button that the user taps.
+ * The setup of a target.  Its first screen is titled "Departure point" and
+ * has three buttons for the place that the targets start at: a station,
+ * stop or dock that the user names, the watch's position, or another place
+ * that the user names and walks from.  After a tap the setup asks for that
+ * place, unless it is the watch's position, and then for the destination,
+ * each with [SetupRequests.hear].  Then it reads the watch's position from
+ * [fixes] and asks the server with [SetupRequests.find].  It shows the
+ * places that the server found and a button for each target that leads to
+ * the destination, under its stop's name with the logo of the stop's agency
+ * from [logoOf].  [onChosen] gets the target of the button that the user
+ * taps, and the watch's position that the server was asked with.
  *
- * The server needs the watch's position also with a start place that the
- * user named: its place searches prefer places near it.  The position is
+ * To the server a departure point and another place are the same: words
+ * for the start of the ways.  The screen labels the place that the server
+ * found by the button that the user tapped.
+ *
+ * The server needs the watch's position also with a start that the user
+ * named: its place searches prefer places near it.  The position is
  * used under the dial's limits for a fix; [clockMillis] is the clock that
  * the fixes carry.  What the screen cannot go on from, it says, with a
  * button that goes back to the first screen or asks the server again.
@@ -127,47 +147,47 @@ fun SetupScreen(
     clockMillis: () -> Long,
     fixes: Flow<Fix>,
     logoOf: LogoOf,
-    onChosen: (Target) -> Unit,
+    onChosen: (Target, Position) -> Unit,
 ) {
-    var step by remember { mutableStateOf<Step>(Step.Places()) }
-    // What the user called the start place.  Without it the targets start at the watch's position.
+    var step by remember { mutableStateOf<Step>(Step.Start()) }
+    // The button that the user tapped, and what the user called the place.  For the watch's position there are no words.
+    var start by remember { mutableStateOf(SetupStart.HERE) }
     var origin by remember { mutableStateOf<String?>(null) }
     var work by remember { mutableStateOf<Work?>(null) }
     // A change of the flow, as when the user gives the permission, does not start the setup again.
     val currentFixes by rememberUpdatedState(fixes)
-    val whereFrom = stringResource(R.string.where_from)
-    val whereTo = stringResource(R.string.where_to)
-    val currentLocation = stringResource(R.string.current_location)
+    val whichDeparturePoint = stringResource(R.string.which_departure_point)
+    val walkFromWhere = stringResource(R.string.walk_from_where)
+    val rideToWhere = stringResource(R.string.ride_to_where)
 
     LaunchedEffect(work) {
+        // What the user says to [question].  Null: the recognizer gave no words, and the screen says so.
+        suspend fun ask(question: String): String? {
+            step = Step.Asking(question)
+            return when (val heard = requests.hear(question)) {
+                is Heard.Words -> heard.text
+                Heard.NoWords -> {
+                    step = Step.Start(notHeard = true)
+                    null
+                }
+                Heard.NoRecognizer -> {
+                    step = Step.NoRecognizer
+                    null
+                }
+            }
+        }
         val destination = when (val now = work) {
             null -> return@LaunchedEffect
-            is Work.AskOrigin -> {
-                step = Step.Asking(whereFrom)
-                step = when (val heard = requests.hear(whereFrom)) {
-                    is Heard.Words -> {
-                        // The words on the button give the watch's position back.  A recognizer can end them with a full stop.
-                        origin = heard.text.takeUnless { it.trim { c -> !c.isLetterOrDigit() }.equals(currentLocation, ignoreCase = true) }
-                        Step.Places()
-                    }
-                    Heard.NoWords -> Step.Places(notHeard = true)
-                    Heard.NoRecognizer -> Step.NoRecognizer
+            is Work.Ask -> {
+                val question = when (now.start) {
+                    SetupStart.DEPARTURE_POINT -> whichDeparturePoint
+                    SetupStart.HERE -> null
+                    SetupStart.ELSEWHERE -> walkFromWhere
                 }
-                return@LaunchedEffect
-            }
-            is Work.AskDestination -> {
-                step = Step.Asking(whereTo)
-                when (val heard = requests.hear(whereTo)) {
-                    is Heard.Words -> heard.text
-                    Heard.NoWords -> {
-                        step = Step.Places(notHeard = true)
-                        return@LaunchedEffect
-                    }
-                    Heard.NoRecognizer -> {
-                        step = Step.NoRecognizer
-                        return@LaunchedEffect
-                    }
-                }
+                val place = if (question == null) null else (ask(question) ?: return@LaunchedEffect)
+                start = now.start
+                origin = place
+                ask(rideToWhere) ?: return@LaunchedEffect
             }
             is Work.LookUp -> now.destination
         }
@@ -179,7 +199,7 @@ fun SetupScreen(
         }
         step = try {
             when (val answer = requests.find(destination, origin, fix.position)) {
-                is SetupAnswer.Found -> Step.Offer(answer)
+                is SetupAnswer.Found -> Step.Offer(answer, fix.position)
                 is SetupAnswer.NothingFound -> Step.NothingFound(destination, answer.reason)
             }
         } catch (e: IOException) {
@@ -191,17 +211,18 @@ fun SetupScreen(
 
     // The work of the next tap.  Its number is new, so that work equal to the last runs again.
     val next = (work?.number ?: 0) + 1
-    val backToPlaces = { step = Step.Places() }
+    val backToStart = { step = Step.Start() }
     val tryAgain = { destination: String -> work = Work.LookUp(next, destination) }
     val originNow = origin
     when (val shown = step) {
-        // The list opens with the To label in the middle, between the two buttons.
-        is Step.Places -> SetupList(opensAt = if (shown.notHeard) 3 else 2, reset = shown) {
+        // The list opens with the middle button in the middle of the screen, and the title and the three buttons are
+        // on the round screen.  With the note it opens one row further down, and the buttons' words are still on it.
+        is Step.Start -> SetupList(opensAt = if (shown.notHeard) 3 else 2, reset = shown) {
+            title(R.string.departure_point)
             if (shown.notHeard) detail(R.string.nothing_heard)
-            detail(R.string.from_label)
-            button(originNow ?: currentLocation) { work = Work.AskOrigin(next) }
-            detail(R.string.to_label)
-            button(R.string.where_to) { work = Work.AskDestination(next) }
+            button(R.string.i_know_it) { work = Work.Ask(next, SetupStart.DEPARTURE_POINT) }
+            button(R.string.walk_from_here) { work = Work.Ask(next, SetupStart.HERE) }
+            button(R.string.walk_from_elsewhere) { work = Work.Ask(next, SetupStart.ELSEWHERE) }
         }
         is Step.Asking -> SetupList { title(shown.question) }
         Step.NoRecognizer -> SetupList { title(R.string.no_recognizer) }
@@ -216,7 +237,7 @@ fun SetupScreen(
             title(shown.destination)
             fromPlace(originNow)
             detail(shown.reason)
-            button(R.string.ask_again, backToPlaces)
+            button(R.string.ask_again, backToStart)
         }
         is Step.NoPosition -> SetupList(opensAt = 1) {
             title(R.string.no_position)
@@ -227,9 +248,9 @@ fun SetupScreen(
             title(R.string.no_answer)
             button(R.string.try_again) { tryAgain(shown.destination) }
             // The server refuses some words each time, such as words that are too long.
-            button(R.string.ask_again, backToPlaces)
+            button(R.string.ask_again, backToStart)
         }
-        is Step.Offer -> Offer(shown.found, logoOf, onChosen, backToPlaces)
+        is Step.Offer -> Offer(shown.found, start, logoOf, onChosen = { onChosen(it, shown.watchPosition) }, onBackToStart = backToStart)
     }
 }
 
@@ -247,32 +268,45 @@ private fun noAnswer(destination: String, e: Exception): Step {
  * transit: the destination is the same on all of them.  A stop's name has
  * the logo of its agency from [logoOf], and a border goes around the name
  * and the stop's buttons, as in the chooser.
+ *
+ * A place that the user named for the start has the label of [start]: it
+ * is the departure point, or the place that the walk starts at.  A row
+ * above the stops says that a tap adds the target.
  */
 @Composable
-private fun Offer(found: SetupAnswer.Found, logoOf: LogoOf, onChosen: (Target) -> Unit, onBackToPlaces: () -> Unit) {
+private fun Offer(
+    found: SetupAnswer.Found,
+    start: SetupStart,
+    logoOf: LogoOf,
+    onChosen: (Target) -> Unit,
+    onBackToStart: () -> Unit,
+) {
     val origin = found.origin
     val groups = groupedByStop(found.targets)
-    // The rows above the stops: with a start place its label, that place and the destination's label, then the destination.
-    val rowsOfStart = if (origin == null) 0 else 2 + rows(origin)
-    val rowsAbove = rowsOfStart + rows(found.destination)
+    // The rows above the stops: with a start place its label and that place, then the destination's label, the
+    // destination and the row about the tap.
+    val rowsOfStart = if (origin == null) 0 else 1 + rows(origin)
+    val rowsAbove = rowsOfStart + 1 + rows(found.destination) + 1
     // Without a start place the list opens with the first stop's name in the middle: the destination is above
-    // it, the first button below.  With one it opens between the two places, and the stops are further down.
+    // it, the first button below.  With one it opens with the destination's name in the middle: both places are
+    // on the screen, and the stops are further down.
     SetupList(
-        opensAt = if (origin == null) rows(found.destination) else 1 + rows(origin),
+        opensAt = if (origin == null) rowsAbove else rowsOfStart + 1,
         reset = found,
         stops = rowsOfStops(groups, firstRow = rowsAbove),
     ) {
         if (origin != null) {
-            detail(R.string.from_label)
+            detail(if (start == SetupStart.DEPARTURE_POINT) R.string.departure_point else R.string.walk_from_label)
             place(origin)
-            detail(R.string.to_label)
         }
+        detail(R.string.ride_to_label)
         place(found.destination)
+        detail(R.string.tap_a_trip)
         for (group in groups) {
             stopRows(group, logoOf) { target -> TargetButton(target.via, target.lines.values, onClick = { onChosen(target) }) }
         }
         for (warning in found.warnings) detail(warning)
-        button(R.string.ask_again, onBackToPlaces)
+        button(R.string.ask_again, onBackToStart)
     }
 }
 

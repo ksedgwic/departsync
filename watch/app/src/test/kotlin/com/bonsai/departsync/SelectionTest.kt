@@ -190,28 +190,88 @@ class SelectionTest {
     }
 
     @Test
-    fun aTargetThatTheUserSetUpIsShownAsChosenAndComesFirstInTheChooser() {
+    fun aTargetThatTheUserSetUpIsShownAsChosenAndTheChooserHasTheOrderForThePosition() {
         val pier = targetTo("Pier", "Cafe", north(MARKET, 200.0))
-        // At the market the chooser has the market's targets first.
-        val chooser = selectionAt(FOUR_TARGETS, MARKET)
-        assertEquals(listOf(TO_HILLS, TO_LAKE, TO_HARBOR, TO_DEPOT), chooser.targets)
 
-        val added = chooser.withNew(pier, FOUR_TARGETS + pier)
+        val added = selectionWithNew(pier, FOUR_TARGETS + pier, MARKET)
 
         assertEquals(pier, added.dial)
         assertTrue(added.byHand)
+        assertEquals(pier, added.listAt)
+        // The market's targets are nearer than the new one and come before it.
+        assertEquals(listOf(TO_HILLS, TO_LAKE, pier, TO_HARBOR, TO_DEPOT), added.targets)
+        assertEquals(selectionAt(FOUR_TARGETS + pier, MARKET).targets, added.targets)
+    }
+
+    @Test
+    fun aTargetSetUpForAnotherPlaceIsWhereTheChooserHasItForTheWatchsPosition() {
+        // At the library the user sets up a target that leaves from a stop near the pool.
+        val fromTheBaths = targetTo("Pier", "Baths", north(POOL, 300.0))
+        val all = FOUR_TARGETS + fromTheBaths
+        // By the position alone the dial to the harbor would open there.
+        assertEquals(TO_HARBOR, selectionAt(all, LIBRARY).dial)
+
+        val added = selectionWithNew(fromTheBaths, all, LIBRARY)
+
+        assertEquals(fromTheBaths, added.dial)
+        assertTrue(added.byHand)
+        assertEquals(fromTheBaths, added.listAt)
+        assertEquals(listOf(TO_HARBOR, TO_HILLS, TO_LAKE, TO_DEPOT, fromTheBaths), added.targets)
+    }
+
+    @Test
+    fun aTargetThatTheUserSetUpIsFirstInTheChooserWhenItIsTheNearest() {
+        val pier = targetTo("Pier", "Cafe", north(MARKET, 200.0))
+
+        val added = selectionWithNew(pier, FOUR_TARGETS + pier, north(MARKET, 250.0))
+
         assertEquals(listOf(pier, TO_HILLS, TO_LAKE, TO_HARBOR, TO_DEPOT), added.targets)
+        assertEquals(pier, added.dial)
+        assertEquals(pier, added.listAt)
+    }
+
+    @Test
+    fun theFirstTargetThatTheUserSetsUpIsShownAsChosen() {
+        val pier = targetTo("Pier", "Cafe", north(MARKET, 200.0))
+
+        assertEquals(Selection(listOf(pier), dial = pier, byHand = true, listAt = pier), selectionWithNew(pier, listOf(pier), LIBRARY))
     }
 
     @Test
     fun aTargetSetUpInThePlaceOfAnotherLeavesTheOtherOut() {
         val lakeAgain = TO_LAKE.copy(via = "tram")
-        val chooser = selectionAt(FOUR_TARGETS, MARKET)
 
-        val added = chooser.withNew(lakeAgain, listOf(TO_HARBOR, TO_HILLS, TO_DEPOT, lakeAgain))
+        val added = selectionWithNew(lakeAgain, listOf(TO_HARBOR, TO_HILLS, TO_DEPOT, lakeAgain), MARKET)
 
         assertEquals(lakeAgain, added.dial)
-        assertEquals(listOf(lakeAgain, TO_HILLS, TO_HARBOR, TO_DEPOT), added.targets)
+        assertEquals(lakeAgain, added.listAt)
+        assertEquals(listOf(TO_HILLS, lakeAgain, TO_HARBOR, TO_DEPOT), added.targets)
+    }
+
+    @Test
+    fun theChoosersListOpensAtATargetOnlyRightAfterItsSetup() {
+        val pier = targetTo("Pier", "Cafe", north(MARKET, 200.0))
+        val all = FOUR_TARGETS + pier
+        val added = selectionWithNew(pier, all, MARKET)
+        assertEquals(pier, added.listAt)
+
+        // A selection by the position has none, at the start and when the app comes back to the screen.
+        assertNull(selectionAt(all, MARKET).listAt)
+        assertNull(selectionAt(all, LIBRARY).listAt)
+        assertNull(selectionAt(all, null).listAt)
+        assertNull(selectionAt(listOf(pier), null).listAt)
+        assertNull(selectionOnReturn(all, added, LIBRARY, LONG_AWAY_MILLIS).listAt)
+        // Also when the new target's dial stays: the chooser behind it has the order for the new position.
+        val stays = selectionOnReturn(all, added, POOL, 0)
+        assertEquals(pier, stays.dial)
+        assertEquals(listOf(TO_DEPOT, pier, TO_HILLS, TO_LAKE, TO_HARBOR), stays.targets)
+        assertNull(stays.listAt)
+        // A tap in the chooser gives none, and neither does a target that is removed or renamed.
+        assertNull(selectionAt(all, MARKET).chosen(pier).listAt)
+        assertNull(selectionAt(all, MARKET).chosen(pier).inChooser().listAt)
+        assertNull(added.without(FOUR_TARGETS).listAt)
+        val docks = pier.copy(destination = "Docks")
+        assertNull(added.withRenamed(pier, docks, FOUR_TARGETS + docks).listAt)
     }
 
     @Test
@@ -274,6 +334,39 @@ class SelectionTest {
             byThePosition.withRecoloured(recoloured),
         )
         assertEquals(chooser, chooser.withRecoloured(emptyMap()))
+    }
+
+    @Test
+    fun newColoursAreAlsoThoseOfTheTargetThatTheChoosersListOpensAt() {
+        val pier = targetTo("Pier", "Cafe", north(MARKET, 200.0))
+        val pierRecoloured = pier.copy(lines = mapOf("7" to Line(0xFF002F87, "7")))
+        val lakeRecoloured = TO_LAKE.copy(lines = mapOf("7" to Line(0xFF002F87, "7")))
+        val added = selectionWithNew(pier, FOUR_TARGETS + pier, MARKET)
+
+        assertEquals(
+            Selection(listOf(TO_HILLS, TO_LAKE, pierRecoloured, TO_HARBOR, TO_DEPOT), dial = pierRecoloured, byHand = true, listAt = pierRecoloured),
+            added.withRecoloured(mapOf(pier to pierRecoloured)),
+        )
+        // New colours of another target leave it.
+        assertEquals(
+            Selection(listOf(TO_HILLS, lakeRecoloured, pier, TO_HARBOR, TO_DEPOT), dial = pier, byHand = true, listAt = pier),
+            added.withRecoloured(mapOf(TO_LAKE to lakeRecoloured)),
+        )
+    }
+
+    @Test
+    fun theTargetThatTheChoosersListOpensAtHasNoColoursInASelectionWithoutThem() {
+        val pier = targetTo("Pier", "Cafe", north(MARKET, 200.0))
+        val pierRecoloured = pier.copy(lines = mapOf("7" to Line(0xFF002F87, "7")))
+        val added = selectionWithNew(pier, FOUR_TARGETS + pier, MARKET)
+        val recoloured = added.withRecoloured(mapOf(pier to pierRecoloured))
+        assertFalse(added == recoloured)
+
+        assertEquals(pier.withoutColours(), recoloured.withoutColours().listAt)
+        assertEquals(added.withoutColours(), recoloured.withoutColours())
+        // A list that opens at another target, or at none, is still told apart.
+        assertFalse(added.withoutColours() == recoloured.copy(listAt = TO_LAKE).withoutColours())
+        assertFalse(added.withoutColours() == recoloured.copy(listAt = null).withoutColours())
     }
 
     @Test
