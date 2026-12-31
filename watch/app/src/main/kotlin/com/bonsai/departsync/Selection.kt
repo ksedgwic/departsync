@@ -31,6 +31,11 @@ data class Selection(
      * just set up.  Null: the list opens at its first stop.
      */
     val listAt: Target? = null,
+    /**
+     * The user's position that [targets] are in order for.  The chooser
+     * shows how far each stop is from it.  Null: the position is not known.
+     */
+    val position: Position? = null,
 ) {
     /** The user has tapped [target] in the chooser. */
     fun chosen(target: Target) = copy(dial = target, byHand = true)
@@ -39,7 +44,7 @@ data class Selection(
     fun inChooser() = copy(dial = null, byHand = false)
 
     /** The user has removed a target, and the app's targets are now [all].  The chooser is shown. */
-    fun without(all: List<Target>) = Selection(inTheOrderShown(all), dial = null)
+    fun without(all: List<Target>) = Selection(inTheOrderShown(all), dial = null, position = position)
 
     /**
      * The user has given [old] a new name, under which it is [renamed], and
@@ -47,7 +52,7 @@ data class Selection(
      * at the place of [old].
      */
     fun withRenamed(old: Target, renamed: Target, all: List<Target>) =
-        Selection(copy(targets = targets.map { if (it == old) renamed else it }).inTheOrderShown(all), dial = null)
+        Selection(copy(targets = targets.map { if (it == old) renamed else it }).inTheOrderShown(all), dial = null, position = position)
 
     /**
      * Some targets have new colours for their lines: [recoloured] holds each
@@ -78,6 +83,7 @@ data class Selection(
 fun selectionAt(targets: List<Target>, position: Position?): Selection = Selection(
     targets = if (position == null) targets else targets.sortedBy { metresBetween(position, it.entrance) },
     dial = targets.singleOrNull() ?: position?.let { targetsNear(targets, it).singleOrNull() },
+    position = position,
 )
 
 /**

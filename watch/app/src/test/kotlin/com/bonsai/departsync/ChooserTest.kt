@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -16,7 +17,9 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -133,6 +136,7 @@ class ChooserTest {
      * The chooser for [targets].  Its list opens as in the app, there with [at] as the target to open at, or
      * with the row [opensAt] in the middle, or that row [above] pixels above the middle.  The button for a new
      * target is row 0 of a list with targets.  It fills the screen, or the place that [modifier] gives it.
+     * With [from] the user is at that position.
      */
     private fun show(
         targets: List<Target>,
@@ -140,11 +144,13 @@ class ChooserTest {
         above: Int = 0,
         modifier: Modifier = Modifier,
         at: Target? = null,
+        from: Position? = null,
     ) = compose.setContent {
         list = if (opensAt == null) rememberChooserList(targets, at) else rememberScalingLazyListState(opensAt, above)
         Chooser(
             targets,
             list,
+            from,
             logoOf = { logos[it] },
             onChoose = { chosen += it },
             onNew = { news++ },
@@ -357,6 +363,62 @@ class ChooserTest {
     }
 
     @Test
+    fun withAPositionAStopsFirstRowIsItsWalkingTimeWithTheWalkingFigure() {
+        logos["XX"] = plainLogo(40, 40, LOGO_BLUE)
+        // The market is a walk of about ten minutes away.
+        show(listOf(TO_HILLS, TO_LAKE, TO_HARBOR), from = north(MARKET, -600.0))
+
+        val time = compose.onNodeWithText("10 min").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val figure = compose.onNodeWithContentDescription("on foot").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val name = boundsOf("Market")
+        // The first of the two stops' logos.
+        val logo = compose.onAllNodesWithContentDescription("bus").onFirst().fetchSemanticsNode().boundsInRoot
+        // Above the name and its logo, and the figure and the time are in the middle together.
+        assertTrue("$time $name $logo", minOf(name.top, logo.top) - time.bottom in 0f..1f)
+        assertTrue("$figure $time", time.left - figure.right in 5f..7f)
+        assertEquals(192f, (figure.left + time.right) / 2, 1f)
+        // The figure is 13 dp high, and as wide as the dial's figure is for that height.
+        assertEquals(26f, figure.height, 0.5f)
+        assertEquals(26f * 13 / 21.5f, figure.width, 1f)
+        // White, as the name: it is a fact about the stop.
+        val style = layoutOf("10 min").layoutInput.style
+        assertEquals(12.sp, style.fontSize)
+        assertEquals(Color.White, style.color)
+        // Once for a stop, not once for a button.
+        compose.onAllNodesWithText("10 min").assertCountEquals(1)
+        pictureAs("chooser-walk")
+    }
+
+    @Test
+    fun aStopThatIsFurtherThanAWalkOfThirtyMinutesHasItsMilesWithoutTheFigure() {
+        // 4 km in a straight line.
+        show(listOf(TO_HARBOR), from = MARKET)
+
+        val miles = compose.onNodeWithText("2.5 mi").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(boundsOf("Library").top - miles.bottom in 0f..1f)
+        assertEquals(192f, miles.center.x, 1f)
+        compose.onNodeWithContentDescription("on foot").assertDoesNotExist()
+        pictureAs("chooser-miles")
+    }
+
+    @Test
+    fun fromTenMilesOnTheMilesAreWhole() {
+        show(listOf(TO_HARBOR), from = north(LIBRARY, 20_000.0))
+
+        compose.onNodeWithText("12 mi").assertIsDisplayed()
+    }
+
+    @Test
+    fun withoutAPositionAStopHasNoDistance() {
+        show(listOf(TO_HILLS, TO_LAKE, TO_HARBOR))
+
+        assertTrue(boundsOf("Market").top > 0f)
+        compose.onNodeWithContentDescription("on foot").assertDoesNotExist()
+        // Neither minutes nor miles.
+        compose.onAllNodesWithText(" mi", substring = true).assertCountEquals(0)
+    }
+
+    @Test
     fun theWordToIsUnderANameThatIsUnderItsLogo() {
         val bus = SAMPLE_TARGETS.last()
         // 3.7 times as wide as high, as a wide logo of an agency is.
@@ -500,7 +562,7 @@ class ChooserTest {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(2f, textSize)) {
                 // The stop's name is in the middle of the screen.
-                Chooser(listOf(bus), rememberScalingLazyListState(1), logoOf = { null }, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
+                Chooser(listOf(bus), rememberScalingLazyListState(1), from = null, logoOf = { null }, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
             }
         }
 
@@ -650,7 +712,7 @@ class ChooserTest {
         compose.setContent {
             val targets = listOf("Hills", "Lake", "Depot", "Mill", "Quay").take(count).map { targetTo(it, "Market", MARKET) }
             list = rememberChooserList(targets)
-            Chooser(targets, list, logoOf = { null }, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
+            Chooser(targets, list, from = null, logoOf = { null }, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
         }
 
         for (targets in 4..5) {
@@ -875,7 +937,7 @@ class ChooserTest {
         var at by mutableStateOf<Target?>(null)
         compose.setContent {
             list = rememberChooserList(FOUR_TARGETS, at)
-            Chooser(FOUR_TARGETS, list, logoOf = { null }, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
+            Chooser(FOUR_TARGETS, list, from = null, logoOf = { null }, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
         }
         val opened = compose.runOnIdle { list }
         compose.runOnIdle { assertEquals(2 to 0, list.centerItemIndex to list.centerItemScrollOffset) }
@@ -909,7 +971,7 @@ class ChooserTest {
         var at by mutableStateOf<Target?>(null)
         compose.setContent {
             list = rememberChooserList(targets, at)
-            Chooser(targets, list, logoOf = { null }, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
+            Chooser(targets, list, from = null, logoOf = { null }, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
         }
         val opened = compose.runOnIdle { list }
         // The user scrolls to the end of the list.

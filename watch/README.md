@@ -31,9 +31,26 @@ minutes.
   above the first stop and another after the last stop, so that a
   long list has one at each end.  A tap on either opens the setup of
   a target.  The screens call a target a trip.
+- The first row inside a stop's border says how far the stop is from
+  the position that the app selected by.  Up to 30 minutes on foot it
+  is the walking time in whole minutes, at least 1, with the dial's
+  walking figure before it.  A stop further away has its distance in
+  miles, with one decimal below 10 miles: the user does not walk
+  there.  The time is the dial's rough time: one second for each
+  metre of straight line to the entrance of the stop's nearest
+  target, and that target's time from the entrance to the platform.
+  The miles are those of the straight line.  The chooser asks for no
+  walking route.
+- Without a position the chooser shows no distance: after the wait
+  of 5 seconds without one, without the permission for the precise
+  location, and with one target in all, where the app reads no
+  position for the chooser.  When the app comes back to the screen
+  and reads no position, the chooser keeps its order and its
+  distances.
 - The chooser opens with the first button of the first stop in the
   middle of the screen, and the stop's name and `to` above it.  The
-  upper `Add trip` button shows above them at the screen's edge.
+  upper `Add trip` button shows above them at the screen's edge;
+  with the stop's distance above the name, less of it.
   With three or more targets at that stop it opens 6 dp further up:
   the name, `to` and three buttons are higher than the screen, and
   the third button's destination then shows at the bottom.
@@ -273,6 +290,21 @@ that lead from the one to the other.
   chooser.  The button shows the kind of transit and the lines.  A
   tap on it saves the target and opens its dial.  That dial stays as
   one that the user chose in the chooser.
+- The stops of the answer are in the server's order: the nearest
+  first, counted from the place where the ways start.  The first row
+  inside a stop's border says how far the stop is, in the form of
+  the chooser's distance.  After `Walk from here` and `Walk from
+  elsewhere` it is the walk that the server gives for the stop's
+  first target: the routing service's time on foot from the watch's
+  position or from the named place to the ride, with the way from
+  the entrance to the platform, and beyond 30 minutes the length of
+  that way in miles.  A stop whose target has no such walk in the
+  answer has no distance.
+- After `I know it` the server's ways start at the departure point
+  itself, and the walk from there says nothing.  The distance is
+  then the one from the watch's position to the stop, counted as in
+  the chooser.  A departure point that is another place than the
+  user meant shows by its miles.
 - The chooser behind the new dial has the targets in the order for
   the position that the setup read, with the nearest first, and its
   list is at the new target's button.  So a target that was set up
@@ -549,6 +581,8 @@ In `app/src/main/kotlin/com/bonsai/departsync/`:
 - `DialOngoing.kt`: declares the dial as an Ongoing Activity and ends
   it.
 - `Chooser.kt`: the chooser's list.
+- `Distance.kt`: how far a stop is, as the chooser and the setup's
+  answer show it.
 - `SetupScreen.kt`: the setup of a target.
 - `EditScreen.kt`: the screen that a long press on a saved target
   opens, where the user renames or removes it.

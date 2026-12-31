@@ -19,6 +19,7 @@ const ROUTE_TIMEOUT: Duration = Duration::from_secs(10);
 /// start, the words of its instruction, and the details of a ride.
 const FIELD_MASK: &str = "routes.legs.steps.travelMode,\
     routes.legs.steps.staticDuration,\
+    routes.legs.steps.distanceMeters,\
     routes.legs.steps.startLocation,\
     routes.legs.steps.navigationInstruction,\
     routes.legs.steps.transitDetails";
@@ -50,6 +51,18 @@ pub struct Ride {
     /// destination.  `None` when the service gives a step there without a
     /// time that can be read.
     pub seconds_from_last_stop: Option<u32>,
+    /// The way on foot from the start of the way to the vehicle: every
+    /// step before the ride, with the way through a station.  `None` when
+    /// the service gives a step there without a time that can be read.
+    pub walk_to_ride: Option<WalkToRide>,
+}
+
+/// The way on foot from the start of a way to its first ride.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WalkToRide {
+    pub seconds: u32,
+    /// `None` when the service gives a step without a length.
+    pub metres: Option<u32>,
 }
 
 /// Where the walk on the street ends at a station.
@@ -204,6 +217,9 @@ struct Step {
     /// Seconds with the unit, as in `130s`.
     #[serde(default)]
     static_duration: String,
+    /// The Routes API leaves the field out of a step of no length.
+    #[serde(default)]
+    distance_meters: Option<f64>,
     start_location: Option<Location>,
     navigation_instruction: Option<Instruction>,
     transit_details: Option<TransitDetails>,
@@ -292,12 +308,24 @@ fn seconds(duration: &str) -> Option<u32> {
         .map(|seconds| seconds.round() as u32)
 }
 
+/// A step's length in whole metres.  A step without the field has no
+/// length: the Routes API leaves a 0 out.  `None` for a number that is no
+/// length.
+fn metres(length: Option<f64>) -> Option<u32> {
+    let length = length.unwrap_or(0.0);
+    (length.is_finite() && (0.0..=f64::from(u32::MAX)).contains(&length))
+        .then(|| length.round() as u32)
+}
+
 /// The first ride of a route.  `None` for a route that is a walk only.
 /// What the route says of the colour of each ride's line is added to
 /// `seen`.
 fn first_ride(route: Route, seen: &mut Vec<SeenLine>) -> Result<Option<Ride>, TransitError> {
     // The step before the ride, when it is a walk.
     let mut walk_before: Option<Step> = None;
+    // The time and the length of all steps before the ride.
+    let mut seconds_before = Some(0u32);
+    let mut metres_before = Some(0u32);
     let mut first: Option<Ride> = None;
     for step in route.legs.into_iter().flat_map(|leg| leg.steps) {
         if let Some(details) = &step.transit_details {
@@ -326,6 +354,12 @@ fn first_ride(route: Route, seen: &mut Vec<SeenLine>) -> Result<Option<Ride>, Tr
             continue;
         }
         let Some(details) = step.transit_details else {
+            seconds_before = seconds_before
+                .zip(seconds(&step.static_duration))
+                .map(|(sum, step)| sum.saturating_add(step));
+            metres_before = metres_before
+                .zip(metres(step.distance_meters))
+                .map(|(sum, step)| sum.saturating_add(step));
             walk_before = (step.travel_mode == "WALK").then_some(step);
             continue;
         };
@@ -363,6 +397,11 @@ fn first_ride(route: Route, seen: &mut Vec<SeenLine>) -> Result<Option<Ride>, Tr
             to,
             entrance,
             seconds_from_last_stop: Some(0),
+            // Steps that take time and have no length give no length.
+            walk_to_ride: seconds_before.map(|seconds| WalkToRide {
+                seconds,
+                metres: metres_before.filter(|metres| *metres > 0 || seconds == 0),
+            }),
         });
     }
     Ok(first)

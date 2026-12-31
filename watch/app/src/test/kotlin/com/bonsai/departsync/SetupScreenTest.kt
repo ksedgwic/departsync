@@ -5,9 +5,11 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -776,6 +778,85 @@ class SetupScreenTest {
         assertEquals(listOf(WALK_FROM_WHERE, RIDE_TO_WHERE), questions)
         assertEquals(0, position.subscriptionCount.value)
         assertEquals(emptyList<Pair<String, Position>>(), asked)
+    }
+
+    /** The user scrolls the list up by about a screen. */
+    private fun scrollOn() {
+        compose.onRoot().performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(2_000)
+    }
+
+    /**
+     * The distances of the list from the top, walking minutes and miles: those that it has laid out now, and
+     * those further down, to which the user scrolls.  The tests' stops have distances that differ.
+     */
+    private fun distances(): List<String> {
+        fun laidOut() = compose.onAllNodesWithText(" mi", substring = true).fetchSemanticsNodes().sortedBy { it.boundsInRoot.top }
+            .map { node -> node.config[SemanticsProperties.Text].single().text }
+        val before = laidOut()
+        scrollOn()
+        return (before + laidOut()).distinct()
+    }
+
+    /** The two ways to the mall with the walks that the server found: 7 minutes to the bus, 40 minutes to the ferry. */
+    private val mallWithWalks = MALL.copy(walks = mapOf(MALL_BY_BUS to WalkToRide(7 * 60, 510), MALL_BY_FERRY to WalkToRide(40 * 60, 3200)))
+
+    @Test
+    fun aWalkFromHereShowsTheServersWalkToEachStopAboveTheStopsName() {
+        answers += { mallWithWalks }
+        showAfter("harbor mall")
+        // Far from both stops: the straight line from the watch would give other numbers.
+        fixAt(POOL)
+
+        assertShown("7 min", "Library")
+        val time = boundsOf("7 min")
+        assertTrue(boundsOf("Library").top - time.bottom in 0f..1f)
+        assertTrue(time.top > boundsOf(TAP_A_TRIP).bottom)
+        // The walking figure stands at the walking time alone.
+        compose.onAllNodesWithContentDescription("on foot").assertCountEquals(1)
+        picture("offer-walk")
+
+        // The ferry is further than a walk of 30 minutes: its miles, and no walking figure.
+        scrollOn()
+        assertShown("2.0 mi", "Quay")
+        assertTrue(boundsOf("Quay").top - boundsOf("2.0 mi").bottom in 0f..1f)
+        picture("offer-miles")
+    }
+
+    @Test
+    fun aWalkFromElsewhereShowsTheWalkFromThePlaceThatTheUserNamed() {
+        answers += { mallWithWalks.copy(origin = FoundPlace("City Hall", "2 Main St, Portside")) }
+        showWithStart("city hall")
+        fixAt(POOL)
+
+        assertShown(WALK_FROM, "City Hall")
+        assertEquals(listOf("7 min", "2.0 mi"), distances())
+    }
+
+    @Test
+    fun aStopWithoutAWalkFromTheServerHasNoDistance() {
+        answers += { MALL.copy(walks = mapOf(MALL_BY_FERRY to WalkToRide(4 * 60, null))) }
+        showAfter("harbor mall")
+        fixAt(LIBRARY)
+
+        assertShown("Library", "bus")
+        // The ferry has its walk, the bus has none.
+        assertEquals(listOf("4 min"), distances())
+        assertTrue(boundsOf("Quay").top - boundsOf("4 min").bottom in 0f..1f)
+    }
+
+    @Test
+    fun aDeparturePointThatTheUserNamedShowsHowFarItIsFromTheWatch() {
+        // The server's ways start at the departure point, and its walks are those within the station.
+        val walks = mapOf(MALL_BY_BUS to WalkToRide(60, 50), MALL_BY_FERRY to WalkToRide(5 * 60, 310))
+        answers += { MALL.copy(origin = FoundPlace("Library", "3 Book St, Portside"), walks = walks) }
+        showWithStart("library", button = I_KNOW_IT)
+        // 4 km from the library, 3.7 km from the quay.
+        fixAt(MARKET)
+
+        assertShown(DEPARTURE_POINT)
+        assertEquals(listOf("2.5 mi", "2.3 mi"), distances())
+        picture("offer-departure-point-far")
     }
 
     @Test

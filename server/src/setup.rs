@@ -56,6 +56,18 @@ pub struct Target {
     /// The seconds from the entrance to the platform.  0 at a stop on the
     /// street.
     pub seconds_to_platform: u32,
+    /// The time on foot from the start of the ways to the vehicle, in
+    /// seconds, with the way from the entrance to the platform: that of the
+    /// first way that starts at this target.  It belongs to the request,
+    /// not to the target: a client shows it and does not save it.  Left out
+    /// when the routing service gives a step there without a time that can
+    /// be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub walk_seconds: Option<u32>,
+    /// The length of that way in metres.  Left out without `walk_seconds`,
+    /// and when the routing service gives a step without a length.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub walk_metres: Option<u32>,
 }
 
 /// One line of a target.
@@ -204,8 +216,10 @@ struct Found<'r, 't> {
     boarding: Boarding<'t>,
 }
 
-/// Makes the targets for the rides that a routing service found, the
-/// service's first choice first.
+/// Makes the targets for the rides that a routing service found.  The
+/// target with the shortest way on foot from the start to its vehicle is
+/// first.  Targets with equal ways, and after them those whose way has no
+/// time, are in the order of the service's ways.
 ///
 /// Each ride is looked up in the timetable of its agency, which gives the
 /// stop and the line as the agency's feed names them.  A ride is left out
@@ -385,7 +399,11 @@ pub fn targets(
                 .ride
                 .entrance
                 .map_or(0, |entrance| entrance.seconds_to_platform),
+            walk_seconds: first.ride.walk_to_ride.map(|walk| walk.seconds),
+            walk_metres: first.ride.walk_to_ride.and_then(|walk| walk.metres),
         });
     }
+    // The sort keeps the order of equal targets.
+    targets.sort_by_key(|target| target.walk_seconds.unwrap_or(u32::MAX));
     targets
 }

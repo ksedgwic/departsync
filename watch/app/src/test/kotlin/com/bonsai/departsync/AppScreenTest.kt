@@ -228,7 +228,9 @@ class AppScreenTest {
         compose.onRoot().captureRoboImage(file.path)
         val picture = ImageIO.read(file)
         // A button's texts are one node; unmerged, the line's name is a node of its own.
-        return compose.onAllNodesWithText(name, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.sortedBy { it.top }
+        return compose.onAllNodesWithText(name, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+            // The list also lays out a row beyond the screen's edge, and none of such a row is on the screen.
+            .filter { !it.isEmpty }.sortedBy { it.top }
             // A line's box is 3 dp wider than its name on each side.
             .map { picture.getRGB(it.left.toInt() - 3, it.center.y.toInt()) and 0xFFFFFF }
     }
@@ -847,6 +849,29 @@ class AppScreenTest {
         fixAt(MARKET)
         assertShown("Market", "Hills", "Lake")
         assertNotShown("Pool")
+    }
+
+    @Test
+    fun theChooserSaysHowFarEachStopIsFromThePositionThatItSelectedBy() {
+        fixes = emptyFlow()
+        show(FOUR_TARGETS)
+        // Without a position the chooser has the file's order and no distance.
+        assertShown("Library", "Harbor")
+        compose.onNodeWithContentDescription("on foot").assertDoesNotExist()
+        compose.onAllNodesWithText("min", substring = true).assertCountEquals(0)
+
+        fixes = position
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(100)
+        // A walk of five minutes from the market, where two targets leave.
+        fixAt(north(MARKET, 300.0))
+        assertShown("Market", "5 min")
+        compose.onNodeWithContentDescription("on foot").assertIsDisplayed()
+
+        // The distances stay behind a dial and on the way back from it.
+        tap("Hills")
+        swipeToTheRight()
+        assertShown("Market", "5 min")
     }
 
     @Test

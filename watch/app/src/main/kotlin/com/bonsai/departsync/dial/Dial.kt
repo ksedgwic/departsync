@@ -131,16 +131,7 @@ private fun DrawScope.draw(
             Color(shape.colour),
         )
 
-        is WalkingFigure -> {
-            // The outline's units to pixels.
-            val factor = shape.height / FIGURE_FIELD.height * scale
-            translate(
-                shape.x * scale - FIGURE_FIELD.center.x * factor,
-                shape.y * scale - FIGURE_FIELD.center.y * factor,
-            ) {
-                scale(factor, pivot = Offset.Zero) { drawPath(FIGURE, Color(shape.colour)) }
-            }
-        }
+        is WalkingFigure -> drawWalkingFigure(Offset(shape.x * scale, shape.y * scale), shape.height * scale, Color(shape.colour))
 
         is LogoPlace -> if (logo != null) {
             drawImage(
@@ -181,6 +172,18 @@ private val FIGURE: Path by lazy {
 
 /** The part of the outline's field that the figure takes. */
 private val FIGURE_FIELD = Rect(6f, 1.5f, 19f, 23f)
+
+/** The walking figure's width for each unit of its height. */
+internal val WALKING_FIGURE_WIDTH_FOR_HEIGHT = FIGURE_FIELD.width / FIGURE_FIELD.height
+
+/** Draws the walking figure in [colour], [height] pixels high, with its middle at [middle]. */
+internal fun DrawScope.drawWalkingFigure(middle: Offset, height: Float, colour: Color) {
+    // The outline's units to pixels.
+    val factor = height / FIGURE_FIELD.height
+    translate(middle.x - FIGURE_FIELD.center.x * factor, middle.y - FIGURE_FIELD.center.y * factor) {
+        scale(factor, pivot = Offset.Zero) { drawPath(FIGURE, colour) }
+    }
+}
 
 /** Draws [piece] in [colour], with every edge [inset] units inside the piece's own. */
 private fun DrawScope.drawRingPiece(piece: RingPiece, scale: Float, colour: Color, inset: Float) {

@@ -61,6 +61,10 @@ private sealed interface Aside {
  * is shown.  Without a target the chooser is shown, which then holds one
  * button for a new target alone.
  *
+ * The chooser says how far each stop is from the position that the app
+ * selected by; see [Selection.position].  With one target in all the app
+ * selects without a position, and the chooser then has no distance.
+ *
  * A tap on a chooser button opens that target's dial, and a swipe to the
  * right on the dial goes back to the chooser.  The dial makes its requests
  * with [requestsFor]; [clockMillis] is the dial's clock.  [onDial] is told
@@ -164,6 +168,7 @@ fun AppScreen(
             Chooser(
                 shown.targets,
                 list,
+                shown.position,
                 logoOf,
                 onChoose = { selection = shown.chosen(it) },
                 onNew = { aside = Aside.Setup },
@@ -171,7 +176,7 @@ fun AppScreen(
                 onEdit = { aside = Aside.Editing(it) },
             )
         } else {
-            Chooser(shown.targets, list, logoOf, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
+            Chooser(shown.targets, list, shown.position, logoOf, onChoose = {}, onNew = {}, canEdit = { false }, onEdit = {})
         }
     }
     val dial = shown.dial

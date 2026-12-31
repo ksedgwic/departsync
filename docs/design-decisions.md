@@ -814,6 +814,38 @@ days of use.
   (section 5).  The chooser opens as before, and that button then
   shows at the top edge of the screen.
 
+- **Decided: the chooser and the setup's answer show how far each
+  stop is.**  (Ken, 2026-12-31)
+  Ken: the distance makes the chooser easier to read.  In the
+  setup's answer it helps to tell the places apart, and it shows a
+  stop that is not the one the user meant: one that is 3 miles away.
+  A way of up to about 30 minutes on foot is shown as its walking
+  time, with the dial's walking figure.  A longer way is shown in
+  miles, which says that the user does not walk there.  Ken: the
+  limit need not be exact.
+  As built: the limit is 30 minutes.  The time is in whole minutes,
+  at least 1.  The miles have one decimal below 10 miles.
+  Open under it: kilometres where the watch's region uses them.
+
+- **Decided: the distance is the first row inside a stop's border,
+  above the name.**  (Ken, 2026-12-31)
+  It says how far the stop is, not how far a trip is.  A first
+  drawing had it under the name.  Ken: before the name its meaning
+  is much clearer, and that is worth the higher header for now.
+  As built: the row is white and smaller than the name.  When the
+  chooser opens, less of the upper "Add trip" button shows.
+
+- **Decided: the chooser counts the distance from the watch's
+  position.**  (Ken, 2026-12-31)
+  As built: it is the position that the chooser's order was made
+  for.  The time is the dial's rough time: a second for each metre
+  of straight line to the entrance, and the time from the entrance
+  to the platform.  The miles are those of the straight line.  The
+  chooser asks for no walking route, which would be a request to
+  the routing service for each stop.  Without a position the
+  chooser shows no distance.  With one trip in all the app reads no
+  position for the chooser, and the list has none.
+
 ## 5. The setup as a new user sees it
 
 `watch/README.md` describes the setup's screens.  This section holds
@@ -942,6 +974,29 @@ well, but the user has to know what each of its fields means.
   microphone, which it does not have, and a speech service that an
   app can use on its own screen.  Whether Ken's watch has one was
   not looked at.
+
+- **Decided: the setup's answer lists the stops nearest first,
+  counted from the place where the walk starts.**  (Ken, 2026-12-31)
+  Before, the answer had the order of the routing service's ways.
+  Ken asked for a ride from a park to a town centre.  The first stop
+  of the answer was most of the way there on foot, and the bus stop
+  in front of the park came second.
+  As built: the server sorts the targets by the time on foot from
+  the start of the ways to the ride.  Targets with the same time
+  keep the routing service's order.
+
+- **Decided: in the setup's answer the distance is counted from the
+  place where the walk starts.**  (Ken, 2026-12-31)
+  After "Walk from elsewhere" that is the place that the user named,
+  and after "Walk from here" the watch's position.
+  As built: the server gives each target the time and the length of
+  the way on foot before the ride, from the routing service's
+  answer.  The time has the way from the entrance to the platform
+  in it, as the dial's time has.  A stop without them has no
+  distance.  After "I know it" the ways start at the departure
+  point, and the walk from there says nothing.  The answer then
+  shows how far the stop is from the watch, counted as in the
+  chooser.
 
 ## Sources
 

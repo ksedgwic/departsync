@@ -295,7 +295,8 @@ The server makes the targets in these steps:
    origin's place, or from `from` without one, to the destination's
    place.  It asks for the ways that leave now, with alternatives.
 3. Of each way it takes the first ride: the agency, the line, and the
-   places where the user gets on and off.  It also takes the time on
+   places where the user gets on and off.  It also takes the time and
+   the length of the way on foot before the ride, the time on
    foot at the end of the way, from its last stop to the destination,
    and the colour of each line that the way rides, also after a
    change.  For a line that the answer names a picture for, the
@@ -382,7 +383,9 @@ The answer:
         "72M": {"colour": "#2b589c", "name": "72M"}
       },
       "entrance": {"latitude": 37.806323, "longitude": -122.270078},
-      "secondsToPlatform": 0
+      "secondsToPlatform": 0,
+      "walkSeconds": 420,
+      "walkMetres": 510
     }
   ],
   "warnings": []
@@ -393,7 +396,7 @@ The answer:
 |---|---|
 | `origin` | Only with `origin` in the request: the place where the ways start, with `name`, `address` and `place` as for `destination`.  A client that sent `origin` can tell by this field that the server took it: a server without the field in its answer made the targets from `from`. |
 | `destination` | The place that the targets lead to.  `name` and `address` are the Places API's, in English.  With `to` in the request, `place` is `to`, `name` is the request's `destination` and `address` is empty. |
-| `targets` | One target for each stop or station that a ride of step 6 starts at, in the order of the Routes API's ways.  A station gives a second target when step 9 leaves out a stop that a way starts at.  A target has the form in which the watch app keeps its targets. |
+| `targets` | One target for each stop or station that a ride of step 6 starts at, the nearest first: in the order of `walkSeconds`.  Targets with the same time keep the order of the Routes API's ways.  A target without the field comes last.  A station gives a second target when step 9 leaves out a stop that a way starts at.  A target has the form in which the watch app keeps its targets, and `walkSeconds` and `walkMetres` besides. |
 | `stop` | The stop's name in the timetable, on one or two rows for the dial.  A note in brackets at the end of the name is left out.  For a target with several stops it is the station's name, because the stops of a station can have names of their own, such as `San Francisco Ferry Building Gate E`. |
 | `via` | The word of `DEPARTSYNC_AGENCIES` for the agency.  Without one it is the kind of vehicle: `bus`, `train`, `light rail`, `ferry`, `cable car` or `transit`. |
 | `destination` (of a target) | The `name` of the place. |
@@ -403,6 +406,8 @@ The answer:
 | `lines` | The lines to keep, each under its `route_id`: first the lines of the ways in their order, then the other lines, stop by stop, in the order of the timetable.  A line can be in several targets.  `colour` is the colour that the server took from the Routes API for the line, in this answer or in an earlier one: the colour of the line's picture when the answer names one, and the answer's colour for the line without one.  Without such a colour it is the timetable's, or else grey.  "Line colours" says how the server takes and keeps it.  A colour in which red, green and blue are each below `40` of `ff` is passed over, because the dial draws a line's box on black.  `name` is the line's name when it has at most 3 characters.  A longer name does not fit into the dial's box for a line, and the field is left out. |
 | `entrance` | The place where the walk on the street ends.  The Routes API ends the walk to a station with a step that it words as `Take entrance` and the entrance's name.  When the last step on foot before the ride is such a step, `entrance` is the place where it starts.  Otherwise it is the stop.  For a target with several stops it comes from the first way that starts at one of them, and so does `secondsToPlatform`. |
 | `secondsToPlatform` | The time of that step: from the entrance to the platform.  0 at a stop on the street.  A step of more than an hour is not taken as an entrance. |
+| `walkSeconds` | The time on foot from the place where the ways start to the ride: the origin's place, or `from` without one.  It is the Routes API's time of every step before the first ride, with the step through the entrance.  0 when the way starts with the ride.  For a target with several stops it comes from the first way that starts at one of them.  Left out when the time of one of these steps cannot be read. |
+| `walkMetres` | The length of that way in metres.  Left out without `walkSeconds`, and when the steps take time and the Routes API gives no length for them. |
 | `warnings` | The problems of the timetables that the targets come from, and of each agency that has no timetable, one sentence for each.  "Timetables" lists the sentences. |
 
 Left out of the answer:

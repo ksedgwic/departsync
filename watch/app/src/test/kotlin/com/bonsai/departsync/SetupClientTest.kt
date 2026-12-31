@@ -102,6 +102,29 @@ class SetupClientTest {
         )
     }
 
+    /** [TARGET] at another stop, with [fields] besides: the text of further fields, each with a comma before it. */
+    private fun targetAt(stopId: String, fields: String) = TARGET.replace("50958", stopId).trimEnd().dropLast(1) + fields + "}"
+
+    @Test
+    fun itReadsTheWalkToTheRideOfEachTargetThatHasOne() {
+        val withBoth = targetAt("1", """, "walkSeconds": 420, "walkMetres": 510""")
+        val withTheTime = targetAt("2", """, "walkSeconds": 0""")
+        val without = targetAt("3", "")
+        // A time below 0 is no time, and the length does not stand without the time.  A length below 0 is no length.
+        val noTime = targetAt("4", """, "walkSeconds": -1, "walkMetres": 30""")
+        val noLength = targetAt("5", """, "walkSeconds": 60, "walkMetres": -30""")
+        val alone = targetAt("6", """, "walkMetres": 30""")
+        body = """{"destination": $PLACE, "targets": [$withBoth, $withTheTime, $without, $noTime, $noLength, $alone]}"""
+
+        val answer = ask() as SetupAnswer.Found
+
+        assertEquals(listOf("1", "2", "3", "4", "5", "6"), answer.targets.map { it.stopIds.single() })
+        assertEquals(
+            mapOf("1" to WalkToRide(420, 510), "2" to WalkToRide(0, null), "5" to WalkToRide(60, null)),
+            answer.walks.mapKeys { (target, _) -> target.stopIds.single() },
+        )
+    }
+
     @Test
     fun withAStartPlaceItSendsTheOriginAndReadsThePlaceThatTheServerFound() {
         body = """{"origin": {"name": "Oakland Main Library", "address": "125 14th St, Oakland",

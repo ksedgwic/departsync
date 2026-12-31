@@ -191,6 +191,13 @@ fn walk_step(instruction: &str, duration: &str, from: (f64, f64)) -> Value {
     })
 }
 
+/// A step on foot with a length in metres.
+fn walk_of(instruction: &str, duration: &str, metres: u32, from: (f64, f64)) -> Value {
+    let mut step = walk_step(instruction, duration, from);
+    step["distanceMeters"] = json!(metres);
+    step
+}
+
 /// A ride, as the Routes API writes it.
 fn ride_step(
     agency: &str,
@@ -348,7 +355,13 @@ fn two_bus_ways(after: &[Value]) -> Value {
 /// Broadway & 12th St, and from there line 72 with a colour.  31 has line
 /// 12 without a colour to Broadway & 3rd St with a walk of 110 seconds at
 /// the end, and line 72 with a colour to Broadway & 12th St with a walk of
-/// 531 seconds.
+/// 531 seconds.  39 has two ways with lengths: line 12 after two walks of
+/// 400 seconds and 500 metres and of 200 seconds and 200 metres, and BART
+/// from 19th Street after a walk of 240 seconds and 310 metres and an
+/// entrance of 130 seconds and 40 metres.  40 is one way: line 12 after a
+/// walk of 420 seconds without a length.  41 has line 12 after a walk whose
+/// time cannot be read, and BART from 19th Street after a walk of 900
+/// seconds and 1100 metres.
 async fn routing_service(
     State(asked): State<Asked>,
     headers: HeaderMap,
@@ -360,6 +373,7 @@ async fn routing_service(
     }
     let field_mask = "routes.legs.steps.travelMode,\
                       routes.legs.steps.staticDuration,\
+                      routes.legs.steps.distanceMeters,\
                       routes.legs.steps.startLocation,\
                       routes.legs.steps.navigationInstruction,\
                       routes.legs.steps.transitDetails";
@@ -563,6 +577,32 @@ async fn routing_service(
                 &picture("sign"),
                 STOP_57080,
             )]),
+        ]}),
+        Some(39.0) => json!({"routes": [
+            route(&[
+                walk_of("Walk north on Franklin St", "400s", 500, FROM),
+                walk_of("Walk to Broadway & 17th St", "200s", 200, STOP_53335),
+                bus_ride("12", None, STOP_50958, STOP_50292),
+            ]),
+            route(&[
+                walk_of("Walk to 19th St. Oakland", "240s", 310, FROM),
+                walk_of("Take entrance B4", "130s", 40, ENTRANCE),
+                bart_ride("Orange-S", None, STATION_19TH, STATION_12TH),
+            ]),
+        ]}),
+        Some(40.0) => one_way(&[
+            walk_step("Walk to Broadway & 17th St", "420s", FROM),
+            bus_ride("12", None, STOP_50958, STOP_50292),
+        ]),
+        Some(41.0) => json!({"routes": [
+            route(&[
+                walk_of("Walk to Broadway & 17th St", "soon", 700, FROM),
+                bus_ride("12", None, STOP_50958, STOP_50292),
+            ]),
+            route(&[
+                walk_of("Walk to 19th St. Oakland", "900s", 1100, FROM),
+                bart_ride("Orange-S", None, STATION_19TH, STATION_12TH),
+            ]),
         ]}),
         Some(latitude) if latitude == RICHMOND.0 => ways_to_richmond(),
         _ => ways_to_jack_london(),
@@ -782,6 +822,7 @@ fn bus_target() -> Value {
         },
         "entrance": {"latitude": STOP_50958.0, "longitude": STOP_50958.1},
         "secondsToPlatform": 0,
+        "walkSeconds": 420,
     })
 }
 
@@ -799,6 +840,8 @@ fn bart_target_to_richmond() -> Value {
         },
         "entrance": {"latitude": ENTRANCE.0, "longitude": ENTRANCE.1},
         "secondsToPlatform": 130,
+        // The walk to the station and the way through the entrance.
+        "walkSeconds": 370,
     })
 }
 
@@ -816,8 +859,8 @@ async fn makes_a_target_for_each_stop_that_a_way_starts_at() {
                 "address": "Oakland, CA 94607, USA",
                 "place": {"latitude": JACK_LONDON.0, "longitude": JACK_LONDON.1},
             },
+            // The station is nearer than the stop of the first way.
             "targets": [
-                bus_target(),
                 {
                     "stop": ["19th Street", "Oakland"],
                     "via": "BART",
@@ -834,7 +877,9 @@ async fn makes_a_target_for_each_stop_that_a_way_starts_at() {
                     },
                     "entrance": {"latitude": ENTRANCE.0, "longitude": ENTRANCE.1},
                     "secondsToPlatform": 130,
+                    "walkSeconds": 370,
                 },
+                bus_target(),
             ],
             "warnings": [],
         })
@@ -935,12 +980,71 @@ async fn a_target_holds_the_lines_of_the_timetable_that_go_on_to_the_end_of_a_ri
             },
             "entrance": {"latitude": STOP_50958.0, "longitude": STOP_50958.1},
             "secondsToPlatform": 0,
+            // The way starts with the ride.
+            "walkSeconds": 0,
+            "walkMetres": 0,
         }])
     );
     // The line of the ride comes first.
     let line_72 = text.find("\"72\":").unwrap();
     let line_12 = text.find("\"12\":").unwrap();
     assert!(line_72 < line_12, "{text}");
+}
+
+/// The stop id, the time and the length of the walk of each target.
+fn walks(answer: &Value) -> Vec<(&str, Option<u64>, Option<u64>)> {
+    let targets = answer["targets"].as_array().unwrap();
+    targets
+        .iter()
+        .map(|target| {
+            (
+                target["stopId"].as_str().unwrap(),
+                target["walkSeconds"].as_u64(),
+                target["walkMetres"].as_u64(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_targets_are_in_the_order_of_the_walk_to_the_ride_with_its_time_and_length() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_to(39.0)).await;
+
+    // The way by bus comes first from the routing service.  Its two steps
+    // on foot take 600 seconds together.  The walk to the station and the
+    // way through its entrance take 370 seconds.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        walks(&answer),
+        [
+            ("900202", Some(370), Some(350)),
+            ("50958", Some(600), Some(700)),
+        ],
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn a_walk_that_takes_time_and_has_no_length_gives_its_time_alone() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_to(40.0)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(walks(&answer), [("50958", Some(420), None)], "{answer}");
+}
+
+#[tokio::test]
+async fn a_target_whose_walk_has_no_readable_time_comes_last_without_the_walk() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_to(41.0)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        walks(&answer),
+        [("900202", Some(900), Some(1100)), ("50958", None, None)],
+        "{answer}"
+    );
 }
 
 #[tokio::test]
@@ -1355,7 +1459,7 @@ async fn with_an_origin_the_ways_start_at_the_place_that_it_names() {
         })
     );
     assert_eq!(answer["destination"]["name"], "Jack London Square");
-    assert_eq!(answer["targets"][0], bus_target());
+    assert_eq!(answer["targets"][1], bus_target());
 
     // The searches are made at the same time, so either can arrive first.
     let search = |words: &str| {
@@ -1922,6 +2026,7 @@ fn a_line_of_one_agency_is_not_taken_for_the_line_of_another_with_the_same_id() 
         to: place(to),
         entrance: None,
         seconds_from_last_stop: Some(0),
+        walk_to_ride: None,
     };
     let agencies = [
         Agency {
@@ -1995,6 +2100,7 @@ fn bus(line: &str, from: (f64, f64), to: (f64, f64), walk: u32) -> Ride {
         to: place(to),
         entrance: None,
         seconds_from_last_stop: Some(walk),
+        walk_to_ride: None,
     }
 }
 
@@ -2161,6 +2267,7 @@ fn the_lines_that_the_timetable_adds_are_in_its_order() {
         to: place((37.8035, -122.2716)),
         entrance: None,
         seconds_from_last_stop: Some(0),
+        walk_to_ride: None,
     }];
     let targets = targets(&rides, &agencies, "Work", &LineColours::default());
     let ids: Vec<&str> = targets[0]
@@ -2268,6 +2375,7 @@ fn ride_on(agency: &str, line: &str, vehicle: &str, from: (f64, f64), to: (f64, 
         to: place(to),
         entrance: None,
         seconds_from_last_stop: Some(0),
+        walk_to_ride: None,
     }
 }
 
@@ -2679,6 +2787,7 @@ fn the_word_for_the_transit_comes_from_the_setting_or_the_vehicle() {
         to: place(RICHMOND),
         entrance: None,
         seconds_from_last_stop: Some(0),
+        walk_to_ride: None,
     };
     let via = |word: Option<&str>, vehicle: &str| {
         let agency = Agency {

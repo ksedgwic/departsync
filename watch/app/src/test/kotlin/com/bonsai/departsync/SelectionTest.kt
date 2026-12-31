@@ -86,6 +86,35 @@ class SelectionTest {
     }
 
     @Test
+    fun aSelectionHoldsThePositionThatItsOrderIsFor() {
+        val near = north(MARKET, 300.0)
+        val chooser = selectionAt(FOUR_TARGETS, near)
+
+        assertEquals(near, chooser.position)
+        assertNull(selectionAt(FOUR_TARGETS, null).position)
+        // What the user does with the chooser and the dial leaves the order, and the position with it.
+        assertEquals(near, chooser.chosen(TO_LAKE).position)
+        assertEquals(near, chooser.chosen(TO_LAKE).inChooser().position)
+        assertEquals(near, chooser.without(FOUR_TARGETS - TO_DEPOT).position)
+        val toThePier = TO_LAKE.copy(destination = "Pier")
+        assertEquals(near, chooser.withRenamed(TO_LAKE, toThePier, FOUR_TARGETS - TO_LAKE + toThePier).position)
+        assertEquals(LIBRARY, selectionWithNew(TO_HARBOR, FOUR_TARGETS, LIBRARY).position)
+    }
+
+    @Test
+    fun backOnTheScreenTheSelectionHoldsTheNewPositionAndWithoutOneTheOldOne() {
+        val chooser = selectionAt(FOUR_TARGETS, FAR_FROM_ALL)
+        val dial = selectionAt(FOUR_TARGETS, LIBRARY)
+        val further = north(LIBRARY, 900.0)
+
+        assertEquals(further, selectionOnReturn(FOUR_TARGETS, chooser, further, awayMillis = 0).position)
+        // A dial that stays has the chooser's order for the new position behind it.
+        assertEquals(TO_HARBOR, selectionOnReturn(FOUR_TARGETS, dial, further, awayMillis = 0).dial)
+        assertEquals(further, selectionOnReturn(FOUR_TARGETS, dial, further, awayMillis = 0).position)
+        assertEquals(FAR_FROM_ALL, selectionOnReturn(FOUR_TARGETS, chooser, null, awayMillis = 0).position)
+    }
+
+    @Test
     fun withOneTargetInAllItsDialIsShownWhereverTheUserIs() {
         val targets = listOf(TO_HARBOR)
 
@@ -234,7 +263,7 @@ class SelectionTest {
     fun theFirstTargetThatTheUserSetsUpIsShownAsChosen() {
         val pier = targetTo("Pier", "Cafe", north(MARKET, 200.0))
 
-        assertEquals(Selection(listOf(pier), dial = pier, byHand = true, listAt = pier), selectionWithNew(pier, listOf(pier), LIBRARY))
+        assertEquals(Selection(listOf(pier), dial = pier, byHand = true, listAt = pier, position = LIBRARY), selectionWithNew(pier, listOf(pier), LIBRARY))
     }
 
     @Test
@@ -315,14 +344,14 @@ class SelectionTest {
         val chooser = selectionAt(FOUR_TARGETS, MARKET)
         assertEquals(listOf(TO_HILLS, TO_LAKE, TO_HARBOR, TO_DEPOT), chooser.targets)
 
-        assertEquals(Selection(listOf(TO_HILLS, lakeRecoloured, TO_HARBOR, depotRecoloured), dial = null), chooser.withRecoloured(recoloured))
+        assertEquals(Selection(listOf(TO_HILLS, lakeRecoloured, TO_HARBOR, depotRecoloured), dial = null, position = MARKET), chooser.withRecoloured(recoloured))
         // The dial stays, and so does that the user chose it.
         assertEquals(
-            Selection(listOf(TO_HILLS, lakeRecoloured, TO_HARBOR, depotRecoloured), dial = lakeRecoloured, byHand = true),
+            Selection(listOf(TO_HILLS, lakeRecoloured, TO_HARBOR, depotRecoloured), dial = lakeRecoloured, byHand = true, position = MARKET),
             chooser.chosen(TO_LAKE).withRecoloured(recoloured),
         )
         assertEquals(
-            Selection(listOf(TO_HILLS, lakeRecoloured, TO_HARBOR, depotRecoloured), dial = TO_HARBOR, byHand = true),
+            Selection(listOf(TO_HILLS, lakeRecoloured, TO_HARBOR, depotRecoloured), dial = TO_HARBOR, byHand = true, position = MARKET),
             chooser.chosen(TO_HARBOR).withRecoloured(recoloured),
         )
         // A dial that the position opened stays one.
@@ -330,7 +359,7 @@ class SelectionTest {
         assertEquals(TO_DEPOT, byThePosition.dial)
         assertFalse(byThePosition.byHand)
         assertEquals(
-            Selection(listOf(depotRecoloured, TO_HILLS, lakeRecoloured, TO_HARBOR), dial = depotRecoloured, byHand = false),
+            Selection(listOf(depotRecoloured, TO_HILLS, lakeRecoloured, TO_HARBOR), dial = depotRecoloured, byHand = false, position = POOL),
             byThePosition.withRecoloured(recoloured),
         )
         assertEquals(chooser, chooser.withRecoloured(emptyMap()))
@@ -344,12 +373,18 @@ class SelectionTest {
         val added = selectionWithNew(pier, FOUR_TARGETS + pier, MARKET)
 
         assertEquals(
-            Selection(listOf(TO_HILLS, TO_LAKE, pierRecoloured, TO_HARBOR, TO_DEPOT), dial = pierRecoloured, byHand = true, listAt = pierRecoloured),
+            Selection(
+                listOf(TO_HILLS, TO_LAKE, pierRecoloured, TO_HARBOR, TO_DEPOT),
+                dial = pierRecoloured,
+                byHand = true,
+                listAt = pierRecoloured,
+                position = MARKET,
+            ),
             added.withRecoloured(mapOf(pier to pierRecoloured)),
         )
         // New colours of another target leave it.
         assertEquals(
-            Selection(listOf(TO_HILLS, lakeRecoloured, pier, TO_HARBOR, TO_DEPOT), dial = pier, byHand = true, listAt = pier),
+            Selection(listOf(TO_HILLS, lakeRecoloured, pier, TO_HARBOR, TO_DEPOT), dial = pier, byHand = true, listAt = pier, position = MARKET),
             added.withRecoloured(mapOf(TO_LAKE to lakeRecoloured)),
         )
     }

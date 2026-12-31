@@ -193,7 +193,8 @@ internal fun rowOfButton(target: Target, groups: List<StopGroup>): Int? =
  * The chooser: each stop's name with the logo of its agency from [logoOf],
  * under it the word "to", and under that a button for each of its targets
  * with the destination and the lines.  A border goes around a stop's name
- * and its targets.  The
+ * and its targets.  With [from], the user's position, the first row inside
+ * a stop's border says how far the stop is; see [roughDistance].  The
  * stops are in the order of [targets].  [onChoose] gets the
  * target of the button that the user taps.  A long press on the button of a
  * target that [canEdit] accepts gives the target to [onEdit].  A button for
@@ -206,6 +207,7 @@ internal fun rowOfButton(target: Target, groups: List<StopGroup>): Int? =
 fun Chooser(
     targets: List<Target>,
     list: ScalingLazyListState,
+    from: Position?,
     logoOf: LogoOf,
     onChoose: (Target) -> Unit,
     onNew: () -> Unit,
@@ -226,7 +228,7 @@ fun Chooser(
     ) {
         if (groups.isNotEmpty()) item { WordButton(stringResource(R.string.add_trip), onNew) }
         for (group in groups) {
-            stopRows(group, logoOf, wordUnderName = to) { target ->
+            stopRows(group, logoOf, wordUnderName = to, distance = from?.let { roughDistance(group, it) }) { target ->
                 TargetButton(
                     target.destination,
                     target.lines.values,
@@ -242,15 +244,17 @@ fun Chooser(
 /**
  * The rows of [group] in a list: the stop's name with the logo of its
  * agency from [logoOf], then [button] for each of its targets.  With
- * [wordUnderName], that word is under the name on a row of its own.  It is
- * part of the name's row of the list, so a stop has as many rows with it as
- * without.  The rows leave room for the border that [stopBorders] draws
- * around them.
+ * [wordUnderName], that word is under the name on a row of its own.  With
+ * [distance], how far the stop is stands above the name and the logo: it
+ * is the stop that is so far, not one of the targets.  Both are part of the
+ * name's row of the list, so a stop has as many rows with them as without.
+ * The rows leave room for the border that [stopBorders] draws around them.
  */
 internal fun ScalingLazyListScope.stopRows(
     group: StopGroup,
     logoOf: LogoOf,
     wordUnderName: String? = null,
+    distance: DistanceShown? = null,
     button: @Composable (Target) -> Unit,
 ) {
     item {
@@ -260,6 +264,7 @@ internal fun ScalingLazyListScope.stopRows(
                 .padding(start = BORDER_ROOM_BESIDE_NAME, top = BORDER_ROOM_ABOVE_NAME, end = BORDER_ROOM_BESIDE_NAME),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (distance != null) DistanceRow(distance)
             StopHeader(group, logoOf(group.agency))
             if (wordUnderName != null) BasicText(wordUnderName, style = WORD_UNDER_NAME_STYLE)
         }

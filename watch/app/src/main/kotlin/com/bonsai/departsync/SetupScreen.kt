@@ -262,7 +262,14 @@ fun SetupScreen(
             // The server refuses some words each time, such as words that are too long.
             button(R.string.ask_again, backToStart)
         }
-        is Step.Offer -> Offer(shown.found, start, logoOf, onChosen = { onChosen(it, shown.watchPosition) }, onBackToStart = backToStart)
+        is Step.Offer -> Offer(
+            shown.found,
+            start,
+            shown.watchPosition,
+            logoOf,
+            onChosen = { onChosen(it, shown.watchPosition) },
+            onBackToStart = backToStart,
+        )
     }
 }
 
@@ -279,16 +286,22 @@ private fun noAnswer(destination: String, e: Exception): Step {
  * for each target that leaves from it.  The buttons name the kind of
  * transit: the destination is the same on all of them.  A stop's name has
  * the logo of its agency from [logoOf], and a border goes around the name
- * and the stop's buttons, as in the chooser.
+ * and the stop's buttons, as in the chooser.  The stops are in the
+ * server's order, the nearest first.
  *
  * A place that the user named for the start has the label of [start]: it
  * is the departure point, or the place that the walk starts at.  A row
  * above the stops says that a tap adds the target.
+ *
+ * The first row inside a stop's border says how far the stop is; see
+ * [distanceInOffer].  [watchPosition] is the position that the server was
+ * asked with.
  */
 @Composable
 private fun Offer(
     found: SetupAnswer.Found,
     start: SetupStart,
+    watchPosition: Position,
     logoOf: LogoOf,
     onChosen: (Target) -> Unit,
     onBackToStart: () -> Unit,
@@ -315,12 +328,34 @@ private fun Offer(
         place(found.destination)
         detail(R.string.tap_a_trip)
         for (group in groups) {
-            stopRows(group, logoOf) { target -> TargetButton(target.via, target.lines.values, onClick = { onChosen(target) }) }
+            stopRows(group, logoOf, distance = distanceInOffer(group, found, start, watchPosition)) { target ->
+                TargetButton(target.via, target.lines.values, onClick = { onChosen(target) })
+            }
         }
         for (warning in found.warnings) detail(warning)
         button(R.string.ask_again, onBackToStart)
     }
 }
+
+/**
+ * How far the stop of [group] is, as the setup's answer [found] shows it
+ * to a user who chose [start] and has the watch at [watchPosition].
+ *
+ * For a walk from the watch's position or from a place that the user
+ * named, it is the walk that the server found from there to the ride of
+ * the group's first target.  Without one the stop has no distance.
+ *
+ * A departure point that the user named is where the server's ways start,
+ * and a walk from it says nothing.  There it is how far the stop is from
+ * the watch, as the chooser counts it: a stop that is far away is another
+ * one than the user meant.
+ */
+internal fun distanceInOffer(group: StopGroup, found: SetupAnswer.Found, start: SetupStart, watchPosition: Position): DistanceShown? =
+    if (start == SetupStart.DEPARTURE_POINT) {
+        roughDistance(group, watchPosition)
+    } else {
+        found.walks[group.targets.first()]?.let { distanceShown(it.seconds, it.metres?.toDouble()) }
+    }
 
 private val TITLE_STYLE = DESTINATION_STYLE.copy(textAlign = TextAlign.Center)
 private val DETAIL_STYLE = TextStyle(color = WORD_GREY, fontSize = 12.sp, textAlign = TextAlign.Center)
