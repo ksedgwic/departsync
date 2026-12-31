@@ -1,9 +1,10 @@
 # Design decisions
 
-Four questions about how departsync is built: whether the watch app
+Five questions about how departsync is built: whether the watch app
 needs a phone app, where the project is developed and tested, how
-the server part is built, and how the dial and the chooser show a
-stop and its departures.  State of 2026-12-29.
+the server part is built, how the dial and the chooser show a stop
+and its departures, and what the setup says to a new user.  State of
+2026-12-31.
 
 - Each point is marked **Decided** or **Open**.  A decided point
   names who decided it and when.  Dates are UTC.
@@ -103,8 +104,9 @@ requirements discussion:
   Ken (2026-12-24): the setup asks where the user wants to go and
   then asks refining questions.  It does not gather everything first.
   Added by Ken on 2026-12-27: the user can name a start place other
-  than the watch's position, with "Current location" as the default;
-  a saved target can be renamed.
+  than the watch's position; a saved target can be renamed.  The
+  start place was first a button that read "Current location".  Since
+  2026-12-31 the setup opens with the departure point; see section 5.
   Open under it: the refining questions, such as bus, train or ferry.
   They are not built.  The setup offers each target that the server
   made as a button.
@@ -760,6 +762,138 @@ days of use.
   It shows the name, the first two buttons and the destination of
   the third.
   Not chosen: all three buttons whole and the name cut at the top.
+  Since 2026-12-31 a button "Add trip" is above the first stop
+  (section 5).  The chooser opens as before, and that button then
+  shows at the top edge of the screen.
+
+## 5. The setup as a new user sees it
+
+`watch/README.md` describes the setup's screens.  This section holds
+the decisions that Ken made on 2026-12-30 and 2026-12-31 about their
+words and their order.  Ken, after some days of use: the setup works
+well, but the user has to know what each of its fields means.
+
+### Facts
+
+- A setup has three places: the place that the user walks from, the
+  station, stop or dock that the ride leaves from, and the ride's
+  destination.
+- Before, the setup's first screen had two buttons.  The button under
+  "From" read "Current location" until the user named another place.
+  The button under "To" read "Where to?".  "From" stood for two of
+  the three places.  A user who knew the station named it there, and
+  a user who did not named the place that the walk starts at.
+- The server's setup call takes one start place, as words.  It makes
+  no difference between a station and another place.
+- The destination gives the direction and selects the lines.  It need
+  not be where the user gets off: the app does nothing with the end
+  of the ride.  It is also the name of the saved target until the
+  user renames it.
+- The setup reads the watch's position before it asks the server,
+  also with a start place that the user named.
+- The speech recognizer is another app's screen and covers the
+  setup's screen.  The app gives it the question as a prompt text.
+  On Ken's watch the question was on the screen for a moment only,
+  before the recognizer covered it (2026-12-31).
+- The tests draw a round screen 192 dp across.  On a button there,
+  "Walk from another place" is cut off after "another p".
+
+### Points
+
+- **Decided: the screens call a target a trip.**  (Ken, 2026-12-30)
+  The chooser's button for a new one reads "Add trip".  Before, it
+  read "New target".  Ken: a new user does not know what a target
+  is.  His picture of the chooser is a list of stations or stops,
+  each with a list of trips.
+  Ken's other ideas for the name included departure, plan, schedule
+  and commute.
+  As built: only the texts on the screens changed.  The code, the
+  saved file, the server's calls, the READMEs and this file keep
+  "target".
+
+- **Decided: the place that a trip leaves from is the departure
+  point.**  (Ken, 2026-12-30)
+  It is a station, a bus stop or a ferry dock.  The chooser does not
+  show the words.  Ken: the arrangement there is enough.  The setup
+  uses them.
+  Not chosen: "stop".  Ken: a station that the user departs from
+  does not seem like a stop.  For a later destination a stop would
+  be fine.
+  As built: the code, the READMEs and this file still say "stop" for
+  the place.
+
+- **Decided: the setup opens with the departure point, and the user
+  says how it is found.**  (Ken, 2026-12-30)
+  The first screen has the title "Departure point" and three
+  buttons, one for each case: the user knows the station, stop or
+  dock; the user walks from where the watch is; the user walks from
+  another place.
+  Ken's reasons: the two meanings of "From" were the main confusion.
+  A button "Current location" that takes another place when it is
+  tapped is fast for a user who knows it, and not what a new user
+  expects.  Two places on one screen work only for a user who knows
+  the setup.  The words should also say that the walk to the
+  departure point is part of what the app does.
+  As built: the buttons read "I know it", "Walk from here" and "Walk
+  from elsewhere".  The first asks "Which station, stop or dock?",
+  the third "Walk from where?".  Ken took these texts with the
+  drawings of the screens (2026-12-31).
+  As built: the server gets a departure point and another place the
+  same way, as the start place.  The answer labels the place that the
+  server found "Departure point" or "Walk from", by the button that
+  the user tapped.  A line above the answer's buttons reads "Tap a
+  trip to add it".  The screens have no other help text.
+  As built: the spoken words "current location" no longer stand for
+  the watch's position.  After "Ask again", and when the recognizer
+  heard nothing, the first screen is back and the user chooses the
+  start anew.
+  Not chosen: "Near" as the label of the first place.
+
+- **Decided: the question for the destination reads "Ride to
+  where?".**  (Ken, 2026-12-31)
+  Ken: "Where to?" could also mean the departure station.  The new
+  words name the ride of the train, bus or ferry.
+  As built: the question follows the answer about the start without
+  a tap, and the answer screen labels the destination "Ride to".
+
+- **Decided: the buttons keep the words "Walk from".**  (Ken,
+  2026-12-31)
+  Ken asked that the words do not rule out a user who drives to a
+  ferry dock (2026-12-30).  "Walk from" rules it out.  A drive would
+  later get buttons of its own.  It is not built.
+
+- **Decided: "Add trip" is above the first stop of the chooser and
+  after the last.**  (Ken, 2026-12-31)
+  In a long list the one button at the end was far away.  Without a
+  trip the chooser has one button.
+  As built: with one trip both buttons are on the screen.  Where the
+  first stop's logo is above its name, the words of the upper button
+  are above the screen's edge until the user pulls the list down.
+
+- **Decided: after a trip is added, the chooser has its usual order
+  and its list is at the new trip.**  (Ken, 2026-12-31)
+  Before, the new trip stood first until the app came back to the
+  screen.  A trip that was set up for another place then moved
+  further down.  Now the list has the order for the position that
+  the setup read, with the nearest stop first, and it is scrolled to
+  the new trip.  Ken: the setup's position is good enough for the
+  order.
+  As built: the new trip's dial opens first, as before.  A trip that
+  the user sets up a second time leaves the list where it was.
+
+- **Decided: the setup shows a question for two seconds before the
+  recognizer opens.**  (Ken, 2026-12-31)
+  Ken asked whether the question can be shown while the recognizer
+  records.  It cannot: that screen is the recognizer's.  Ken: the
+  wait is fine for now, and something better may come later.
+  As built: the wait holds for each of the setup's three questions.
+  A tap does not shorten it.  The question for a new name on the
+  edit screen opens the recognizer at once.
+  Open under it: a recording screen of the app's own, with the
+  question on it.  The app would need the permission for the
+  microphone, which it does not have, and a speech service that an
+  app can use on its own screen.  Whether Ken's watch has one was
+  not looked at.
 
 ## Sources
 

@@ -1,7 +1,9 @@
 # Requirements discussion
 
 This file records what departsync is to do, from the design
-discussion up to 2026-12-27 17:00 UTC.  Decisions and requirements
+discussion up to 2026-12-27 17:00 UTC.  The part "Setting up a
+target" also has Ken's decisions of 2026-12-30 and 2026-12-31 about
+the words and the screens of the setup.  Decisions and requirements
 name the person who stated them.  Dates are UTC.  Open questions are
 listed separately.  None of them is decided.
 
@@ -23,7 +25,8 @@ described in the READMEs of `watch/` and `server/`.
   Ken: "the simplest thing which covers the basic case".  It follows
   that the app does not compare stops, and that a user with two
   stops for one destination sets up two choices.  The code and the
-  READMEs call a choice a target.
+  READMEs call a choice a target.  The app's screens call it a trip;
+  see "Setting up a target".
 - The main watch screen is settled first, with mockups.  (Ken,
   2026-12-23)
 
@@ -95,19 +98,50 @@ described in the READMEs of `watch/` and `server/`.
   Built so far: the destination by speech, and the ways there as
   buttons.  The refining questions are not built.
 - The targets that the user sets up are saved on the watch, beside
-  those that the app was built with.  "New target" is the chooser's
-  last button.  A saved target is removed after a long press on its
+  those that the app was built with.  The chooser has a button for a
+  new one.  A saved target is removed after a long press on its
   button.  (Ken, 2026-12-27)
-- The setup takes a start place by speech, and its screen shows
-  "Current location" as the default.  (Ken, 2026-12-27)
+- The setup takes a start place by speech.  (Ken, 2026-12-27)
   Reason: a user sets up a target for one place while being at
   another.
+  At first the setup's screen showed "Current location" as the
+  default.  The decisions of 2026-12-30 below replace that screen.
 - A saved target can be renamed after a long press on its button.
   The name comes by speech and is shown before it is saved.  (Ken,
   2026-12-27)
   The app has no keyboard of its own.  A name that was heard wrong is
   said again, or corrected with the keyboard that the watch's speech
   input offers before it gives the words to the app.
+
+Ken decided the following on 2026-12-30 and 2026-12-31, after some
+days of use.  His aim: a new user understands the setup without
+knowing beforehand what each of its fields means.  The reasons and
+what was built are in section 5 of
+[design-decisions.md](./design-decisions.md).
+
+- The screens call a target a trip, and the button for a new one
+  reads "Add trip".  (Ken, 2026-12-30)
+- The place that a trip leaves from is the departure point: a
+  station, a bus stop or a ferry dock.  The chooser does not show
+  the words.  The setup uses them.  (Ken, 2026-12-30)
+- The setup opens with a screen titled "Departure point".  It has
+  three buttons: the user knows the departure point, walks from
+  where the watch is, or walks from another place.  (Ken,
+  2026-12-30)
+- The question for the destination reads "Ride to where?".  (Ken,
+  2026-12-31)
+- The buttons keep the words "Walk from".  A drive to a ferry dock
+  would later get buttons of its own.  (Ken, 2026-12-31)
+- "Add trip" is above the first stop of the chooser and after the
+  last.  Without a trip the chooser has one button.  (Ken,
+  2026-12-31)
+- After a trip is added, the chooser has its usual order, with the
+  nearest stop first, and its list is at the new trip.  (Ken,
+  2026-12-31)
+- The setup shows each question for two seconds before the speech
+  recognizer opens, because the recognizer's screen covers the
+  question.  Ken: fine for now; something better may come later.
+  (Ken, 2026-12-31)
 
 ## Requirements
 
