@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::colours::checked_colour;
 use crate::pictures::PictureSource;
+use crate::timetable::Date;
 use crate::walk::Place;
 
 /// A client waits for the answer while the routes are asked for, so a slow
@@ -101,16 +102,19 @@ struct SeenLine {
     picture: Option<String>,
 }
 
-/// What the setup takes from the ways of one answer.
+/// What the setup takes from the ways of the two answers: of the answer
+/// for the ways that leave now, and of the answer for a later time.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ways {
-    /// The first ride of each way, the service's first choice first.  A way
-    /// that is a walk only has none.
-    pub rides: Vec<Ride>,
-    /// The colour of each ride's line, in the order of the answer: of the
-    /// first ride of a way and of the rides after a change.  A line that
-    /// several ways ride is here several times.  A line whose picture
-    /// could not be read is not here.
+    /// The first ride of each way that leaves now, the service's first
+    /// choice first.  A way that is a walk only has none.
+    pub leaving_now: Vec<Ride>,
+    /// The same of the ways that leave at the later time.
+    pub leaving_later: Vec<Ride>,
+    /// The colour of each ride's line, in the order of the answers, the
+    /// answer for now first: of the first ride of a way and of the rides
+    /// after a change.  A line that several ways ride is here several
+    /// times.  A line whose picture could not be read is not here.
     pub colours: Vec<RideColour>,
     /// Why a picture gave no colour, once for each such picture.  The
     /// texts name no address.
@@ -169,6 +173,22 @@ struct RouteRequest {
     compute_alternative_routes: bool,
     /// The entrance of a station is found by the words of an instruction.
     language_code: &'static str,
+    /// When the ways leave.  Without it they leave now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    departure_time: Option<String>,
+}
+
+/// A time in seconds since the Unix epoch as the Routes API reads it: in
+/// UTC, such as `2026-10-01T20:00:00Z`.
+fn in_utc(time: i64) -> String {
+    let of_day = time.rem_euclid(86_400);
+    format!(
+        "{}T{:02}:{:02}:{:02}Z",
+        Date::of_utc(time),
+        of_day / 3600,
+        of_day % 3600 / 60,
+        of_day % 60
+    )
 }
 
 #[derive(Serialize)]
@@ -494,15 +514,22 @@ impl TransitSource {
     }
 
     /// Asks for the ways from `from` to `to` by public transit that leave
-    /// now, and returns the first ride of each and the colours of the
-    /// lines that they ride.
-    pub async fn ways(&self, from: Place, to: Place) -> Result<Ways, TransitError> {
+    /// at `leave_at`, in seconds since the Unix epoch, or now without it.
+    /// Returns the first ride of each way, and what the answer says of the
+    /// colours of the lines.
+    async fn first_rides(
+        &self,
+        from: Place,
+        to: Place,
+        leave_at: Option<i64>,
+    ) -> Result<(Vec<Ride>, Vec<SeenLine>), TransitError> {
         let request = RouteRequest {
             origin: from.into(),
             destination: to.into(),
             travel_mode: "TRANSIT",
             compute_alternative_routes: true,
             language_code: "en",
+            departure_time: leave_at.map(in_utc),
         };
         let response = self
             .client
@@ -526,9 +553,30 @@ impl TransitSource {
         for route in answer.routes {
             rides.extend(first_ride(route, &mut seen)?);
         }
+        Ok((rides, seen))
+    }
+
+    /// Asks for the ways from `from` to `to` by public transit twice: for
+    /// those that leave now, and for those that leave at `later`, in
+    /// seconds since the Unix epoch.  Returns the first ride of each way
+    /// and the colours of the lines that the ways ride.
+    ///
+    /// The two requests are made at the same time, so the two together
+    /// take no longer than one timeout.  When one of them fails the call
+    /// fails: an answer with the ways of one time alone would differ from
+    /// the answer to the same request a minute later.
+    pub async fn ways(&self, from: Place, to: Place, later: i64) -> Result<Ways, TransitError> {
+        let (now, at_later) = tokio::join!(
+            self.first_rides(from, to, None),
+            self.first_rides(from, to, Some(later)),
+        );
+        let (leaving_now, mut seen) = now?;
+        let (leaving_later, seen_later) = at_later?;
+        seen.extend(seen_later);
         let (colours, unread_pictures) = self.colours(seen).await;
         Ok(Ways {
-            rides,
+            leaving_now,
+            leaving_later,
             colours,
             unread_pictures,
         })

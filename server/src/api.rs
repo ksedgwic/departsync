@@ -20,7 +20,7 @@ use crate::departures::{Departure, departures_at_stops, set_colours};
 use crate::feed::{FeedSource, is_agency_code};
 use crate::logos::Logos;
 use crate::places::{FoundPlace, PlaceError, PlaceSource};
-use crate::setup::{Agency, Target, colours_in_answer, targets};
+use crate::setup::{Agency, Target, colours_in_answer, targets, weekday_noon};
 use crate::timetables::{TimetableStatus, Timetables};
 use crate::transit::TransitSource;
 use crate::walk::{Place, Walk, WalkError, WalkSource};
@@ -429,9 +429,11 @@ async fn setup(
     let origin = origin?.map(|found| named(found, origin_words.unwrap_or_default()));
     let destination = named(destination?, destination_words);
     let start = origin.as_ref().map_or(params.from, |origin| origin.place);
+    // The ways that leave now can lack a line that runs at other times.
+    let later = weekday_noon((state.clock)(), start);
     let ways = setup
         .transit
-        .ways(start, destination.place)
+        .ways(start, destination.place, later)
         .await
         .map_err(|error| {
             let _ = writeln!(std::io::stderr(), "transit routes: {error}");
@@ -440,7 +442,7 @@ async fn setup(
     for reason in &ways.unread_pictures {
         let _ = writeln!(std::io::stderr(), "line picture: {reason}");
     }
-    if ways.rides.is_empty() {
+    if ways.leaving_now.is_empty() && ways.leaving_later.is_empty() {
         return Err(ApiError::NoTransitRoute);
     }
     let agencies: Vec<Agency<'_>> = covered
@@ -459,7 +461,12 @@ async fn setup(
     if let Err(error) = kept {
         let _ = writeln!(std::io::stderr(), "line colours: {error}");
     }
-    let targets = targets(&ways.rides, &agencies, &destination.name, &colours);
+    let targets = targets(
+        &[&ways.leaving_now, &ways.leaving_later],
+        &agencies,
+        &destination.name,
+        &colours,
+    );
     if targets.is_empty() {
         return Err(ApiError::NoStopCovered);
     }

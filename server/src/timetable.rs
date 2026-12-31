@@ -128,6 +128,25 @@ impl Date {
         ((1..=12).contains(&date.month) && (1..=31).contains(&date.day)).then_some(date)
     }
 
+    /// The day in UTC of a time in seconds since the Unix epoch.
+    pub fn of_utc(time: i64) -> Date {
+        // The reverse of `start_utc`: the days are counted from the first
+        // of March of a year that 400 divides.
+        let days = time.div_euclid(86_400) + 719_468;
+        let era = days.div_euclid(146_097);
+        let day_of_era = days.rem_euclid(146_097);
+        let year_of_era =
+            (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let month_from_march = (5 * day_of_year + 2) / 153;
+        let month = (month_from_march + 2) % 12 + 1;
+        Date {
+            year: era * 400 + year_of_era + i64::from(month <= 2),
+            month,
+            day: day_of_year - (153 * month_from_march + 2) / 5 + 1,
+        }
+    }
+
     /// The seconds since the Unix epoch at which the day begins in UTC.
     fn start_utc(self) -> i64 {
         // The count of days of the proleptic Gregorian calendar, with the
@@ -936,6 +955,23 @@ mod tests {
     use std::io::Write;
 
     use super::*;
+
+    #[test]
+    fn the_day_of_a_time_is_the_day_that_begins_before_it() {
+        let day = |text: &str| Date::from_gtfs(text).unwrap();
+        // The last day of a year, a leap day and the day after it, the day
+        // after the 29th of February of a year that 100 divides, and a day
+        // before 1970.
+        for text in ["20261231", "20280229", "20280301", "21000301", "19690720"] {
+            let start = day(text).start_utc();
+            assert_eq!(Date::of_utc(start), day(text), "{text}");
+            assert_eq!(Date::of_utc(start + 86_399), day(text), "{text}");
+            assert_ne!(Date::of_utc(start - 1), day(text), "{text}");
+        }
+        assert_eq!(Date::of_utc(0), day("19700101"));
+        assert_eq!(Date::of_utc(1_790_812_800), day("20261001"));
+        assert_eq!(Date::of_utc(-1), day("19691231"));
+    }
 
     /// The longest file of the zip file below.
     const STOPS: &str = "stop_id,stop_name,stop_lat,stop_lon\n\

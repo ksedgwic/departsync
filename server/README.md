@@ -98,7 +98,7 @@ Without `DEPARTSYNC_ACCESS_TOKEN_FILE` the server answers anyone who
 reaches it.  That suits a server that listens only on its own machine.
 Each request to the walk call makes one request to the Routes API,
 and each request to the setup call makes at most two to the Places
-API and one to the Routes API.  They count against the key's quota,
+API and two to the Routes API.  They count against the key's quota,
 so a server that others can reach needs the token.
 
 With the token, a request has to carry it in a header:
@@ -293,14 +293,22 @@ The server makes the targets in these steps:
    its answer.
 2. It asks the Routes API for the ways by public transit from the
    origin's place, or from `from` without one, to the destination's
-   place.  It asks for the ways that leave now, with alternatives.
-3. Of each way it takes the first ride: the agency, the line, and the
-   places where the user gets on and off.  It also takes the time and
-   the length of the way on foot before the ride, the time on
-   foot at the end of the way, from its last stop to the destination,
-   and the colour of each line that the way rides, also after a
-   change.  For a line that the answer names a picture for, the
-   colour is that of the picture.
+   place.  It asks twice, at the same time and with alternatives:
+   for the ways that leave now, and for the ways that leave at the
+   next noon of a Monday to Friday.  A target is used on other days
+   than that of its setup, and the ways that leave late in the
+   evening lack a line that runs by day.
+   The noon is that of the zone of whole hours around the longitude
+   of the place where the ways start: the server has no table of time
+   zones.  The clocks of a place differ from that zone, mostly by an
+   hour or less.
+3. Of each way of the two answers it takes the first ride: the
+   agency, the line, and the places where the user gets on and off.
+   It also takes the time and the length of the way on foot before
+   the ride, the time on foot at the end of the way, from its last
+   stop to the destination, and the colour of each line that the way
+   rides, also after a change.  For a line that the answer names a
+   picture for, the colour is that of the picture.
 4. It looks the ride up in the timetable of the agency.  The agency
    is found by its name.  The line is found by its short name, or by
    its long name when it has no short one.  The stop is
@@ -312,17 +320,20 @@ The server makes the targets in these steps:
    one at which it lets none get off is not the end.
 5. It leaves out a ride when the walk at the end of its way is more
    than 7 minutes longer than the shortest such walk among the rides
-   that step 4 found.  The Routes API also gives ways that leave a
-   line after a stop or two and go the rest on foot, and such a line
-   does not lead to the destination.  A walk whose time cannot be
-   read leaves no ride out.
+   of the same answer that step 4 found.  The Routes API also gives
+   ways that leave a line after a stop or two and go the rest on
+   foot, and such a line does not lead to the destination.  A walk
+   whose time cannot be read leaves no ride out.  The rides of the
+   other answer do not count: the best way at night can end farther
+   from the destination than the best way at noon, and it is the one
+   that runs at night.
 6. Each stop that one of the remaining rides starts at becomes one
    target.  Its lines come from the timetable: each line that takes
    riders on at the stop and sets them down at a later stop within
    300 m of a place where one of these rides of the stop's agency
    ends.
    The Routes API names the lines of the ways that are best at the
-   time of the request, and each at one stop.  Another line of the
+   two times of step 2, and each at one stop.  Another line of the
    timetable serves the same ride at another time, and a line of the
    ways can call at several stops near the user.
    The end of another agency's ride does not count.  A bus that the
@@ -396,7 +407,7 @@ The answer:
 |---|---|
 | `origin` | Only with `origin` in the request: the place where the ways start, with `name`, `address` and `place` as for `destination`.  A client that sent `origin` can tell by this field that the server took it: a server without the field in its answer made the targets from `from`. |
 | `destination` | The place that the targets lead to.  `name` and `address` are the Places API's, in English.  With `to` in the request, `place` is `to`, `name` is the request's `destination` and `address` is empty. |
-| `targets` | One target for each stop or station that a ride of step 6 starts at, the nearest first: in the order of `walkSeconds`.  Targets with the same time keep the order of the Routes API's ways.  A target without the field comes last.  A station gives a second target when step 9 leaves out a stop that a way starts at.  A target has the form in which the watch app keeps its targets, and `walkSeconds` and `walkMetres` besides. |
+| `targets` | One target for each stop or station that a ride of step 6 starts at, the nearest first: in the order of `walkSeconds`.  Targets with the same time keep the order of the Routes API's ways, those that leave now first.  A target without the field comes last.  A station gives a second target when step 9 leaves out a stop that a way starts at.  A target has the form in which the watch app keeps its targets, and `walkSeconds` and `walkMetres` besides. |
 | `stop` | The stop's name in the timetable, on one or two rows for the dial.  A note in brackets at the end of the name is left out.  For a target with several stops it is the station's name, because the stops of a station can have names of their own, such as `San Francisco Ferry Building Gate E`. |
 | `via` | The word of `DEPARTSYNC_AGENCIES` for the agency.  Without one it is the kind of vehicle: `bus`, `train`, `light rail`, `ferry`, `cable car` or `transit`. |
 | `destination` (of a target) | The `name` of the place. |
@@ -428,7 +439,7 @@ that holds a sentence.
 | 400 | The body is not JSON of the form above, the `Content-Type` is not `application/json`, a latitude or a longitude is out of range, or `origin` or `destination` is empty or longer than 200 bytes. |
 | 401 | The server has an access token and the request does not carry it. |
 | 404 | The Places API found no place for the origin or for the destination, the Routes API found no way there by public transit, or no way starts at a stop that the server has a timetable for.  The sentence says which. |
-| 502 | The Places API or the Routes API could not be reached, answered with an error or gave an answer that cannot be read.  The server writes the cause to its standard error.  It gives up on the place searches after 10 seconds and on the Routes API after 10 seconds, so this answer can take 20 seconds. |
+| 502 | The Places API or the Routes API could not be reached, answered with an error or gave an answer that cannot be read.  One of the two requests to the Routes API that fails is enough: the answer does not hold the ways of one time alone.  The server writes the cause to its standard error.  It gives up on the place searches after 10 seconds and on the Routes API after 10 seconds, so this answer can take 20 seconds. |
 | 503 | The server was started without the settings of the setup call, or it has fetched no timetable yet. |
 
 When the search for the origin and the search for the destination
@@ -679,9 +690,12 @@ agency and whoever runs the server.
 - The walk call keeps no copy of an answer.  Two requests for the
   same places make two requests to the Routes API.  The same holds
   for the setup call and its requests.
-- The setup call asks for the ways that leave at the time of the
-  request.  A stop gets a target only when one of those ways starts
-  at it.
+- The setup call asks for the ways that leave at two times: at the
+  time of the request, and at the next noon of a Monday to Friday.
+  A stop gets a target only when one of those ways starts at it.  A
+  stop whose lines run only at other times gets none: in the peak
+  hours only, at night only, or on Saturday and Sunday only.  The
+  noon can fall on a holiday with the timetable of a Sunday.
 - A target of a station has one entrance and one time to the
   platform, those of the first way.  Another platform of the target
   can be further from the entrance, and so can another bay: AC

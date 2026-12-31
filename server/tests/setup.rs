@@ -17,7 +17,7 @@ use departsync_server::colours::{ColourStore, LineColours};
 use departsync_server::feed::FeedSource;
 use departsync_server::logos::Logos;
 use departsync_server::places::PlaceSource;
-use departsync_server::setup::{Agency, colours_in_answer, stop_rows, targets};
+use departsync_server::setup::{Agency, colours_in_answer, stop_rows, targets, weekday_noon};
 use departsync_server::timetable::Timetable;
 use departsync_server::timetables::Timetables;
 use departsync_server::transit::{Ride, RideColour, TransitSource};
@@ -30,6 +30,10 @@ const KEY: &str = "test-key";
 
 /// 2026-10-01 00:00 UTC.  Both timetables have services on this day.
 const IN_OCTOBER: i64 = 1_790_812_800;
+
+/// The next noon of a weekday after `IN_OCTOBER` in Oakland's zone of whole
+/// hours, which is eight hours behind UTC: Thursday, 2026-10-01 20:00 UTC.
+const NEXT_NOON: i64 = IN_OCTOBER + 20 * 3600;
 
 /// 2026-12-24 18:00 UTC.  The AC Transit timetable ended on 2026-12-05; the
 /// BART timetable runs until 2027-01-10.
@@ -322,6 +326,15 @@ fn two_bus_ways(after: &[Value]) -> Value {
     ]})
 }
 
+/// A way on line 12 from Broadway & 17th St to Alice St & 2nd St after a
+/// walk of 420 seconds.
+fn line_12_after_a_walk() -> Value {
+    route(&[
+        walk_step("Walk to Broadway & 17th St", "420s", FROM),
+        bus_ride("12", None, STOP_50958, STOP_50292),
+    ])
+}
+
 /// Stands in for the routing service.  It refuses a request without the
 /// key or without the field mask.  The destination chooses the answer: the
 /// place of Jack London Square and the place of Richmond have the ways
@@ -362,6 +375,18 @@ fn two_bus_ways(after: &[Value]) -> Value {
 /// walk of 420 seconds without a length.  41 has line 12 after a walk whose
 /// time cannot be read, and BART from 19th Street after a walk of 900
 /// seconds and 1100 metres.
+///
+/// The answers above are the same for every time.  From 42 on the answer
+/// for the ways that leave now is not the one for a request with a time.
+/// 42 has BART from 19th Street after a walk of 900 seconds and 1100 metres
+/// at both times, and at the later time line 12 after a walk of 420 seconds
+/// as well.  43 has no way now and line 12 at the later time, and 44 has
+/// line 12 now and no way at the later time.  45 has line 72 to Broadway &
+/// 12th St with a walk of 531 seconds at the end now, and line 12 to Alice
+/// St & 2nd St with a walk of 110 seconds at the end at the later time.  46
+/// has line 12 now and an error status for the later time, and 47 has them
+/// the other way round.  48 has line 12 at both times, and each of its two
+/// requests gets its answer only when the other has arrived as well.
 async fn routing_service(
     State(asked): State<Asked>,
     headers: HeaderMap,
@@ -381,7 +406,19 @@ async fn routing_service(
         return (StatusCode::BAD_REQUEST, String::new());
     }
     let to = body["destination"]["location"]["latLng"]["latitude"].as_f64();
+    let later = body.get("departureTime").is_some();
     asked.lock().unwrap().push(body);
+    if to == Some(48.0) {
+        let another_arrives = async {
+            while asked.lock().unwrap().len() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let waited = tokio::time::timeout(Duration::from_secs(2), another_arrives).await;
+        if waited.is_err() {
+            return (StatusCode::INTERNAL_SERVER_ERROR, String::new());
+        }
+    }
     // The stand-in has the pictures as well.  The Routes API writes the
     // address of a picture without a scheme.
     let picture = |name: &str| format!("//{}/pictures/{name}", header("host").unwrap_or_default());
@@ -604,6 +641,30 @@ async fn routing_service(
                 bart_ride("Orange-S", None, STATION_19TH, STATION_12TH),
             ]),
         ]}),
+        Some(42.0) => {
+            let mut routes = vec![route(&[
+                walk_of("Walk to 19th St. Oakland", "900s", 1100, FROM),
+                bart_ride("Orange-S", None, STATION_19TH, STATION_12TH),
+            ])];
+            if later {
+                routes.push(line_12_after_a_walk());
+            }
+            json!({"routes": routes})
+        }
+        Some(43.0) if !later => json!({}),
+        Some(44.0) if later => json!({}),
+        Some(43.0 | 44.0) => json!({"routes": [line_12_after_a_walk()]}),
+        Some(45.0) if !later => one_way(&[
+            bus_ride("72", None, STOP_50958, STOP_55222),
+            walk_step("Walk to the destination", "531s", STOP_55222),
+        ]),
+        Some(45.0) => one_way(&[
+            bus_ride("12", None, STOP_50958, STOP_50292),
+            walk_step("Walk to the destination", "110s", STOP_50292),
+        ]),
+        Some(46.0) if later => return (StatusCode::INTERNAL_SERVER_ERROR, String::new()),
+        Some(47.0) if !later => return (StatusCode::INTERNAL_SERVER_ERROR, String::new()),
+        Some(46.0..=48.0) => json!({"routes": [line_12_after_a_walk()]}),
         Some(latitude) if latitude == RICHMOND.0 => ways_to_richmond(),
         _ => ways_to_jack_london(),
     };
@@ -648,6 +709,15 @@ impl Started {
             self.places_asked.lock().unwrap().len(),
             self.routes_asked.lock().unwrap().len(),
         )
+    }
+
+    /// What the routing service was asked, the request for the ways that
+    /// leave now before the one for a later time.  The two of a setup are
+    /// made at the same time and arrive in either order.
+    fn routes_asked(&self) -> Vec<Value> {
+        let mut asked = self.routes_asked.lock().unwrap().clone();
+        asked.sort_by_key(|request| request.get("departureTime").is_some());
+        asked
     }
 }
 
@@ -903,16 +973,18 @@ async fn asks_the_place_search_and_then_the_routing_service() {
             }},
         })]
     );
-    assert_eq!(
-        *started.routes_asked.lock().unwrap(),
-        [json!({
-            "origin": {"location": lat_lng(FROM)},
-            "destination": {"location": lat_lng(JACK_LONDON)},
-            "travelMode": "TRANSIT",
-            "computeAlternativeRoutes": true,
-            "languageCode": "en",
-        })]
-    );
+    // The ways are asked for twice: for now, and for the next noon of a
+    // weekday at the start of the ways.
+    let ways = json!({
+        "origin": {"location": lat_lng(FROM)},
+        "destination": {"location": lat_lng(JACK_LONDON)},
+        "travelMode": "TRANSIT",
+        "computeAlternativeRoutes": true,
+        "languageCode": "en",
+    });
+    let mut ways_at_noon = ways.clone();
+    ways_at_noon["departureTime"] = json!("2026-10-01T20:00:00Z");
+    assert_eq!(started.routes_asked(), [ways, ways_at_noon]);
 }
 
 #[tokio::test]
@@ -1149,6 +1221,121 @@ async fn the_shortest_walk_is_that_of_a_way_with_a_timetable() {
     assert_eq!(line_ids(&answer, 0), ["12", "72"]);
 }
 
+#[tokio::test]
+async fn a_stop_of_the_ways_at_the_later_time_is_a_target_as_well() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_to(42.0)).await;
+
+    // The ways that leave now start at the station alone.  The bus stop of
+    // the later ways is nearer, so it comes first.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        walks(&answer),
+        [
+            ("50958", Some(420), None),
+            ("900202", Some(900), Some(1100)),
+        ],
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn the_ways_of_one_time_are_enough_for_a_target() {
+    let started = start().await;
+
+    for to in [43.0, 44.0] {
+        let (status, answer) = post_setup(started.server, request_to(to)).await;
+        assert_eq!(status, StatusCode::OK, "{to}");
+        assert_eq!(walks(&answer), [("50958", Some(420), None)], "{to}");
+    }
+}
+
+#[tokio::test]
+async fn the_walk_at_the_end_is_compared_with_those_of_the_same_time() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_to(45.0)).await;
+
+    // In one answer the way on line 72 would be left out: its walk at the
+    // end is 421 seconds longer than that of the way on line 12.  It is
+    // the only way that leaves now, so it stays.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"].as_array().unwrap().len(), 1, "{answer}");
+    assert_eq!(line_ids(&answer, 0), ["12", "72"]);
+}
+
+#[tokio::test]
+async fn a_failure_at_one_of_the_two_times_is_told() {
+    let started = start().await;
+
+    for to in [46.0, 47.0] {
+        assert_error(
+            &started,
+            request_to(to),
+            StatusCode::BAD_GATEWAY,
+            "the routing service could not be asked",
+        )
+        .await;
+    }
+}
+
+/// 2026-10-01 20:00 UTC, a Thursday: noon in the zone of whole hours of
+/// Oakland.  One day and one hour as seconds.
+const THURSDAY_NOON: i64 = NEXT_NOON;
+const DAY: i64 = 86_400;
+const HOUR: i64 = 3600;
+
+#[test]
+fn the_later_time_is_the_next_noon_of_a_weekday() {
+    let oakland = place(FROM);
+    let after = |now: i64| weekday_noon(now, oakland);
+
+    // In the morning it is the noon of the same day, and from noon on
+    // that of the next day.
+    assert_eq!(after(THURSDAY_NOON - 4 * HOUR), THURSDAY_NOON);
+    assert_eq!(after(THURSDAY_NOON - 1), THURSDAY_NOON);
+    assert_eq!(after(THURSDAY_NOON), THURSDAY_NOON + DAY);
+    assert_eq!(after(THURSDAY_NOON + 11 * HOUR), THURSDAY_NOON + DAY);
+    // After the noon of Friday it is that of Monday, and so it is on
+    // Saturday and on Sunday.
+    assert_eq!(after(THURSDAY_NOON + DAY + 1), THURSDAY_NOON + 4 * DAY);
+    assert_eq!(
+        after(THURSDAY_NOON + 2 * DAY - HOUR),
+        THURSDAY_NOON + 4 * DAY
+    );
+    assert_eq!(
+        after(THURSDAY_NOON + 3 * DAY + HOUR),
+        THURSDAY_NOON + 4 * DAY
+    );
+    // Sunday evening in Oakland is Monday in UTC already.
+    assert_eq!(
+        after(THURSDAY_NOON + 3 * DAY + 10 * HOUR),
+        THURSDAY_NOON + 4 * DAY
+    );
+    assert_eq!(after(THURSDAY_NOON + 4 * DAY), THURSDAY_NOON + 5 * DAY);
+}
+
+#[test]
+fn the_noon_is_that_of_the_longitude_of_the_start() {
+    let at = |longitude: f64| Place {
+        latitude: 0.0,
+        longitude,
+    };
+    // 2026-10-01 23:00 UTC, a Thursday.
+    let now = THURSDAY_NOON + 3 * HOUR;
+
+    // Greenwich: Friday at 12:00 UTC.
+    assert_eq!(weekday_noon(now, at(0.0)), THURSDAY_NOON + 16 * HOUR);
+    // Sydney is ten hours ahead: there it is Friday morning, and noon is
+    // at 02:00 UTC.
+    assert_eq!(weekday_noon(now, at(151.2)), THURSDAY_NOON + 6 * HOUR);
+    // Honolulu is eleven hours behind by its longitude: there it is noon
+    // on Thursday, so the next noon is Friday's, at 23:00 UTC.
+    assert_eq!(weekday_noon(now, at(-157.9)), THURSDAY_NOON + 27 * HOUR);
+    // The zone changes half way between two of its middles.
+    assert_eq!(weekday_noon(now, at(7.4)), THURSDAY_NOON + 16 * HOUR);
+    assert_eq!(weekday_noon(now, at(7.6)), THURSDAY_NOON + 15 * HOUR);
+}
+
 /// The colour of line 72 in the target of the answer for the way on line 12
 /// from Broadway & 17th St to Broadway & 3rd St.  The routing service names
 /// line 12 alone there, and the timetable, which has no colour for line 72,
@@ -1376,11 +1563,13 @@ async fn the_reason_why_a_picture_gave_no_colour_is_told_once() {
     let transit = TransitSource::new(format!("http://{service}/routes"), KEY.to_string()).unwrap();
     let reasons = async |to: f64| {
         let to = place((to, -122.3));
-        let ways = transit.ways(place(FROM), to).await.unwrap();
+        let ways = transit.ways(place(FROM), to, NEXT_NOON).await.unwrap();
         (ways.colours.len(), ways.unread_pictures)
     };
 
-    assert_eq!(reasons(32.0).await, (1, vec![]));
+    // The stand-in gives these ways at both times, so each line with a
+    // colour is there twice.  A reason is told once all the same.
+    assert_eq!(reasons(32.0).await, (2, vec![]));
     assert_eq!(
         reasons(33.0).await,
         (
@@ -1393,11 +1582,11 @@ async fn the_reason_why_a_picture_gave_no_colour_is_told_once() {
     let unusable = "the address is not one to fetch a picture from".to_string();
     assert_eq!(reasons(35.0).await, (0, vec![unusable.clone()]));
     assert_eq!(reasons(36.0).await, (0, vec![unusable]));
-    assert_eq!(reasons(38.0).await, (2, vec![]));
+    assert_eq!(reasons(38.0).await, (4, vec![]));
     assert_eq!(
         reasons(37.0).await,
         (
-            1,
+            2,
             vec!["the answer has the status 404 Not Found".to_string()]
         )
     );
@@ -1414,7 +1603,7 @@ async fn a_place_that_the_watch_knows_is_not_searched_for() {
     let (status, answer) = post_setup(started.server, request).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(started.asked(), (0, 1));
+    assert_eq!(started.asked(), (0, 2));
     assert_eq!(
         answer["destination"],
         json!({
@@ -1479,16 +1668,16 @@ async fn with_an_origin_the_ways_start_at_the_place_that_it_names() {
         searched,
         [search("Jack London Square"), search("Main Library")]
     );
-    assert_eq!(
-        *started.routes_asked.lock().unwrap(),
-        [json!({
-            "origin": {"location": lat_lng(MAIN_LIBRARY)},
-            "destination": {"location": lat_lng(JACK_LONDON)},
-            "travelMode": "TRANSIT",
-            "computeAlternativeRoutes": true,
-            "languageCode": "en",
-        })]
-    );
+    let ways = json!({
+        "origin": {"location": lat_lng(MAIN_LIBRARY)},
+        "destination": {"location": lat_lng(JACK_LONDON)},
+        "travelMode": "TRANSIT",
+        "computeAlternativeRoutes": true,
+        "languageCode": "en",
+    });
+    let mut ways_at_noon = ways.clone();
+    ways_at_noon["departureTime"] = json!("2026-10-01T20:00:00Z");
+    assert_eq!(started.routes_asked(), [ways, ways_at_noon]);
 }
 
 #[tokio::test]
@@ -1503,18 +1692,13 @@ async fn an_origin_is_searched_for_also_when_the_watch_knows_the_destination() {
     let (status, answer) = post_setup(started.server, request).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(started.asked(), (1, 1));
+    assert_eq!(started.asked(), (1, 2));
     assert_eq!(answer["origin"]["name"], "Oakland Main Library");
     assert_eq!(answer["destination"]["name"], "Work");
-    let asked = started.routes_asked.lock().unwrap();
-    assert_eq!(
-        asked[0]["origin"],
-        json!({"location": lat_lng(MAIN_LIBRARY)})
-    );
-    assert_eq!(
-        asked[0]["destination"],
-        json!({"location": lat_lng(RICHMOND)})
-    );
+    for asked in started.routes_asked() {
+        assert_eq!(asked["origin"], json!({"location": lat_lng(MAIN_LIBRARY)}));
+        assert_eq!(asked["destination"], json!({"location": lat_lng(RICHMOND)}));
+    }
 }
 
 #[tokio::test]
@@ -1525,10 +1709,11 @@ async fn an_origin_that_is_null_is_no_origin() {
     let (status, answer) = post_setup(started.server, request).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(started.asked(), (1, 1));
+    assert_eq!(started.asked(), (1, 2));
     assert_eq!(answer.get("origin"), None);
-    let asked = started.routes_asked.lock().unwrap();
-    assert_eq!(asked[0]["origin"], json!({"location": lat_lng(FROM)}));
+    for asked in started.routes_asked() {
+        assert_eq!(asked["origin"], json!({"location": lat_lng(FROM)}));
+    }
 }
 
 #[tokio::test]
@@ -1726,7 +1911,7 @@ async fn a_destination_of_200_bytes_is_taken() {
     let (status, _) = post_setup(started.server, request_for(&"a".repeat(200))).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(started.asked(), (1, 1));
+    assert_eq!(started.asked(), (1, 2));
 }
 
 #[tokio::test]
@@ -1738,7 +1923,7 @@ async fn an_origin_of_200_bytes_is_taken() {
     let (status, _) = post_setup(started.server, request).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(started.asked(), (2, 1));
+    assert_eq!(started.asked(), (2, 2));
 }
 
 #[tokio::test]
@@ -1829,7 +2014,18 @@ async fn the_two_place_searches_are_made_at_the_same_time() {
     let (status, _) = post_setup(started.server, request).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(started.asked(), (2, 1));
+    assert_eq!(started.asked(), (2, 2));
+}
+
+#[tokio::test]
+async fn the_ways_of_the_two_times_are_asked_for_at_the_same_time() {
+    let started = start().await;
+    // The stand-in answers each of these requests only when the other
+    // has arrived.
+    let (status, _) = post_setup(started.server, request_to(48.0)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(started.asked(), (0, 2));
 }
 
 #[tokio::test]
@@ -1919,7 +2115,10 @@ async fn an_error_of_a_source_names_neither_the_key_nor_the_places() {
         Ok(found) => panic!("the search found {found:?}"),
         Err(error) => error.to_string(),
     };
-    let transit_error = match transit.ways(place(FROM), place(JACK_LONDON)).await {
+    let transit_error = match transit
+        .ways(place(FROM), place(JACK_LONDON), NEXT_NOON)
+        .await
+    {
         Ok(rides) => panic!("the service found {rides:?}"),
         Err(error) => error.to_string(),
     };
@@ -2053,7 +2252,7 @@ fn a_line_of_one_agency_is_not_taken_for_the_line_of_another_with_the_same_id() 
         ride_colour("AC TRANSIT", "72", STOP_50958, STOP_57080, "#0000ff"),
     ];
     let colours = colours_in_answer(&seen, &agencies);
-    let targets = targets(&rides, &agencies, "Work", &colours);
+    let targets = targets(&[&rides], &agencies, "Work", &colours);
     let lines = |target: usize| -> Vec<(&str, &str)> {
         let lines = targets[target].lines.iter();
         lines
@@ -2133,7 +2332,7 @@ fn bus_targets(
         })
         .collect();
     let colours = colours_in_answer(&seen, &agencies);
-    targets(rides, &agencies, "Work", &colours)
+    targets(&[rides], &agencies, "Work", &colours)
         .into_iter()
         .map(|target| {
             let lines = target.lines.into_iter();
@@ -2269,7 +2468,7 @@ fn the_lines_that_the_timetable_adds_are_in_its_order() {
         seconds_from_last_stop: Some(0),
         walk_to_ride: None,
     }];
-    let targets = targets(&rides, &agencies, "Work", &LineColours::default());
+    let targets = targets(&[&rides], &agencies, "Work", &LineColours::default());
     let ids: Vec<&str> = targets[0]
         .lines
         .iter()
@@ -2391,7 +2590,7 @@ fn station_targets(files: &common::Files, code: &str, rides: &[Ride]) -> Vec<Sta
         via: None,
         timetable: &timetable,
     }];
-    targets(rides, &agencies, "Work", &LineColours::default())
+    targets(&[rides], &agencies, "Work", &LineColours::default())
         .into_iter()
         .map(|target| {
             let lines = target.lines.into_iter().map(|line| line.id).collect();
@@ -2483,7 +2682,7 @@ fn targets_of_two_agencies(rides: &[Ride]) -> Vec<(String, Vec<String>, Vec<Stri
             timetable: &ac,
         },
     ];
-    targets(rides, &agencies, "Work", &LineColours::default())
+    targets(&[rides], &agencies, "Work", &LineColours::default())
         .into_iter()
         .map(|target| {
             let lines = target.lines.into_iter().map(|line| line.id).collect();
@@ -2796,7 +2995,7 @@ fn the_word_for_the_transit_comes_from_the_setting_or_the_vehicle() {
             timetable: &timetable,
         };
         let targets = targets(
-            &[ride(vehicle)],
+            &[&[ride(vehicle)]],
             &[agency],
             "Richmond",
             &LineColours::default(),

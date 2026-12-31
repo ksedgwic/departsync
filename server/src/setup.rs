@@ -216,17 +216,90 @@ struct Found<'r, 't> {
     boarding: Boarding<'t>,
 }
 
-/// Makes the targets for the rides that a routing service found.  The
-/// target with the shortest way on foot from the start to its vehicle is
-/// first.  Targets with equal ways, and after them those whose way has no
-/// time, are in the order of the service's ways.
+/// A time for the routing service's second answer: the next noon of a
+/// Monday to Friday after `now`, in seconds since the Unix epoch.
+///
+/// The routing service gives the ways that are best at one time, and a
+/// target is used on other days than that of its setup.  A line that does
+/// not run when the user sets the target up, such as a bus of the daytime
+/// late in the evening, is in none of the ways that leave then.
+///
+/// The noon is that of the zone of whole hours around the longitude of
+/// `start`: the server has no table of time zones.  The clocks of a place
+/// differ from that zone, mostly by an hour or less.  The day can be a
+/// holiday with the timetable of a Sunday.
+pub fn weekday_noon(now: i64, start: Place) -> i64 {
+    const DAY: i64 = 86_400;
+    // The sun passes 15 degrees of longitude in an hour.
+    let ahead_of_utc = (start.longitude / 15.0).round() as i64 * 3600;
+    let there = now + ahead_of_utc;
+    let mut day = there.div_euclid(DAY);
+    if there.rem_euclid(DAY) >= DAY / 2 {
+        day += 1;
+    }
+    // Day 0 was a Thursday, so days 2 and 3 of a week are its Saturday
+    // and Sunday.
+    while matches!(day.rem_euclid(7), 2 | 3) {
+        day += 1;
+    }
+    day * DAY + DAY / 2 - ahead_of_utc
+}
+
+/// The rides of one answer whose agency has a timetable here and whose
+/// stop the timetable has, without those whose way ends with a walk that
+/// is more than `MAX_EXTRA_WALK_SECONDS` longer than the shortest such
+/// walk of the answer.
+fn leading_to_the_destination<'r, 't>(
+    rides: &'r [Ride],
+    agencies: &[Agency<'t>],
+) -> Vec<Found<'r, 't>> {
+    let found: Vec<Found<'_, '_>> = rides
+        .iter()
+        .filter_map(|ride| {
+            let agency = *agencies
+                .iter()
+                .find(|agency| agency.timetable.is_agency(&ride.agency))?;
+            let boarding = agency.timetable.boarding(&ride.line, ride.from, ride.to)?;
+            Some(Found {
+                ride,
+                agency,
+                boarding,
+            })
+        })
+        .collect();
+    let shortest_walk = found
+        .iter()
+        .filter_map(|way| way.ride.seconds_from_last_stop)
+        .min();
+    let longest_walk =
+        shortest_walk.map(|shortest| shortest.saturating_add(MAX_EXTRA_WALK_SECONDS));
+    found
+        .into_iter()
+        .filter(|way| {
+            // A walk of unknown length is not known to be too long.
+            way.ride
+                .seconds_from_last_stop
+                .zip(longest_walk)
+                .is_none_or(|(seconds, longest)| seconds <= longest)
+        })
+        .collect()
+}
+
+/// Makes the targets for the rides that a routing service found.
+/// `answers` holds the rides of each of its answers, which are for
+/// different times; the rides of the first answer come first.  The target
+/// with the shortest way on foot from the start to its vehicle is first.
+/// Targets with equal ways, and after them those whose way has no time,
+/// are in the order of the service's ways.
 ///
 /// Each ride is looked up in the timetable of its agency, which gives the
 /// stop and the line as the agency's feed names them.  A ride is left out
 /// when its agency has no timetable here, or when the timetable has no stop
 /// for it.  Of the others a ride is left out when the walk at the end of
 /// its way is more than `MAX_EXTRA_WALK_SECONDS` longer than the shortest
-/// such walk.
+/// such walk of its answer.  The rides of another answer do not count
+/// there: the best way at night can end farther from the destination than
+/// the best way at noon, and it is the one that runs at night.
 ///
 /// Each station that one of the remaining rides starts at becomes one
 /// target, and so does each such stop that is no part of a station.  The
@@ -254,40 +327,14 @@ struct Found<'r, 't> {
 /// colour, from this answer or an earlier one.  Without it the colour is the
 /// timetable's.
 pub fn targets(
-    rides: &[Ride],
+    answers: &[&[Ride]],
     agencies: &[Agency<'_>],
     destination: &str,
     colours: &LineColours,
 ) -> Vec<Target> {
-    let found: Vec<Found<'_, '_>> = rides
+    let kept: Vec<Found<'_, '_>> = answers
         .iter()
-        .filter_map(|ride| {
-            let agency = *agencies
-                .iter()
-                .find(|agency| agency.timetable.is_agency(&ride.agency))?;
-            let boarding = agency.timetable.boarding(&ride.line, ride.from, ride.to)?;
-            Some(Found {
-                ride,
-                agency,
-                boarding,
-            })
-        })
-        .collect();
-    let shortest_walk = found
-        .iter()
-        .filter_map(|way| way.ride.seconds_from_last_stop)
-        .min();
-    let longest_walk =
-        shortest_walk.map(|shortest| shortest.saturating_add(MAX_EXTRA_WALK_SECONDS));
-    let kept: Vec<&Found<'_, '_>> = found
-        .iter()
-        .filter(|way| {
-            // A walk of unknown length is not known to be too long.
-            way.ride
-                .seconds_from_last_stop
-                .zip(longest_walk)
-                .is_none_or(|(seconds, longest)| seconds <= longest)
-        })
+        .flat_map(|rides| leading_to_the_destination(rides, agencies))
         .collect();
 
     let mut targets: Vec<Target> = Vec::new();

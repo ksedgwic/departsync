@@ -998,6 +998,29 @@ well, but the user has to know what each of its fields means.
   shows how far the stop is from the watch, counted as in the
   chooser.
 
+- **Decided: a setup asks for the ways at two times, now and a
+  weekday at noon.**  (Ken, 2026-12-31)
+  Before, the server asked the routing service for the ways that
+  leave at the time of the setup alone.  Ken set a trip up late in
+  the evening, from a park to a town centre.  The answer lacked the
+  bus that stops in front of the park, which runs by day only.  A
+  trip is set up once and used on other days.
+  As built: the server asks the routing service twice at the same
+  time, for the ways that leave now and for those that leave at the
+  next noon of a Monday to Friday, and makes the targets from both
+  answers.  The noon is that of the zone of whole hours around the
+  longitude of the start, because the server has no table of time
+  zones.  The rule that leaves out a way with a long walk at its end
+  compares the ways of one answer only.  When one of the two
+  requests fails, the setup fails.
+  Limits: a line that runs only in the peak hours, only at night or
+  only on Saturday and Sunday is still missed by a setup at another
+  time.  The noon can fall on a holiday with the timetable of a
+  Sunday.  A setup makes two routing requests, not one.
+  Set aside for later: stops from the timetable alone, without the
+  routing service.  That answer would not depend on the time.  It
+  finds only rides without a change, and it is the larger change.
+
 ## Sources
 
 Sources 1 to 10 read on 2026-12-23, source 11 on 2026-12-24, sources
