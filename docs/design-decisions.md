@@ -680,6 +680,54 @@ days of use.
   (5000 scenes for each of four sets of lines, with text widths
   wider than the watch's font).
   Not decided: more distance between a time and the centre text.
+  Since 2026-12-31 no time is left out: see "every departure shows
+  its time" below.  The time of the first departure that the user
+  can reach is still placed first.
+
+- **Decided: the user's box has a walking figure above the time.**
+  (Ken, 2026-12-31)
+  The figure says that the box is the user, walking.  First it stood
+  before the time.  The box was then wider, and with the user 12 to
+  18 minutes from the stop it lay on a wide stop name in the centre.
+  Ken's way: the figure above the time, in a higher and narrower box.
+  As built: the box is 54 of the dial's 400 units high, which is 26
+  dp on a screen of 192 dp, and the figure is 24 units high.  The box
+  has 5 units beside the time on each side; before it had 8.  Three
+  sizes were drawn, and this is the middle one.  Ken did not name a
+  size: he approved pictures that use this one.
+  The figure's outline is the icon "directions walk" of Google's
+  Material Icons.
+
+- **Decided: every departure shows its time, as close to its mark as
+  possible, and a time does not pass the user's box.**  (Ken,
+  2026-12-31)
+  Ken's reasons, from a walk to a train: when the user's box and a
+  departure are close, their places on the line say enough, and the
+  place of the time matters little.  The times matter for departures
+  10 or 20 minutes off.  So a time may stand some way from its mark,
+  but it is shown.  A negative time stands before the user's box and
+  a positive one after it.
+  As built: a time with no room at its mark takes the free place
+  where it comes nearest to the mark.  It looks along the line, up
+  to 4 minutes to either side, then toward the centre, then anywhere
+  on its side of the box.  For a departure before the user that side
+  ends with the gap after the top.  Before, a time tried the side
+  away from the user first and took the first free place.
+  In 93 dials (three sets of departures, the user 0 to 30 minutes
+  from the stop) the rule before left out 8 of 496 times with the
+  higher box.  This rule leaves out none.
+  A time with no free place lies on the centre's rows, on a black
+  ground: 3 of 7067 times in 2000 random scenes.
+
+- **Decided: the user's box and the times may cover the centre a
+  little.**  (Ken, 2026-12-31)
+  The centre has the logo, the stop and the destination.  Ken: most
+  of the time it is in view, and it is no problem when something
+  covers it a little while the user is close to a departure.
+  As built: the higher box covers the edge of a wide stop name with
+  the user 18 and 19 minutes from the stop.  With text wider than the
+  watch's font it covers a corner of the widest logo's plate at about
+  54 minutes.
 
 - **Decided: a line's name is white on a dark colour.**  (Ken,
   2026-12-28)

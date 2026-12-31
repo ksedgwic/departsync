@@ -123,11 +123,21 @@ class DialPictureTest {
         TRAINS.copy(userSeconds = 543, departures = TRAINS.departures.drop(2) + listOf(Departure(TRAINS.departures[0].line, 493), Departure(TRAINS.departures[1].line, 595))),
     )
 
-    /** The user 3:30 from the stop, one train 0:30 from it and one 2:30.  The time of the first one has no free place. */
+    /**
+     * The user 3:30 from the stop, one train 0:30 from it and one 2:30.  The user's box leaves neither time a
+     * place at its mark.  Both stand before the user: one under the box, one in the gap after the top.
+     */
     @Test
-    fun timeLeftOut() = draw(
-        "time-left-out",
+    fun timesBeforeTheUserNearTheStop() = draw(
+        "times-before-the-user-near-the-stop",
         TRAINS.copy(userSeconds = 210, departures = TRAINS.departures.drop(2) + listOf(Departure(TRAINS.departures[0].line, 30), Departure(TRAINS.departures[1].line, 150))),
+    )
+
+    /** The user 1:25 from the stop and five trains within six minutes.  The time of the train 0:10 from the stop lies on the centre's rows. */
+    @Test
+    fun timeOnTheCentresRows() = draw(
+        "time-on-the-centres-rows",
+        TRAINS.copy(userSeconds = 85, departures = listOf(10, 150, 230, 330, 340).map { Departure(TRAINS.departures[it / 100 % 2].line, it) }),
     )
 
     @Test

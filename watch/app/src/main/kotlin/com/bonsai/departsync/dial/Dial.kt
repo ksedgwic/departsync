@@ -16,7 +16,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -129,6 +131,17 @@ private fun DrawScope.draw(
             Color(shape.colour),
         )
 
+        is WalkingFigure -> {
+            // The outline's units to pixels.
+            val factor = shape.height / FIGURE_FIELD.height * scale
+            translate(
+                shape.x * scale - FIGURE_FIELD.center.x * factor,
+                shape.y * scale - FIGURE_FIELD.center.y * factor,
+            ) {
+                scale(factor, pivot = Offset.Zero) { drawPath(FIGURE, Color(shape.colour)) }
+            }
+        }
+
         is LogoPlace -> if (logo != null) {
             drawImage(
                 logo,
@@ -153,6 +166,21 @@ private fun DrawScope.draw(
         }
     }
 }
+
+/*
+ * The outline of the walking figure.  It is the icon "directions walk" of
+ * Google's Material Icons, which are under the Apache License, Version 2.0:
+ * https://www.apache.org/licenses/LICENSE-2.0
+ */
+private val FIGURE: Path by lazy {
+    PathParser().parsePathString(
+        "M13.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM9.8 8.9L7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3" +
+            "C14.8 12 16.8 13 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6c-.4-.6-1-1-1.7-1-.3 0-.5.1-.8.1L6 8.3V13h2V9.6l1.8-.7",
+    ).toPath()
+}
+
+/** The part of the outline's field that the figure takes. */
+private val FIGURE_FIELD = Rect(6f, 1.5f, 19f, 23f)
 
 /** Draws [piece] in [colour], with every edge [inset] units inside the piece's own. */
 private fun DrawScope.drawRingPiece(piece: RingPiece, scale: Float, colour: Color, inset: Float) {

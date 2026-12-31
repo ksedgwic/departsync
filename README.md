@@ -95,3 +95,7 @@ of each program gives its build and its tests.
 ## Licence
 
 MIT; see [LICENSE](LICENSE).
+
+The walking figure on the watch app's dial is the icon "directions
+walk" of Google's Material Icons, which are under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).

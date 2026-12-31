@@ -34,13 +34,13 @@ class DialLayoutTest {
                 // after that is placed first.  Two trains leave before that.
                 // Their marks overlap, so they have one time.
                 Spot("+12:04", 123.7f, 298.0f),
-                Spot("${MINUS}2:58", 109.1f, 130.5f),
-                Spot("+14:38", 152.7f, 325.2f),
-                Spot("+23:02", 253.0f, 320.8f),
+                Spot("${MINUS}2:58", 115.5f, 122.1f),
+                Spot("+14:38", 172.5f, 337.1f),
+                Spot("+23:02", 258.1f, 316.6f),
                 Spot("+32:04", 310.0f, 229.0f),
                 Spot("+34:38", 312.1f, 199.0f),
                 Spot("+43:02", 268.2f, 110.2f),
-                Spot("11:11", 100.3f, 166.5f),
+                Spot("11:11", 102.1f, 179.3f),
             ),
             shapes.labels().filter { it.text != "to" && it.text != "City" },
         )
@@ -64,7 +64,7 @@ class DialLayoutTest {
             ),
             shapes.stretches(),
         )
-        assertEquals(listOf(Spot("78.1", 100.3f, 157.9f)), shapes.boxes())
+        assertEquals(listOf(Spot("72.1", 102.1f, 158.6f)), shapes.boxes())
         assertEquals(
             listOf(43.4f, 133.8f, 68.6f, 135.8f, 62.4f, 150.6f),
             shapes.filterIsInstance<Triangle>().single().run { listOf(x1, y1, x2, y2, x3, y3) }.map(::tenths),
@@ -88,7 +88,7 @@ class DialLayoutTest {
                 Spot("+18:43", 99.4f, 257.5f),
                 Spot("+38:04", 289.8f, 278.8f),
                 Spot("+53:00", 273.5f, 116.0f),
-                Spot("0:36", 191.6f, 75.9f),
+                Spot("0:36", 192.4f, 99.7f),
             ),
             shapes.labels().filter { it.text != "to" && it.text != "City" },
         )
@@ -98,7 +98,7 @@ class DialLayoutTest {
             listOf(Stretch(238.8f, 249.4f), Stretch(122.7f, 133.3f), Stretch(33.0f, 43.8f)),
             shapes.stretches(),
         )
-        assertEquals(listOf(Spot("64.4", 191.6f, 67.3f)), shapes.boxes())
+        assertEquals(listOf(Spot("58.4", 192.4f, 79.0f)), shapes.boxes())
     }
 
     @Test
@@ -307,8 +307,9 @@ class DialLayoutTest {
         assertEquals(5, rows.size)
         val time = shapes.time("13:00")
         assertTrue(rows.none { touch(time.bounds(), it.bounds()) })
-        // It moved along the line, not off it.
-        assertTrue("13:00 is at ${time.degrees()}", abs(time.degrees() - 282f) > 0.5f)
+        // It moved along the line, not off it: clockwise, where the free
+        // place is nearer to its mark than the one on the other side.
+        assertTrue("13:00 is at ${time.degrees()}", time.degrees() > 282.5f)
     }
 
     @Test
@@ -345,26 +346,62 @@ class DialLayoutTest {
     }
 
     @Test
-    fun aTimeWithNoFreePlaceIsLeftOut() {
-        // The user at 3:30, one train at 2:30 and one at 0:30.  This near to
-        // the stop a time does not move along the line.  Between the user's
-        // mark and the centre's rows is room for one time, and the time of the
-        // train at 2:30 is placed first.
+    fun aTimeWithoutAPlaceNearItsMarkStandsFurtherAway() {
+        // The user at 3:30, one train at 2:30 and one at 0:30.  The user's
+        // box takes the place at both marks, and this near to the stop a time
+        // does not move along the line.  Between the user's box and the
+        // centre's rows is room for one time, and the time of the train at
+        // 2:30 is placed first.  The other one stands in the gap after the
+        // top, clear of the stop's mark.
         val scene = TRAINS.copy(userSeconds = 210, departures = listOf(Departure(RED, 30), Departure(YELLOW, 150)))
         val shapes = layoutDial(scene, ESTIMATE)
-        assertEquals(listOf("${MINUS}1:00", "3:30"), shapes.times())
-        // The train without a time keeps its mark.
-        assertEquals(listOf(RED.colour, YELLOW.colour), shapes.pieces().map { it.colour })
+        assertEquals(listOf("${MINUS}1:00", "${MINUS}3:00", "3:30"), shapes.times())
+        val usersBox = shapes.usersBox().bounds()
+        val first = shapes.time("${MINUS}1:00")
+        val second = shapes.time("${MINUS}3:00")
+        assertTrue(first.bounds().top > usersBox.bottom)
+        assertTrue("the second time is at ${second.degrees()}", second.degrees() in 0f..18f)
+        assertTrue(second.bounds().left > usersBox.right)
+        // The stop's mark ends 21 units inside the time line.
+        assertTrue(second.bounds().top > 200f - 172f + 21f + 2f)
+    }
+
+    @Test
+    fun aTimeWithNoFreePlaceLiesOnTheCentresRowsOnABlackGround() {
+        // The user at 1:25.  The trains from 2:30 to 5:40 are one group.  Its
+        // time is placed first and takes the room between the user's box and
+        // the centre's rows.  The train at 0:10 leaves before the user is at
+        // the stop, and its side of the user has no other free place.
+        val scene = TRAINS.copy(
+            userSeconds = 85,
+            departures = listOf(Departure(RED, 10), Departure(YELLOW, 150), Departure(RED, 230), Departure(YELLOW, 330), Departure(YELLOW, 340)),
+        )
+        val shapes = layoutDial(scene, ESTIMATE)
+        assertEquals(listOf("+1:05", "${MINUS}1:15", "1:25"), shapes.times())
+        val time = shapes.time("${MINUS}1:15")
+        val row = shapes.filterIsInstance<Label>().single { it.text == "16th Street" }
+        assertTrue(touch(time.bounds(), row.bounds()))
+        assertFalse(touch(time.bounds(), shapes.usersBox().bounds()))
+        // The ground is drawn after the row and before the time.
+        val ground = shapes.filterIsInstance<Box>().single { it.colour == 0xFF000000 }
+        assertEquals(listOf(time.x, time.baseline - 0.36f * 24f, 24f), listOf(ground.x, ground.y, ground.height))
+        assertTrue(ground.width > ESTIMATE.of(time.text, 24f, false))
+        assertTrue(shapes.indexOf(row) < shapes.indexOf(ground) && shapes.indexOf(ground) < shapes.indexOf(time))
+        // The other time has no ground.
+        assertEquals(1, shapes.filterIsInstance<Box>().count { it.colour == 0xFF000000 })
     }
 
     @Test
     fun theTimeOfTheFirstDepartureAfterTheUserIsPlacedFirst() {
-        // The user at 3:30, one train at 2:00 and one at 4:00.  Each of the
-        // two times takes a place that leaves none for the other.  The one
-        // that is written is that of the train the user can reach.
+        // The user at 3:30, one train at 2:00 and one at 4:00.  Between the
+        // user's box and the centre's rows is room for one time.  The one that
+        // stands there is that of the train the user can reach, and the other
+        // one stands further from its mark, in the gap after the top.
         val scene = TRAINS.copy(userSeconds = 210, departures = listOf(Departure(RED, 120), Departure(YELLOW, 240)))
         val shapes = layoutDial(scene, ESTIMATE)
-        assertEquals(listOf("+0:30", "3:30"), shapes.times())
+        assertEquals(listOf("+0:30", "${MINUS}1:30", "3:30"), shapes.times())
+        assertTrue(shapes.time("+0:30").bounds().top > shapes.usersBox().bounds().bottom)
+        assertTrue(shapes.time("${MINUS}1:30").degrees() in 0f..18f)
         assertEquals(2, shapes.pieces().size)
     }
 
@@ -372,6 +409,8 @@ class DialLayoutTest {
     fun aTimeOfAnyDeparturesKeepsClearOfTheOtherTexts() {
         val lines = listOf(RED, YELLOW, ORANGE, BUS, Line(0xFFBA68C8, "72M"))
         val random = Random(20261230)
+        var few = 0
+        var all = 0
         repeat(2000) {
             // Up to 12 departures in a stretch of 1 to 57 minutes.  One scene in five has no user's mark.
             val stretch = random.nextInt(60, DIAL_REACH_SECONDS + 1)
@@ -385,20 +424,47 @@ class DialLayoutTest {
             // 10 units between two times side by side.  A tenth of a unit
             // less is asked for here, for the rounding.
             val texts = shapes.filterIsInstance<Label>().filter { !it.bold }
-            val times = texts.filter { ':' in it.text }.map { it.bounds() }
+            val times = texts.filter { ':' in it.text }
             val rows = texts.filter { ':' !in it.text }.map { it.bounds() }
             // The logo stands in place of the row with the kind of transit.
             assertEquals(if (logoAspect == null) 5 else 4, rows.size)
-            // The user's mark, and with the logo its plate.
-            val boxes = shapes.filterIsInstance<Box>().map { it.bounds() }
+            // The user's box, and with the logo its plate.  The black boxes
+            // are the grounds of the times that lie on the centre's rows.
+            val (grounds, boxes) = shapes.filterIsInstance<Box>().partition { it.colour == 0xFF000000 }
             assertEquals(listOfNotNull(user, logoAspect).size, boxes.size)
+            val usersBox = boxes.singleOrNull { it.height == 54f }?.bounds()
+            val centre = rows + boxes.filter { it.height == 34f }.map { it.bounds() }
             for (time in times) {
-                assertTrue((rows + boxes).none { touch(time, it, 1.9f, 1.9f) })
-                assertTrue(times.none { it !== time && touch(time, it, 9.9f, 1.9f) })
+                val bounds = time.bounds()
+                assertTrue(usersBox == null || !touch(bounds, usersBox, 1.9f, 1.9f))
+                assertTrue(times.none { it !== time && touch(bounds, it.bounds(), 9.9f, 1.9f) })
+                if (centre.any { touch(bounds, it, 1.9f, 1.9f) }) {
+                    assertTrue(grounds.any { it.x == time.x && abs(it.y - (bounds.top + bounds.bottom) / 2) < 0.01f })
+                }
+                // A time does not pass the user.  The angles count on past
+                // the top, into the gap.
+                if (user != null) {
+                    val usersDegrees = 360f - user / 10f
+                    val degrees = time.degrees()
+                    if (time.text.startsWith(MINUS)) {
+                        assertTrue("$degrees, $usersDegrees", (if (degrees < 18f) degrees + 360f else degrees) > usersDegrees - 0.01f)
+                    } else {
+                        assertTrue("$degrees, $usersDegrees", degrees < usersDegrees + 0.01f)
+                    }
+                }
             }
-            // Every departure has its mark, with or without a time.
-            assertEquals(departures.size, shapes.pieces().size)
+            // Every departure has its mark, and every group has its time.
+            val pieces = shapes.pieces().sortedByDescending { it.startDegrees }
+            assertEquals(departures.size, pieces.size)
+            val groups = 1 + pieces.zipWithNext().count { (nearer, further) ->
+                (nearer.startDegrees - (further.startDegrees + further.sweepDegrees)) / UNIT > 2.01f
+            }
+            assertEquals(groups, times.size)
+            few += grounds.size
+            all += times.size
         }
+        // Of the 7067 times, 3 lie on the centre's rows.
+        assertTrue("$few of $all", few * 1000 < all)
     }
 
     @Test
@@ -460,16 +526,40 @@ class DialLayoutTest {
     }
 
     @Test
+    fun theUsersBoxHasTheWalkingFigureAboveTheTime() {
+        val shapes = layoutDial(TRAINS, ESTIMATE)
+        val box = shapes.usersBox()
+        val figure = shapes.filterIsInstance<WalkingFigure>().single()
+        val time = shapes.time("11:11")
+
+        // The box is 54 units high and 10 units wider than the time.
+        assertEquals(54f, box.height)
+        assertEquals(ESTIMATE.of("11:11", 24f, true) + 10f, box.width, 0.01f)
+        // The figure is 24 units high.  It stands in the middle, 5 units under the box's upper edge.
+        assertEquals(listOf(box.x, 24f), listOf(figure.x, figure.height))
+        assertEquals(box.y - 27f + 5f + 12f, figure.y, 0.01f)
+        // The middle of the time is 15 units above the lower edge.
+        assertEquals(box.x, time.x)
+        assertEquals(box.y + 27f - 15f, time.baseline - 0.36f * 24f, 0.01f)
+
+        // Without the user's box there is no figure.
+        assertTrue(layoutDial(TRAINS.copy(userSeconds = null), ESTIMATE).none { it is WalkingFigure })
+    }
+
+    @Test
     fun aRoughTimeOutlinesTheUsersBox() {
-        fun List<Shape>.usersBox() = filterIsInstance<Box>().single { it.height == 30f }
+        fun List<Shape>.figure() = filterIsInstance<WalkingFigure>().single()
 
         val live = layoutDial(TRAINS, ESTIMATE)
         assertEquals(0f, live.usersBox().outline)
         assertEquals(0xFF000000, live.time("11:11").colour)
+        assertEquals(0xFF000000, live.figure().colour)
 
         val rough = layoutDial(TRAINS.copy(userRough = true), ESTIMATE)
         assertEquals(3f, rough.usersBox().outline)
         assertEquals(0xFFFFFFFF, rough.time("11:11").colour)
+        assertEquals(0xFFFFFFFF, rough.figure().colour)
+        assertEquals(live.figure().copy(colour = 0xFFFFFFFF), rough.figure())
         // The box and the times are where they were.
         assertEquals(live.boxes(), rough.boxes())
         assertEquals(live.labels(), rough.labels())
@@ -663,8 +753,7 @@ class DialLayoutTest {
             val groups = 1 + pieces.zipWithNext().count { (nearer, further) ->
                 (nearer.startDegrees - (further.startDegrees + further.sweepDegrees)) / UNIT > 2.01f
             }
-            // A group whose time found no free place has none.
-            assertTrue(shapes.times().size <= groups)
+            assertEquals(groups, shapes.times().size)
             // The time of a group is that of its first train: the first time
             // is that of the first train of all.
             assertEquals(minutesAndSeconds(departures.minOf { it.seconds }), shapes.times().first())
@@ -725,17 +814,22 @@ class DialLayoutTest {
     }
 
     @Test
-    fun theUsersMarkStaysOffTheLogosPlate() {
-        // The widest plate.  A notice makes the centre higher, which brings
-        // the plate nearer to the user's mark.  The two come closest when
-        // the user is about 53 minutes from the stop.
+    fun theUsersBoxCoversNoMoreThanACornerOfTheLogosPlate() {
+        // The widest plate, which is 72 units wide and 34 high.  A notice
+        // makes the centre higher, which brings the plate nearer to the
+        // user's box.  The box covers a corner of the plate while the user
+        // is 53 to 55 minutes from the stop, and with the notice also at
+        // about 5:30.  The largest corner is 9.2 units wide and 8.5 high,
+        // which is less than a thirtieth of the plate.
         for (notice in listOf(null, "offline")) {
             for (seconds in 0..DIAL_REACH_SECONDS step 5) {
                 val scene = TRAINS.copy(userSeconds = seconds, departures = emptyList(), notice = notice)
-                val (plates, others) = layoutDial(scene, ESTIMATE, logoAspect = 8f).filterIsInstance<Box>().partition { it.height == 34f }
-                val plate = plates.single().bounds()
-                val usersBox = others.single().bounds()
-                assertTrue("$seconds s, $notice", !touch(plate, usersBox, across = 0f, down = 0f))
+                val shapes = layoutDial(scene, ESTIMATE, logoAspect = 8f)
+                val plate = shapes.filterIsInstance<Box>().single { it.height == 34f }.bounds()
+                val usersBox = shapes.usersBox().bounds()
+                val across = minOf(plate.right, usersBox.right) - maxOf(plate.left, usersBox.left)
+                val down = minOf(plate.bottom, usersBox.bottom) - maxOf(plate.top, usersBox.top)
+                assertTrue("$seconds s, $notice: $across by $down", across <= 0f || down <= 0f || across * down < 72f * 34f / 30)
             }
         }
     }
@@ -834,6 +928,9 @@ private fun touch(a: Bounds, piece: RingPiece): Boolean {
 }
 
 private fun List<Shape>.pieces() = filterIsInstance<RingPiece>()
+
+/** The user's box is the one that is 54 units high. */
+private fun List<Shape>.usersBox() = filterIsInstance<Box>().single { it.height == 54f }
 
 /** The piece's length along the time line, in units. */
 private fun RingPiece.length() = Math.toRadians(sweepDegrees.toDouble()).toFloat() * radius

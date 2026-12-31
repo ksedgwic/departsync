@@ -100,18 +100,29 @@ The user and the departures move clockwise toward the stop.
   less than three where a long name makes the marks longer.  A line's
   name is written only where its share has the room for it.  In a
   smaller share the colour alone tells the line.
-- The user is a white box with the user's time to the stop, and a
-  pointer to the line.  The box is an outline while the time is rough.
+- The user is a white box with a walking figure and, under it, the
+  user's time to the stop, and a pointer to the line.  The box is an
+  outline while the time is rough.
 - A departure's time is counted from the moment the user reaches the
   stop.  `+4:10` leaves 4 minutes 10 seconds after that moment, so the
   user waits that long at the stop.  `−1:30` leaves 1 minute 30
   seconds before it.  While the dial has no user's box, the time is
   the one to the departure, without a sign.
 - A time is written just inside its mark.  Where that place is taken,
-  it moves along the line, or toward the centre.  A time that finds no
-  free place is left out, and its mark stays.  The time of the first
-  departure after the user reaches the stop is placed first, so that
-  it is not the one that is left out.
+  the time takes the free place nearest to its mark: along the line,
+  up to 4 minutes to either side; without one, toward the centre;
+  without one, anywhere on its side of the user.  The time of the
+  first departure after the user reaches the stop is placed first, so
+  it has the first choice of the places.
+- A time does not pass the user's box.  The time of a departure that
+  leaves before the user reaches the stop stands between the box and
+  the end of the gap after the top.  The time of a later one stands on
+  the other side of the box.
+- A time with no free place lies on the centre's rows, on a black
+  ground that hides the rows under it.  The user's box is placed
+  without regard to the centre: for a few minutes of the walk it
+  covers the edge of a wide stop name or a corner of a wide logo's
+  plate.
 - The centre names the stop and the destination.  Above the stop's
   name it has the logo of the stop's agency.  While the app has no
   logo of the agency, it writes the kind of transit under the stop's
@@ -332,7 +343,7 @@ app holds none, so the logo of another agency needs no new app.
   of 384 pixels both are about 25 pixels.
 - A wide logo is drawn less high: before a stop's name it is at most
   48 dp wide, and in the dial at most 64 units.  With a wider one the
-  user's box could lie on the logo.
+  user's box would cover more than a corner of the logo's plate.
 - The app takes a file of at most 65536 bytes with a picture of at
   most 512 pixels on a side.  The server's files are PNG files; the
   app draws any file that Android reads as a picture.  A file that

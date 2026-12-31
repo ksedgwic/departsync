@@ -33,6 +33,10 @@ private const val CENTRE = DIAL_SIZE / 2
 private const val LINE_RADIUS = 172f
 private const val LINE_PAST_STOP_DEGREES = 6f
 
+/** The stop's mark reaches this far inside and outside the time line, and is this wide. */
+private const val STOP_MARK_REACH = 18f
+private const val STOP_MARK_WIDTH = 6f
+
 /** One second of the time line, in units along it. */
 private const val UNITS_PER_SECOND = (2 * Math.PI * LINE_RADIUS / 3600).toFloat()
 
@@ -49,8 +53,18 @@ private const val MARK_GAP = 2f
 /** A line's name keeps this far from the edges of its mark.  An old mark's outline takes 3 units of it. */
 private const val NAME_MARGIN = 4f
 private const val USER_BOX_OUTER_RADIUS = 150f
-private const val USER_BOX_HEIGHT = 30f
+private const val USER_BOX_HEIGHT = 54f
 private const val USER_SIZE = 24f
+
+/** The user's box is this much wider than the user's time. */
+private const val USER_BOX_ROOM = 10f
+
+/** The middle of the user's time is this far above the lower edge of the user's box. */
+private const val USER_TIME_ABOVE_EDGE = 15f
+
+/** The walking figure in the user's box is this high, and its top is this far below the box's upper edge. */
+private const val FIGURE_HEIGHT = 24f
+private const val FIGURE_BELOW_EDGE = 5f
 private const val TIME_SIZE = 24f
 private const val LINE_NAME_SIZE = 18f
 private const val DESTINATION_SIZE = 28f
@@ -64,13 +78,29 @@ private const val LOGO_MARGIN = 4f
 
 /**
  * A logo is at most this wide.  One that is wider at the plate's height is
- * drawn less high.  With a wider plate the user's mark would lie on the
- * plate when the user is about 53 minutes from the stop.
+ * drawn less high.  With this width the user's box covers no more than a
+ * corner of the plate, when the user is about 54 minutes from the stop.
  */
 private const val MAX_LOGO_WIDTH = 64f
 
 /** Two times on one row are at least this far apart, so that they do not read as one. */
 private const val TIME_GAP = 10f
+
+/** A time that moves along the line stays within this many degrees of its mark, which is 4 minutes. */
+private const val TIME_ALONG_DEGREES = 24
+
+/**
+ * A time that moves keeps this many degrees from the top, where the stop's
+ * mark and the gap are.  Only the time of a departure before the user goes
+ * there, when it has no other place: its side of the user ends in the gap.
+ */
+private const val TOP_DEGREES = 20f
+
+/** A time does not come closer than this to the dial's centre, where the centre's rows are. */
+private const val TIME_INNER_RADIUS = 40f
+
+/** The black ground of a time that lies on the centre's rows is this much wider than the time. */
+private const val TIME_GROUND_ROOM = 6f
 private const val TO = "to"
 private const val TO_GAP = 8f
 
@@ -165,6 +195,9 @@ data class Label(
  */
 data class LogoPlace(val x: Float, val y: Float, val width: Float, val height: Float) : Shape
 
+/** The walking figure, [height] units high, centred on ([x], [y]). */
+data class WalkingFigure(val x: Float, val y: Float, val height: Float, val colour: Long) : Shape
+
 /** The width in units of [text] written at [size] units. */
 fun interface TextWidth {
     fun of(text: String, size: Float, bold: Boolean): Float
@@ -195,18 +228,18 @@ fun layoutDial(scene: DialScene, textWidth: TextWidth, logoAspect: Float? = null
 
     // The stop, at the top.
     shapes += Segment(
-        CENTRE, CENTRE - LINE_RADIUS - 18, CENTRE, CENTRE - LINE_RADIUS + 18, 6f, WHITE, roundEnds = true,
+        CENTRE, CENTRE - LINE_RADIUS - STOP_MARK_REACH, CENTRE, CENTRE - LINE_RADIUS + STOP_MARK_REACH,
+        STOP_MARK_WIDTH, WHITE, roundEnds = true,
     )
 
-    // What a time keeps clear of: the user's mark and the centre's rows, and
-    // the times that are already placed.
-    val taken = mutableListOf<Bounds>()
+    // What a time keeps clear of: the user's mark, the centre's rows and the
+    // times that are already placed.
+    val centre = mutableListOf<Bounds>()
     val times = mutableListOf<Bounds>()
 
     val user = scene.userSeconds?.takeIf { it in 0..DIAL_REACH_SECONDS }?.let { userMark(it, scene.userRough, textWidth) }
-    if (user != null) taken += user.bounds
 
-    centreRows(scene, textWidth, logoAspect, shapes, taken)
+    centreRows(scene, textWidth, logoAspect, shapes, centre)
 
     // A departure is a piece of the ring on the time line, in its line's
     // colour.  It looks the same whether it leaves before or after the user
@@ -261,12 +294,12 @@ fun layoutDial(scene: DialScene, textWidth: TextWidth, logoAspect: Float? = null
     // sign.  Without the user's mark there is no such moment, and the time is
     // the one to the departure, without a sign.
     //
-    // The times are placed after all marks are known.  A time that has to
-    // move tries the direction away from the user first.  A time that finds
-    // no free place is left out, and its mark stays.
+    // The times are placed after all marks are known.  A time that has no
+    // room at its mark takes the free place nearest to the mark, on its own
+    // side of the user.
     //
-    // The first group after the user is placed first, so that its time is
-    // not the one that is left out: it is the first departure the user can
+    // The first group after the user is placed first, so that its time has
+    // the first choice of the places: it is the first departure the user can
     // reach.  Then come the groups before the user, from the user toward the
     // stop, then the other ones after the user, outward.
     val userSeconds = user?.seconds
@@ -276,9 +309,9 @@ fun layoutDial(scene: DialScene, textWidth: TextWidth, logoAspect: Float? = null
         val text = userSeconds?.let { signedMinutesAndSeconds(group.seconds - it) } ?: minutesAndSeconds(group.seconds)
         val width = textWidth.of(text, TIME_SIZE, false)
         val otherMarks = groups.filter { it !== group }.flatMap { it.pieces }
-        val awayFromUser = if (group in before) 1 else -1
-        val spot = timeSpot(group, width, taken, otherMarks, times, awayFromUser) ?: continue
+        val spot = timeSpot(group, width, user, centre, otherMarks, times) ?: continue
         times += boundsOf(spot.x, spot.y, width, TIME_SIZE)
+        if (spot.onCentre) shapes += Box(spot.x, spot.y, width + TIME_GROUND_ROOM, TIME_SIZE, 4f, BLACK)
         shapes += label(spot.x, spot.y, text, TIME_SIZE, if (scene.old) WORD_GREY else WHITE)
     }
 
@@ -297,6 +330,9 @@ fun signedMinutesAndSeconds(seconds: Int): String =
     (if (seconds < 0) "\u2212" else "+") + minutesAndSeconds(abs(seconds))
 
 private class Point(val x: Float, val y: Float)
+
+/** The middle of a time, and whether the time lies on the centre's rows there. */
+private class TimeSpot(val x: Float, val y: Float, val onCentre: Boolean)
 
 private class Bounds(val left: Float, val top: Float, val right: Float, val bottom: Float)
 
@@ -363,6 +399,11 @@ private fun touch(bounds: Bounds, piece: RingPiece): Boolean {
     val top = bounds.top - 2
     val right = bounds.right + 2
     val bottom = bounds.bottom + 2
+
+    // A box whose corners all lie inside the ring's inner edge does not reach the ring.
+    val inner = piece.radius - piece.height / 2
+    val farthest = hypot(max(abs(left - CENTRE), abs(right - CENTRE)), max(abs(top - CENTRE), abs(bottom - CENTRE)))
+    if (farthest < inner) return false
 
     fun inPiece(x: Float, y: Float): Boolean {
         val fromCentre = hypot(x - CENTRE, y - CENTRE)
@@ -453,12 +494,18 @@ private fun centreRows(
     scene.notice?.let { row(it, SMALL_WORD_SIZE, WORD_GREY) }
 }
 
-/** The user: a white box just inside the time line with the time in it, and a pointer to the line. */
+/**
+ * The user: a white box just inside the time line, with a walking figure and
+ * under it the user's time to the stop, and a pointer to the line.  While the
+ * time is [rough], the box is an outline.
+ */
 private fun userMark(seconds: Int, rough: Boolean, textWidth: TextWidth): UserMark {
     val angle = angleOf(seconds)
     val text = minutesAndSeconds(seconds)
-    val width = textWidth.of(text, USER_SIZE, true) + 16
+    val width = textWidth.of(text, USER_SIZE, true) + USER_BOX_ROOM
     val centre = pointAt(USER_BOX_OUTER_RADIUS - reach(angle, width, USER_BOX_HEIGHT), angle)
+    val top = centre.y - USER_BOX_HEIGHT / 2
+    val ink = if (rough) WHITE else BLACK
 
     val tip = pointAt(LINE_RADIUS - 2, angle)
     val base = pointAt(USER_BOX_OUTER_RADIUS - 4, angle)
@@ -472,7 +519,8 @@ private fun userMark(seconds: Int, rough: Boolean, textWidth: TextWidth): UserMa
         listOf(
             Triangle(tip.x, tip.y, base.x + alongX, base.y + alongY, base.x - alongX, base.y - alongY, WHITE),
             Box(centre.x, centre.y, width, USER_BOX_HEIGHT, 8f, WHITE, outline = if (rough) 3f else 0f),
-            label(centre.x, centre.y, text, USER_SIZE, if (rough) WHITE else BLACK, bold = true),
+            WalkingFigure(centre.x, top + FIGURE_BELOW_EDGE + FIGURE_HEIGHT / 2, FIGURE_HEIGHT, ink),
+            label(centre.x, top + USER_BOX_HEIGHT - USER_TIME_ABOVE_EDGE, text, USER_SIZE, ink, bold = true),
         ),
     )
 }
@@ -573,48 +621,103 @@ private fun atLeastApart(wanted: List<Float>, apart: Float): List<Float> {
 }
 
 /**
- * Where a group's time is written, or null when no place is free.  First just
- * inside the mark of its first departure.  If it touches one of [others], one
- * of the [otherMarks] or one of the [times] already written there: along the
- * line in the direction [awayFromUser] (1 is clockwise), up to 4 minutes; then
- * the other way; last, toward the centre.
+ * Where a group's time is written, or null when it has no place.
+ *
+ * First just inside the mark of its first departure.  A place is free when
+ * the time there keeps clear of the [user]'s box, of the [centre]'s rows, of
+ * the [otherMarks] and of the [times] already written.  When the place at the
+ * mark is not free, the time takes the free place where it comes nearest to
+ * the middle of its mark: along the line, up to 4 minutes to either side;
+ * without one, toward the centre; without one, anywhere on its side of the
+ * user, clear of the stop's mark.
+ *
+ * A time does not pass the user.  The time of a departure before the user
+ * stands between the user and the end of the gap after the top, and the time
+ * of a later one stands on the other side of the user.
+ *
+ * When no place is free, the time takes the nearest place that is free but
+ * for the centre's rows, and lies on them.  Without such a place it is not
+ * written.
  */
 private fun timeSpot(
     group: PlacedGroup,
     width: Float,
-    others: List<Bounds>,
+    user: UserMark?,
+    centre: List<Bounds>,
     otherMarks: List<RingPiece>,
     times: List<Bounds>,
-    awayFromUser: Int,
-): Point? {
+): TimeSpot? {
     fun radiusAt(degrees: Float) =
         LINE_RADIUS - group.height / 2 - 5 - reach(degrees, width, TIME_SIZE)
 
+    fun clearOfAllButTheCentre(p: Point): Boolean {
+        val bounds = boundsOf(p.x, p.y, width, TIME_SIZE)
+        return (user == null || !touch(bounds, user.bounds)) && times.none { touch(bounds, it, TIME_GAP) } &&
+            otherMarks.none { touch(bounds, it) }
+    }
+
     fun clear(p: Point): Boolean {
         val bounds = boundsOf(p.x, p.y, width, TIME_SIZE)
-        return others.none { touch(bounds, it) } && otherMarks.none { touch(bounds, it) } &&
-            times.none { touch(bounds, it, TIME_GAP) }
+        return centre.none { touch(bounds, it) } && clearOfAllButTheCentre(p)
     }
 
-    var spot = pointAt(radiusAt(group.angle), group.angle)
-    if (clear(spot)) return spot
+    val atMark = pointAt(radiusAt(group.angle), group.angle)
+    if (clear(atMark)) return TimeSpot(atMark.x, atMark.y, onCentre = false)
 
-    for (direction in intArrayOf(awayFromUser, -awayFromUser)) {
-        for (step in 1..24) {
-            val degrees = group.angle + direction * step
-            // Not into the stop's mark and the gap at the top.
-            if (degrees < 20 || degrees > 340) break
-            spot = pointAt(radiusAt(degrees), degrees)
-            if (clear(spot)) return spot
+    // The angles count on past the top, so that the top is 360 and the gap
+    // lies above it.  The time's side of the user is the stretch from
+    // [first] to [last].
+    val own = if (group.angle == 0f) 360f else group.angle
+    val userAt = user?.let { if (it.seconds == 0) 360f else angleOf(it.seconds) }
+    val beforeUser = user != null && group.seconds < user.seconds
+    val first = if (beforeUser) userAt!! else TOP_DEGREES
+    val last = if (beforeUser) 360f + angleOf(DIAL_REACH_SECONDS) - 2 else userAt ?: (360f - TOP_DEGREES)
+
+    // The distance from the middle of the mark to the nearest point of the time written at [p].
+    val mark = pointAt(LINE_RADIUS, group.angle)
+    fun fromMark(p: Point) =
+        hypot(max(abs(p.x - mark.x) - width / 2, 0f), max(abs(p.y - mark.y) - TIME_SIZE / 2, 0f))
+
+    // Of two places that are equally near, the one that is first in the list comes first.
+    fun List<Point>.nearestFirst() = map { it to fromMark(it) }.sortedBy { it.second }.map { it.first }
+
+    // The places away from the user are first in each list.
+    val awayFromUser = if (beforeUser) 1 else -1
+    val along = buildList {
+        for (direction in intArrayOf(awayFromUser, -awayFromUser)) {
+            for (step in 1..TIME_ALONG_DEGREES) {
+                val degrees = own + direction * step
+                // Not into the stop's mark and the gap at the top, and not past the user.
+                if (degrees < TOP_DEGREES || degrees > 360 - TOP_DEGREES || degrees < first || degrees > last) break
+                add(pointAt(radiusAt(degrees), degrees))
+            }
         }
     }
-
-    // Closer than 40 units to the centre are the centre's rows.
-    var radius = radiusAt(group.angle)
-    while (radius > 40) {
-        radius -= 2
-        spot = pointAt(radius, group.angle)
-        if (clear(spot)) return spot
+    val inward = buildList {
+        var radius = radiusAt(group.angle)
+        while (radius > TIME_INNER_RADIUS) {
+            radius -= 2
+            add(pointAt(radius, group.angle))
+        }
     }
-    return null
+    (along.nearestFirst().firstOrNull(::clear) ?: inward.firstOrNull(::clear))
+        ?.let { return TimeSpot(it.x, it.y, onCentre = false) }
+
+    val stop = boundsOf(CENTRE, CENTRE - LINE_RADIUS, STOP_MARK_WIDTH, 2 * STOP_MARK_REACH + STOP_MARK_WIDTH)
+    val anywhere = buildList {
+        for (direction in intArrayOf(awayFromUser, -awayFromUser)) {
+            var degrees = if (direction == awayFromUser) own else own + direction
+            while (if (direction > 0) degrees <= last else degrees >= first) {
+                var radius = radiusAt(degrees)
+                while (degrees in first..last && radius > TIME_INNER_RADIUS) {
+                    val place = pointAt(radius, degrees)
+                    if (!touch(boundsOf(place.x, place.y, width, TIME_SIZE), stop)) add(place)
+                    radius -= 2
+                }
+                degrees += direction
+            }
+        }
+    }.nearestFirst()
+    anywhere.firstOrNull(::clear)?.let { return TimeSpot(it.x, it.y, onCentre = false) }
+    return anywhere.firstOrNull(::clearOfAllButTheCentre)?.let { TimeSpot(it.x, it.y, onCentre = true) }
 }
