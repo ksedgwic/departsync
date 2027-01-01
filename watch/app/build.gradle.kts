@@ -15,6 +15,16 @@ val accessToken = providers.gradleProperty("departsync.accessToken").getOrElse("
 // file the app has the sample targets of Target.kt.
 val localTargets = providers.fileContents(rootProject.layout.projectDirectory.file("local-targets.json")).asText.getOrElse("")
 
+// The keystore whose key signs a release build.  The keystore and its
+// passwords are not part of this repository.  Without this property a
+// release build is not signed.
+val signingStoreFile = providers.gradleProperty("departsync.signing.storeFile").orNull
+
+/** The signing property [name], which a build with a keystore needs. */
+fun signingProperty(name: String) =
+    providers.gradleProperty("departsync.signing.$name").orNull
+        ?: throw GradleException("departsync.signing.storeFile is set, but departsync.signing.$name is not")
+
 /** [text] as a string literal of Java source. */
 fun javaLiteral(text: String) =
     "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "").replace("\n", "\\n") + "\""
@@ -35,6 +45,26 @@ android {
         buildConfigField("String", "SERVER", "\"$server\"")
         buildConfigField("String", "ACCESS_TOKEN", javaLiteral(accessToken))
         buildConfigField("String", "LOCAL_TARGETS", javaLiteral(localTargets))
+    }
+
+    signingConfigs {
+        if (signingStoreFile != null) {
+            create("release") {
+                storeFile = file(signingStoreFile)
+                storePassword = signingProperty("storePassword")
+                keyAlias = signingProperty("keyAlias")
+                keyPassword = signingProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // A release build goes to other people's watches.  It holds
+            // neither the developer's own targets nor the sample targets.
+            buildConfigField("String", "LOCAL_TARGETS", javaLiteral("[]"))
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
 
     buildFeatures {

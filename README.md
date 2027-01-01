@@ -88,9 +88,10 @@ through the phone's connection or through its own.
 ## State
 
 Version 0.1.0.  The app is installed on a watch as a debug build over
-adb.  The server's address and its access token are fixed when the
-app is built, so a build is for the builder's own watch.  The README
-of each program gives its build and its tests.
+adb.  A release build can be signed for Google Play.  The server's
+address and its access token are fixed when the app is built, and
+everyone who has the built app can read both.  The README of each
+program gives its build and its tests.
 
 ## Licence
 

@@ -433,6 +433,10 @@ A targets file that holds an empty list, `[]`, builds the app with no
 targets.  Its targets are then those that the user sets up on the
 watch, and each of them can be renamed and removed there.
 
+A release build has no targets, whatever the targets file holds.  It
+goes to other people's watches, and a developer's stops do not belong
+there.
+
 The app does not start with a targets file that it cannot read.
 `./gradlew :app:testDebugUnitTest` reports such a file.
 
@@ -510,8 +514,9 @@ Without the property the app sends none.
 - Set the property in the `gradle.properties` file of the Gradle user
   home.  On the command line the shell would keep the token in its
   history.
-- The built app holds the token as text.  An app that is built with a
-  token is for the builder's own watch, not for giving to others.
+- The built app holds the token as text, and everyone who has the
+  app file can read it.  Give an app that is built with a token only
+  to people who may use the server.
 - The app follows no redirect.  The token, a walk request's
   position, and a setup request's words and position go to the
   server's address and to no other.
@@ -540,6 +545,44 @@ Run these in `watch/`:
 - `./gradlew :app:lintDebug` runs Android lint.
 - `./gradlew :app:installDebug` installs the app on a watch that is
   connected over adb.
+
+### A release build
+
+`./gradlew :app:bundleRelease` builds
+`app/build/outputs/bundle/release/app-release.aab`, the app bundle
+that Google Play takes.  `./gradlew :app:assembleRelease` builds the
+app as an APK in `app/build/outputs/apk/release/`.
+
+A release build differs from a debug build in three points: it cannot
+be debugged, it leaves out the log lines that only a debug build
+writes, among them those about positions and routes, and it has no
+targets of the build.
+
+The build signs a release with the key of a keystore that four Gradle
+properties name:
+
+- `departsync.signing.storeFile`: the keystore file, as a full path.
+- `departsync.signing.storePassword`: the keystore's password.
+- `departsync.signing.keyAlias`: the key's name in the keystore.
+- `departsync.signing.keyPassword`: the key's password.
+
+Set them in the `gradle.properties` file of the Gradle user home, and
+keep the keystore outside this repository.  Without
+`departsync.signing.storeFile` the release is built unsigned.  With it
+the build stops when one of the other three is missing.
+
+A release build takes the server's address and the access token as a
+debug build does.  Without `departsync.server` the app asks the watch
+itself, which is of no use on another person's watch.
+
+A watch does not install a build over one that another key signed.
+The installed app has to be removed first, and the targets that were
+set up on the watch go with it.
+
+Google Play takes each version code once.  Raise `versionCode` in
+`app/build.gradle.kts` for each bundle that is uploaded.
+
+### Pictures from the tests
 
 `DialPictureTest` draws the dial with the app's code and writes the
 pictures to `app/build/outputs/roborazzi/`.  `ChooserTest` writes the
