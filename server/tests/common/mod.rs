@@ -19,6 +19,10 @@
 //! AC Transit and SamTrans list them, each with the lines that leave from
 //! it.  The trips are made up: each goes to one or two stops.
 //!
+//! `bart_at_lake_merritt` and `caltrain` hold a few stations with the
+//! lines that call at them and the directions that 511.org's files name
+//! for their trips.  The trip ids are made up.
+//!
 //! `sign` is a picture as the Routes API has it for a line, drawn here.
 
 // Each test file uses a part of this module.
@@ -68,10 +72,11 @@ pub const BART_TRIPS: [&str; 6] = [
 ///
 /// At 19th Street the trains toward Richmond leave from platform 900201,
 /// the trains toward Rockridge from 900203, and all trains toward 12th
-/// Street from 900202.  Row 900200 has no position, as GTFS allows for a
-/// part inside a station.  The calendar runs from 2026-08-10 to 2027-01-10;
-/// `feed_info.txt` names an earlier end, as BART's own file did in December
-/// 2026.
+/// Street from 900202.  `directions.txt` calls the first two kinds
+/// northbound and the third southbound.  Row 900200 has no position, as
+/// GTFS allows for a part inside a station.  The calendar runs from
+/// 2026-08-10 to 2027-01-10; `feed_info.txt` names an earlier end, as
+/// BART's own file did in December 2026.
 pub fn bart() -> Files {
     Files(vec![
         (
@@ -114,13 +119,24 @@ pub fn bart() -> Files {
         ),
         (
             "trips.txt",
-            "route_id,service_id,trip_id\n\
-             Orange-N,weekday,orange-n\n\
-             Orange-S,weekday,orange-s\n\
-             Red-N,weekday,red-n\n\
-             Red-S,weekday,red-s\n\
-             Yellow-N,weekday,yellow-n\n\
-             Yellow-S,weekday,yellow-s\n"
+            "route_id,service_id,trip_id,direction_id\n\
+             Orange-N,weekday,orange-n,0\n\
+             Orange-S,weekday,orange-s,1\n\
+             Red-N,weekday,red-n,0\n\
+             Red-S,weekday,red-s,1\n\
+             Yellow-N,weekday,yellow-n,0\n\
+             Yellow-S,weekday,yellow-s,1\n"
+                .to_string(),
+        ),
+        (
+            "directions.txt",
+            "route_id,direction_id,direction\n\
+             Orange-N,0,North\n\
+             Orange-S,1,South\n\
+             Red-N,0,North\n\
+             Red-S,1,South\n\
+             Yellow-N,0,North\n\
+             Yellow-S,1,South\n"
                 .to_string(),
         ),
         (
@@ -571,6 +587,146 @@ pub fn serramonte() -> Files {
              122-south,9:00:00,9:00:00,332209,1\n\
              122-south,9:06:00,9:06:00,332535,2\n\
              122-south,9:18:00,9:18:00,334620,3\n",
+        )
+}
+
+/// A part of BART's timetable of December 2026 around Lake Merritt, where
+/// two branches meet.
+///
+/// The Orange line runs between 12th Street and Fruitvale, and the Blue
+/// line between West Oakland and Fruitvale.  `directions.txt` calls the
+/// trains toward Fruitvale on the Orange line southbound and those on the
+/// Blue line northbound.  So Lake Merritt's platform 902101, toward
+/// Fruitvale, has a southbound and a northbound line, and so has platform
+/// 902102, toward 12th Street and West Oakland.
+pub fn bart_at_lake_merritt() -> Files {
+    bart()
+        .with(
+            "stops.txt",
+            "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n\
+             900101,12th Street / Oakland City Center,37.803463,-122.271596,0,\n\
+             900102,12th Street / Oakland City Center,37.803471,-122.271589,0,\n\
+             901101,West Oakland,37.804923,-122.295144,0,901109\n\
+             901102,West Oakland,37.804862,-122.295185,0,901109\n\
+             901109,West Oakland,37.804888,-122.295151,1,\n\
+             902101,Lake Merritt,37.797296,-122.265287,0,902109\n\
+             902102,Lake Merritt,37.797357,-122.265232,0,902109\n\
+             902109,Lake Merritt,37.797322,-122.265247,1,\n\
+             902201,Fruitvale,37.774818,-122.224121,0,902209\n\
+             902202,Fruitvale,37.774873,-122.224067,0,902209\n\
+             902209,Fruitvale,37.774841,-122.224081,1,\n",
+        )
+        .with(
+            "routes.txt",
+            "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n\
+             Blue-N,BA,Blue-N,Daly City to Dublin/Pleasanton,1,0099CC\n\
+             Blue-S,BA,Blue-S,Dublin/Pleasanton to Daly City,1,0099CC\n\
+             Orange-N,BA,Orange-N,Berryessa/North San Jose to Richmond,1,FF9933\n\
+             Orange-S,BA,Orange-S,Richmond to Berryessa/North San Jose,1,FF9933\n",
+        )
+        .with(
+            "trips.txt",
+            "route_id,service_id,trip_id,direction_id\n\
+             Blue-N,weekday,blue-n,0\n\
+             Blue-S,weekday,blue-s,1\n\
+             Orange-N,weekday,orange-n,0\n\
+             Orange-S,weekday,orange-s,1\n",
+        )
+        .with(
+            "directions.txt",
+            "route_id,direction_id,direction\n\
+             Blue-N,0,North\n\
+             Blue-S,1,South\n\
+             Orange-N,0,North\n\
+             Orange-S,1,South\n",
+        )
+        .with(
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+             blue-n,08:00:00,08:00:00,901102,1\n\
+             blue-n,08:06:00,08:06:00,902101,2\n\
+             blue-n,08:10:00,08:10:00,902201,3\n\
+             blue-s,08:00:00,08:00:00,902202,1\n\
+             blue-s,08:04:00,08:04:00,902102,2\n\
+             blue-s,08:10:00,08:10:00,901101,3\n\
+             orange-n,08:05:00,08:05:00,902202,1\n\
+             orange-n,08:09:00,08:09:00,902102,2\n\
+             orange-n,08:12:00,08:12:00,900101,3\n\
+             orange-s,08:05:00,08:05:00,900102,1\n\
+             orange-s,08:08:00,08:08:00,902101,2\n\
+             orange-s,08:12:00,08:12:00,902201,3\n",
+        )
+}
+
+/// A part of Caltrain's timetable of December 2026: its first four
+/// stations from San Francisco.
+///
+/// A station has a platform for each direction, and a line's id is the
+/// same in both.  The Local trains call at every station.  The Express
+/// trains pass Bayshore.  The trains toward San Francisco end at platform
+/// 70011, where nobody gets on.
+pub fn caltrain() -> Files {
+    bart()
+        .with(
+            "agency.txt",
+            "agency_id,agency_name,agency_url,agency_timezone\n\
+             CT,Caltrain,http://www.caltrain.com,America/Los_Angeles\n",
+        )
+        .with(
+            "stops.txt",
+            "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n\
+             san_francisco,San Francisco Caltrain Station,37.776404,-122.394911,1,\n\
+             70011,San Francisco Caltrain Station Northbound,37.77639,-122.394992,0,san_francisco\n\
+             70012,San Francisco Caltrain Station Southbound,37.776348,-122.394935,0,san_francisco\n\
+             22nd_street,22nd Street,37.756972,-122.392492,1,\n\
+             70021,22nd Street Caltrain Station Northbound,37.757599,-122.39188,0,22nd_street\n\
+             70022,22nd Street Caltrain Station Southbound,37.757583,-122.392404,0,22nd_street\n\
+             bayshore,Bayshore,37.70766,-122.401665,1,\n\
+             70031,Bayshore Caltrain Station Northbound,37.709537,-122.401586,0,bayshore\n\
+             70032,Bayshore Caltrain Station Southbound,37.709544,-122.40198,0,bayshore\n\
+             south_sf,South San Francisco Caltrain Station,37.655941,-122.404979,1,\n\
+             70041,South San Francisco Caltrain Station Northbound,37.655941,-122.404979,0,south_sf\n\
+             70042,South San Francisco Caltrain Station Southbound,37.655942,-122.40498,0,south_sf\n",
+        )
+        .with(
+            "routes.txt",
+            "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n\
+             Local Weekday,CT,Local Weekday,,2,dcddde\n\
+             Express,CT,Express,,2,ce202f\n",
+        )
+        .with(
+            "trips.txt",
+            "route_id,service_id,trip_id,direction_id\n\
+             Local Weekday,weekday,local-north,0\n\
+             Local Weekday,weekday,local-south,1\n\
+             Express,weekday,express-north,0\n\
+             Express,weekday,express-south,1\n",
+        )
+        .with(
+            "directions.txt",
+            "route_id,direction_id,direction\n\
+             Local Weekday,0,North\n\
+             Local Weekday,1,South\n\
+             Express,1,South\n\
+             Express,0,North\n",
+        )
+        .with(
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+             local-north,08:00:00,08:00:00,70041,1\n\
+             local-north,08:06:00,08:06:00,70031,2\n\
+             local-north,08:12:00,08:12:00,70021,3\n\
+             local-north,08:17:00,08:17:00,70011,4\n\
+             local-south,08:00:00,08:00:00,70012,1\n\
+             local-south,08:05:00,08:05:00,70022,2\n\
+             local-south,08:11:00,08:11:00,70032,3\n\
+             local-south,08:17:00,08:17:00,70042,4\n\
+             express-north,08:30:00,08:30:00,70041,1\n\
+             express-north,08:40:00,08:40:00,70021,2\n\
+             express-north,08:45:00,08:45:00,70011,3\n\
+             express-south,08:30:00,08:30:00,70012,1\n\
+             express-south,08:35:00,08:35:00,70022,2\n\
+             express-south,08:45:00,08:45:00,70042,3\n",
         )
 }
 

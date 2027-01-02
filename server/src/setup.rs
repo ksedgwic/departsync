@@ -1,11 +1,11 @@
-//! Makes targets for the watch app from the ways that a routing service
-//! found.
+//! Makes targets for the watch app: from the ways that a routing service
+//! found to a destination, or from the timetables for a direction.
 
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
 use crate::colours::{LineColours, shows_on_black};
-use crate::timetable::{Boarding, Line, Stop, Timetable};
+use crate::timetable::{Boarding, Direction, Line, Stop, Timetable, metres_between};
 use crate::transit::{Ride, RideColour};
 use crate::walk::Place;
 
@@ -25,9 +25,15 @@ const MAX_ROW_CHARS: usize = 14;
 /// destination.
 const MAX_EXTRA_WALK_SECONDS: u32 = 420;
 
+/// How far from the place where the user starts the station of a
+/// direction may lie, in metres: about 25 minutes on foot.  A user names a
+/// direction at a station or on the way to it, and the nearest station of
+/// an agency can be in another city.
+const STATION_REACH_METRES: f64 = 2_000.0;
+
 /// A target in the form in which the watch app saves it: one stop, or the
 /// stops of one station, and the lines that take the user from there
-/// toward one destination.
+/// toward one destination or in one direction.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Target {
@@ -36,6 +42,7 @@ pub struct Target {
     pub stop: Vec<String>,
     /// The kind of transit, such as `BART` or `bus`.
     pub via: String,
+    /// The name of the destination, or the word of the direction.
     pub destination: String,
     /// The agency's code at the feed source.
     pub agency: String,
@@ -44,24 +51,26 @@ pub struct Target {
     pub stop_id: String,
     /// The stops' ids in the agency's feed: first the stops that the
     /// routing service's ways start at, in the order of the ways, then the
-    /// station's other stops, in the order of the timetable.
+    /// station's other stops, in the order of the timetable.  A target for
+    /// a direction has them all in the order of the timetable.
     pub stop_ids: Vec<String>,
     /// The lines: first those of the routing service's ways, in the order
-    /// of the ways, then the others, in the order of the timetable.
+    /// of the ways, then the others, in the order of the timetable.  A
+    /// target for a direction has them all in the order of the timetable.
     #[serde(serialize_with = "lines_by_id")]
     pub lines: Vec<TargetLine>,
     /// Where the walk on the street ends: the station's entrance, or the
-    /// stop itself.
+    /// stop itself.  For a direction it is the target's first platform.
     pub entrance: Place,
     /// The seconds from the entrance to the platform.  0 at a stop on the
-    /// street.
+    /// street, and for a direction.
     pub seconds_to_platform: u32,
     /// The time on foot from the start of the ways to the vehicle, in
     /// seconds, with the way from the entrance to the platform: that of the
     /// first way that starts at this target.  It belongs to the request,
     /// not to the target: a client shows it and does not save it.  Left out
     /// when the routing service gives a step there without a time that can
-    /// be read.
+    /// be read, and for a direction.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub walk_seconds: Option<u32>,
     /// The length of that way in metres.  Left out without `walk_seconds`,
@@ -206,6 +215,113 @@ pub fn colours_in_answer(seen: &[RideColour], agencies: &[Agency<'_>]) -> LineCo
         }
     }
     colours
+}
+
+/// `line` as a target of the agency `agency` holds it.  Its colour is the
+/// one that `colours` holds for it, and without one the timetable's.  A
+/// colour that does not show on black is passed over.
+fn target_line(agency: &str, line: &Line, colours: &LineColours) -> TargetLine {
+    let colour = colours
+        .of(agency, &line.id)
+        .into_iter()
+        .chain(line.colour.as_deref())
+        .find(|colour| shows_on_black(colour))
+        .unwrap_or(NO_COLOUR);
+    TargetLine {
+        id: line.id.clone(),
+        colour: colour.to_string(),
+        name: if line.name.chars().count() <= MAX_BOX_NAME_CHARS {
+            line.name.clone()
+        } else {
+            String::new()
+        },
+    }
+}
+
+/// The direction that `words` name in place of a destination: the word
+/// for a direction alone, with or without `bound` after it, as in `South`,
+/// `northbound` or `east bound`.  `None` for any other words: `South San
+/// Francisco` names a place.
+pub fn direction_asked(words: &str) -> Option<Direction> {
+    let word: String = words
+        .trim_end_matches('.')
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect::<String>()
+        .to_ascii_lowercase();
+    Direction::from_word(&word).or_else(|| Direction::from_word(word.strip_suffix("bound")?))
+}
+
+/// Makes the targets for a direction that the user named in place of a
+/// destination, for a user who starts at `start`.
+///
+/// Each agency gives the trains that leave its station nearest to `start`
+/// in the direction, when that station lies within `STATION_REACH_METRES`.
+/// `Timetable::trains_toward` says which trains they are and which
+/// platforms are taken together.  Each of its entries becomes one target,
+/// with the direction's word as its destination.  The targets of the
+/// nearest station come first.
+///
+/// No routing service is asked.  So a target has no entrance and no time
+/// to the platform: the walk ends at its first platform.  It has no walk
+/// from `start` either.
+///
+/// The departures call keeps each line of a target at each of its stops.
+/// A line whose id is the same in both directions leaves a platform in one
+/// of them.  Where trains of one id leave one platform in two directions,
+/// the target lists both: a departure of the feed carries the line and not
+/// the direction.
+///
+/// A line has the colour that `colours` holds for it, as in `targets`.
+pub fn targets_toward(
+    direction: Direction,
+    start: Place,
+    agencies: &[Agency<'_>],
+    colours: &LineColours,
+) -> Vec<Target> {
+    let mut found: Vec<(f64, Target)> = Vec::new();
+    for agency in agencies {
+        let entries = agency
+            .timetable
+            .trains_toward(direction, start, STATION_REACH_METRES);
+        // One distance for the station, so that its targets stay in the
+        // order of the timetable.
+        let metres = entries
+            .iter()
+            .flat_map(|trains| &trains.stops)
+            .map(|stop| metres_between(start, stop.place))
+            .fold(f64::INFINITY, f64::min);
+        for trains in entries {
+            let Some(&first) = trains.stops.first() else {
+                continue;
+            };
+            let name = match agency.timetable.station_name(first) {
+                Some(station) if trains.stops.len() > 1 => station,
+                _ => &first.name,
+            };
+            let target = Target {
+                stop: stop_rows(name),
+                via: agency.via.unwrap_or("train").to_string(),
+                destination: direction.word().to_string(),
+                agency: agency.code.to_string(),
+                stop_id: first.id.clone(),
+                stop_ids: trains.stops.iter().map(|stop| stop.id.clone()).collect(),
+                lines: trains
+                    .lines
+                    .iter()
+                    .map(|line| target_line(agency.code, line, colours))
+                    .collect(),
+                entrance: rounded(first.place),
+                seconds_to_platform: 0,
+                walk_seconds: None,
+                walk_metres: None,
+            };
+            found.push((metres, target));
+        }
+    }
+    // The sort keeps the order of equal distances.
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found.into_iter().map(|(_, target)| target).collect()
 }
 
 /// A ride whose agency has a timetable here, with the stop and the line
@@ -403,21 +519,7 @@ pub fn targets(
             if lines.iter().any(|known| known.id == line.id) {
                 continue;
             }
-            let colour = colours
-                .of(agency.code, &line.id)
-                .into_iter()
-                .chain(line.colour.as_deref())
-                .find(|colour| shows_on_black(colour))
-                .unwrap_or(NO_COLOUR);
-            lines.push(TargetLine {
-                id: line.id.clone(),
-                colour: colour.to_string(),
-                name: if line.name.chars().count() <= MAX_BOX_NAME_CHARS {
-                    line.name.clone()
-                } else {
-                    String::new()
-                },
-            });
+            lines.push(target_line(agency.code, line, colours));
         }
         // A station's stops can have names of their own, such as the gates
         // of a ferry terminal.

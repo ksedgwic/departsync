@@ -25,6 +25,9 @@ Routes API for the ways there by public transit.  The ways can also
 start at a place that the user names.  Google names a stop by its
 position and a line by its name.  The server looks both up in the
 agency's timetable, which gives the ids that the live feed uses.
+For the word of a direction in place of a destination, such as
+`South`, the targets come from the timetables alone: the trains that
+leave the nearest station in that direction.
 
 A client shows an agency's logo with the name of a stop.  The server
 holds the logos as files, so a logo for another agency needs no new
@@ -278,7 +281,7 @@ Content-Type: application/json
 |---|---|
 | `from` | The watch's position, in degrees.  The place searches prefer places near it.  Without `origin` the ways start there. |
 | `origin` | Optional.  What the user calls the place where the ways start: a name or an address, at most 200 bytes.  With it the targets are for a user who is at that place, not at `from`. |
-| `destination` | What the user calls the destination: a name or an address, at most 200 bytes. |
+| `destination` | What the user calls the destination: a name or an address, at most 200 bytes.  The word of a direction alone, such as `South`, names no place: "Targets for a direction" says what the server does with it. |
 | `to` | Optional.  The destination's position, when the watch knows it.  With it the server makes no place search for the destination, and `destination` is only the name that the dial shows. |
 
 The four are in the body for the same reason as the places of a walk
@@ -438,7 +441,7 @@ that holds a sentence.
 |---|---|
 | 400 | The body is not JSON of the form above, the `Content-Type` is not `application/json`, a latitude or a longitude is out of range, or `origin` or `destination` is empty or longer than 200 bytes. |
 | 401 | The server has an access token and the request does not carry it. |
-| 404 | The Places API found no place for the origin or for the destination, the Routes API found no way there by public transit, or no way starts at a stop that the server has a timetable for.  The sentence says which. |
+| 404 | The Places API found no place for the origin or for the destination, the Routes API found no way there by public transit, or no way starts at a stop that the server has a timetable for.  For a direction: no station near the start has trains in that direction.  The sentence says which. |
 | 502 | The Places API or the Routes API could not be reached, answered with an error or gave an answer that cannot be read.  One of the two requests to the Routes API that fails is enough: the answer does not hold the ways of one time alone.  The server writes the cause to its standard error.  It gives up on the place searches after 10 seconds and on the Routes API after 10 seconds, so this answer can take 20 seconds. |
 | 503 | The server was started without the settings of the setup call, or it has fetched no timetable yet. |
 
@@ -451,6 +454,83 @@ with a picture the server also asks for the picture, at the address
 that the Routes API names.  That request names the picture and
 nothing else.  The requests do not go through a proxy from the
 environment.
+
+## Targets for a direction
+
+At a station a user can want every train of one direction, wherever
+it ends.  The setup call takes the word of a direction in place of a
+destination:
+
+```
+POST /v1/setup
+Content-Type: application/json
+
+{"from": {"latitude": 37.8081, "longitude": -122.2687},
+ "destination": "South"}
+```
+
+The words are `North`, `South`, `East`, `West`, `Inbound` and
+`Outbound`, in capital or small letters, alone or with `bound` after
+them: `south`, `Northbound`, `east bound`.  Any other words name a
+place, and so does such a word in a request with `to`.
+
+The server asks the Places API for the origin when the request has
+one, and for nothing else.  It makes the targets from the timetables
+in these steps:
+
+1. A train is a trip of a line with `route_type` 1 or 2 in
+   `routes.txt`: a subway or a metro, or a railway.  In the
+   timetables of December 2026 these are the lines of BART and
+   Caltrain.
+2. Of each agency the server takes the station nearest to the place
+   where the user starts: the origin's place, or `from` without one.
+   It is the nearest station at which a train takes riders on and
+   goes on to another station, whichever way the train goes.  A
+   platform without a `parent_station` is a station of its own.  A
+   station more than 2 km from the start gives no target.
+3. The direction of a trip is the word that `directions.txt` has for
+   the trip's `route_id` and `direction_id`.  GTFS has no such file.
+   The timetables that 511.org publishes have one.  A timetable
+   without the file gives no target.  Neither does a word that no
+   train of the station has: BART and Caltrain call their trains
+   `North` and `South`, and BART some trips of its Yellow line
+   `Outbound`.
+4. The station's platforms from which the trains of the direction
+   leave become one target, with the lines of these trains.  At 19th
+   Street Oakland the northbound trains leave from two platforms,
+   toward Richmond and toward Antioch.
+5. Platforms from which these trains leave in opposite ways become a
+   target each.  BART names the direction of a line, not the way in
+   which its trains leave a station: at Lake Merritt its southbound
+   trains leave one platform toward Fruitvale and the other toward
+   West Oakland.  The way of a train is the direction of the compass
+   from the platform to the train's next station.  Two platforms are
+   in one target when all these ways of the two lie within 90
+   degrees of each other.  In BART's timetable of December 2026 a
+   direction has two targets at the eleven stations from Lake Merritt
+   to Milpitas, and at no other station.
+
+The answer has the form of the answer for a destination, with these
+differences:
+
+| Field | Meaning |
+|---|---|
+| `destination` | `name` is the direction's word as the timetables write it, such as `South`.  `address` is empty, and there is no `place`. |
+| `targets` | One target, or the two of step 5, for each agency's station, the nearest station first.  The targets of one station are in the order of the timetable. |
+| `stop` | The platform's name, and for a target with several platforms the station's name. |
+| `via` | The word of `DEPARTSYNC_AGENCIES` for the agency.  Without one it is `train`. |
+| `destination` (of a target) | The direction's word. |
+| `stopIds` | The `stop_id` of each platform of the target, in the order of the timetable. |
+| `lines` | The lines of the trains of the direction, in the order of the timetable, with `colour` and `name` as for a destination. |
+| `entrance` | The first platform of the target: no routing service names an entrance. |
+| `secondsToPlatform` | 0. |
+| `walkSeconds`, `walkMetres` | Left out. |
+
+When no target comes of these steps, the answer has status 404 and
+the sentence `no station near the start has trains in that
+direction`.  The other errors are those of a destination.
+
+A request for a direction without an origin sends nothing to Google.
 
 ## Line colours
 
@@ -737,6 +817,24 @@ agency and whoever runs the server.
   until an answer of the Routes API rides it.
 - The setup call takes the first place that the Places API gives for
   the words.  It offers no choice among several places.
+- A direction gives the trains of BART and Caltrain.  A bus, a tram,
+  a cable car and a ferry get no target for a direction.  The lines
+  that leave one bus stop the same way have different words in
+  `directions.txt`: at AC Transit's stop Broadway & 19th St in
+  Oakland seven lines leave toward the south-west, and the file calls
+  them `South`, `North`, `East` and `West`.
+- A target for a direction has no entrance and no time to the
+  platform, and the answer has no walk to it.  The walk ends at the
+  target's first platform.
+- A direction gives one station of each agency, the nearest.  A
+  station that is a little farther is offered only when the user
+  names it as the origin.
+- The departures call keeps each line of a target at each of its
+  stops, whatever the direction of a trip.  So a target for a
+  direction also lists a train of one of its lines that leaves one of
+  its platforms with another word.  In BART's timetable of December
+  2026 this is the Yellow line at Millbrae: the trips that the file
+  calls `Outbound` leave the platform of the northbound ones.
 - When the search for the origin finds no place, the search for the
   destination has been made as well, because the two are made at the
   same time.

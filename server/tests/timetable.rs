@@ -5,10 +5,15 @@ mod common;
 use departsync_server::gtfs_rt::{
     FeedEntity, FeedMessage, StopTimeUpdate, TripDescriptor, TripUpdate,
 };
-use departsync_server::timetable::{Fit, Share, Timetable, TimetableError, metres_between};
+use departsync_server::timetable::{
+    Direction, Fit, Share, Timetable, TimetableError, metres_between,
+};
 use departsync_server::walk::Place;
 
-use common::{ac_transit, bart, bay_ferry, round_trips, serramonte, transit_center};
+use common::{
+    ac_transit, bart, bart_at_lake_merritt, bay_ferry, caltrain, round_trips, serramonte,
+    transit_center,
+};
 
 /// The first second of 2027-01-10 in UTC, the last day of the BART
 /// timetable.
@@ -684,6 +689,292 @@ fn a_line_leaves_a_stop_at_which_a_trip_calls_before_its_last_call() {
         panic!("{lines:?}");
     };
     assert!(timetable.leaves_from(line_nl, "57111"));
+}
+
+/// How far the station of the tests below may lie from the user, in
+/// metres.
+const REACH: f64 = 2_000.0;
+
+/// The trains that leave the station nearest to `from` in the direction
+/// `direction`: the ids of the platforms and of the lines of each entry.
+fn trains(timetable: &Timetable, direction: Direction, from: Place) -> Vec<(Vec<&str>, Vec<&str>)> {
+    timetable
+        .trains_toward(direction, from, REACH)
+        .into_iter()
+        .map(|trains| {
+            (
+                trains.stops.into_iter().map(|s| s.id.as_str()).collect(),
+                trains.lines.into_iter().map(|l| l.id.as_str()).collect(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_direction_is_known_by_its_word_in_any_case() {
+    for direction in [
+        Direction::North,
+        Direction::South,
+        Direction::East,
+        Direction::West,
+        Direction::Inbound,
+        Direction::Outbound,
+    ] {
+        assert_eq!(Direction::from_word(direction.word()), Some(direction));
+    }
+    assert_eq!(Direction::from_word("South"), Some(Direction::South));
+    assert_eq!(Direction::from_word("INBOUND"), Some(Direction::Inbound));
+    assert_eq!(Direction::from_word("Clockwise"), None);
+    assert_eq!(Direction::from_word("Southbound"), None);
+    assert_eq!(Direction::from_word(""), None);
+}
+
+#[test]
+fn the_trains_of_a_direction_are_those_that_the_timetable_names_so() {
+    let timetable = read(&bart());
+
+    // At 19th Street the trains toward Richmond and those toward Rockridge
+    // leave from two platforms, both toward MacArthur.
+    assert_eq!(
+        trains(&timetable, Direction::North, station_19th_street()),
+        [(
+            vec!["900201", "900203"],
+            vec!["Orange-N", "Red-N", "Yellow-N"]
+        )]
+    );
+    assert_eq!(
+        trains(&timetable, Direction::South, station_19th_street()),
+        [(vec!["900202"], vec!["Orange-S", "Red-S", "Yellow-S"])]
+    );
+    // The timetable calls no train there eastbound.
+    assert!(trains(&timetable, Direction::East, station_19th_street()).is_empty());
+}
+
+#[test]
+fn platforms_from_which_the_trains_of_a_direction_leave_opposite_ways_are_an_entry_each() {
+    let timetable = read(&bart_at_lake_merritt());
+    let lake_merritt = place(37.797322, -122.265247);
+
+    // Southbound are the Orange line toward Fruitvale and the Blue line
+    // toward West Oakland.
+    assert_eq!(
+        trains(&timetable, Direction::South, lake_merritt),
+        [
+            (vec!["902101"], vec!["Orange-S"]),
+            (vec!["902102"], vec!["Blue-S"])
+        ]
+    );
+    // Northbound are the Blue line toward Fruitvale and the Orange line
+    // toward 12th Street.
+    assert_eq!(
+        trains(&timetable, Direction::North, lake_merritt),
+        [
+            (vec!["902101"], vec!["Blue-N"]),
+            (vec!["902102"], vec!["Orange-N"])
+        ]
+    );
+}
+
+#[test]
+fn a_line_with_one_id_for_both_directions_leaves_from_the_platform_of_the_direction() {
+    let timetable = read(&caltrain());
+    let at_22nd_street = place(37.757, -122.3925);
+    assert_eq!(
+        trains(&timetable, Direction::South, at_22nd_street),
+        [(vec!["70022"], vec!["Local Weekday", "Express"])]
+    );
+    assert_eq!(
+        trains(&timetable, Direction::North, at_22nd_street),
+        [(vec!["70021"], vec!["Local Weekday", "Express"])]
+    );
+
+    // The Express passes Bayshore.
+    let at_bayshore = place(37.7095, -122.4018);
+    assert_eq!(
+        trains(&timetable, Direction::South, at_bayshore),
+        [(vec!["70032"], vec!["Local Weekday"])]
+    );
+
+    // The trains toward San Francisco end there and take nobody on.
+    let at_san_francisco = place(37.7764, -122.3949);
+    assert_eq!(
+        trains(&timetable, Direction::South, at_san_francisco),
+        [(vec!["70012"], vec!["Local Weekday", "Express"])]
+    );
+    assert!(trains(&timetable, Direction::North, at_san_francisco).is_empty());
+}
+
+#[test]
+fn the_station_of_a_direction_is_the_nearest_one_within_reach() {
+    let timetable = read(&caltrain());
+    let platform = |direction, from| {
+        let trains = trains(&timetable, direction, from);
+        trains.first().map(|(stops, _)| stops[0])
+    };
+
+    // Two places between San Francisco and 22nd Street.
+    let nearer_to_san_francisco = place(37.770, -122.394);
+    let nearer_to_22nd_street = place(37.764, -122.393);
+    assert_eq!(
+        platform(Direction::South, nearer_to_san_francisco),
+        Some("70012")
+    );
+    assert_eq!(
+        platform(Direction::South, nearer_to_22nd_street),
+        Some("70022")
+    );
+    // The nearest station counts also when no train leaves it that way.
+    assert_eq!(platform(Direction::North, nearer_to_san_francisco), None);
+
+    // The nearer platform of 22nd Street is the measure of the distance.
+    let platforms = [place(37.757599, -122.39188), place(37.757583, -122.392404)];
+    let metres = platforms
+        .map(|platform| metres_between(nearer_to_22nd_street, platform))
+        .into_iter()
+        .fold(f64::INFINITY, f64::min);
+    let within = |reach: f64| {
+        let found = timetable.trains_toward(Direction::South, nearer_to_22nd_street, reach);
+        !found.is_empty()
+    };
+    assert!(within(metres + 1.0));
+    assert!(!within(metres - 1.0));
+}
+
+#[test]
+fn a_platform_that_is_no_part_of_a_station_is_a_station_of_its_own() {
+    // The file names no station for the platforms of 12th Street.  The
+    // trains toward Richmond leave from 900101 and those toward Rockridge
+    // from 900103.
+    let timetable = read(&bart());
+    assert_eq!(
+        trains(&timetable, Direction::North, place(37.803463, -122.271596)),
+        [(vec!["900101"], vec!["Orange-N", "Red-N"])]
+    );
+    assert_eq!(
+        trains(&timetable, Direction::North, place(37.803508, -122.271694)),
+        [(vec!["900103"], vec!["Yellow-N"])]
+    );
+    // The southbound trains end at 900102, which is no place to board.
+    assert!(trains(&timetable, Direction::South, place(37.803471, -122.271589)).is_empty());
+}
+
+#[test]
+fn a_train_leaves_no_platform_at_which_it_takes_nobody_on() {
+    // The Express sets riders down at 22nd Street and takes none on.
+    let files = caltrain()
+        .with(
+            "trips.txt",
+            "route_id,service_id,trip_id,direction_id\n\
+             Local Weekday,weekday,local-south,1\n\
+             Express,weekday,express-south,1\n",
+        )
+        .with(
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type\n\
+             local-south,08:00:00,08:00:00,70012,1,0\n\
+             local-south,08:05:00,08:05:00,70022,2,0\n\
+             local-south,08:11:00,08:11:00,70032,3,0\n\
+             local-south,08:17:00,08:17:00,70042,4,0\n\
+             express-south,08:30:00,08:30:00,70012,1,0\n\
+             express-south,08:35:00,08:35:00,70022,2,1\n\
+             express-south,08:45:00,08:45:00,70042,3,0\n",
+        );
+    let timetable = read(&files);
+
+    let at_22nd_street = place(37.757, -122.3925);
+    assert_eq!(
+        trains(&timetable, Direction::South, at_22nd_street),
+        [(vec!["70022"], vec!["Local Weekday"])]
+    );
+    let at_san_francisco = place(37.7764, -122.3949);
+    assert_eq!(
+        trains(&timetable, Direction::South, at_san_francisco),
+        [(vec!["70012"], vec!["Local Weekday", "Express"])]
+    );
+}
+
+#[test]
+fn a_line_whose_trains_end_at_different_stations_is_listed_once() {
+    // A second Local train ends at Bayshore.
+    let files = caltrain()
+        .with(
+            "trips.txt",
+            "route_id,service_id,trip_id,direction_id\n\
+             Local Weekday,weekday,local-south,1\n\
+             Local Weekday,weekday,local-south-short,1\n\
+             Express,weekday,express-south,1\n",
+        )
+        .with(
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+             local-south,08:00:00,08:00:00,70012,1\n\
+             local-south,08:05:00,08:05:00,70022,2\n\
+             local-south,08:11:00,08:11:00,70032,3\n\
+             local-south,08:17:00,08:17:00,70042,4\n\
+             local-south-short,09:00:00,09:00:00,70012,1\n\
+             local-south-short,09:05:00,09:05:00,70022,2\n\
+             local-south-short,09:11:00,09:11:00,70032,3\n\
+             express-south,08:30:00,08:30:00,70012,1\n\
+             express-south,08:35:00,08:35:00,70022,2\n\
+             express-south,08:45:00,08:45:00,70042,3\n",
+        );
+    let timetable = read(&files);
+
+    let at_san_francisco = place(37.7764, -122.3949);
+    assert_eq!(
+        trains(&timetable, Direction::South, at_san_francisco),
+        [(vec!["70012"], vec!["Local Weekday", "Express"])]
+    );
+}
+
+#[test]
+fn a_trip_without_a_direction_of_the_timetable_goes_no_way() {
+    // GTFS has no `directions.txt`.
+    let timetable = read(&bart().without("directions.txt"));
+    assert!(trains(&timetable, Direction::North, station_19th_street()).is_empty());
+
+    // `Clockwise` is no direction here, the trips of the Red line have
+    // another `direction_id` than the row, and of two rows for one kind of
+    // trip the first counts.
+    let timetable = read(&bart().with(
+        "directions.txt",
+        "route_id,direction_id,direction\n\
+         Orange-N,0,Clockwise\n\
+         Red-N,1,North\n\
+         Yellow-N,0,north\n\
+         Yellow-N,0,South\n",
+    ));
+    assert_eq!(
+        trains(&timetable, Direction::North, station_19th_street()),
+        [(vec!["900203"], vec!["Yellow-N"])]
+    );
+    assert!(trains(&timetable, Direction::South, station_19th_street()).is_empty());
+}
+
+#[test]
+fn only_a_subway_or_a_railway_line_has_trains() {
+    // The Orange line as a bus line: `route_type` 3.
+    let timetable = read(&bart().with(
+        "routes.txt",
+        "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n\
+         Orange-N,BA,Orange-N,Berryessa/North San Jose to Richmond,3,FF9933\n\
+         Orange-S,BA,Orange-S,Richmond to Berryessa/North San Jose,3,FF9933\n\
+         Red-N,BA,Red-N,Millbrae/SFIA to Richmond,1,FF0000\n\
+         Red-S,BA,Red-S,Richmond to Millbrae/SFIA,1,FF0000\n\
+         Yellow-N,BA,Yellow-N,Millbrae/SFIA to Antioch,2,FFFF33\n\
+         Yellow-S,BA,Yellow-S,Antioch to Millbrae/SFIA,2,FFFF33\n",
+    ));
+    assert_eq!(
+        trains(&timetable, Direction::North, station_19th_street()),
+        [(vec!["900201", "900203"], vec!["Red-N", "Yellow-N"])]
+    );
+
+    // A file without the column names no kind of vehicle.
+    let timetable = read(&bart().with(
+        "routes.txt",
+        "route_id,route_short_name\nOrange-N,Orange-N\nOrange-S,Orange-S\n",
+    ));
+    assert!(trains(&timetable, Direction::North, station_19th_street()).is_empty());
 }
 
 #[test]

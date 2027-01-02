@@ -4,7 +4,7 @@
 //! The timetable gives the ids that the agency's live feed uses for them.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::io::{self, Cursor, Read, Seek};
 
@@ -23,6 +23,15 @@ pub const STOP_REACH_METRES: f64 = 300.0;
 /// of the Salesforce Transit Center lay up to 323 m apart in AC Transit's
 /// timetable of December 2026.
 const TERMINAL_REACH_METRES: f64 = 500.0;
+
+/// How far apart, in degrees of the compass, the ways may lie in which the
+/// trains of one direction leave two platforms of a station that are taken
+/// together.  The platforms before a fork are together: at MacArthur the
+/// northbound trains leave toward Ashby and toward Rockridge, 43 degrees
+/// apart.  At Lake Merritt the trains that BART calls southbound leave one
+/// platform toward Fruitvale and the other toward West Oakland, 163
+/// degrees apart.
+const SAME_WAY_DEGREES: f64 = 90.0;
 
 /// The largest file of a timetable that is read, unpacked.  AC Transit's
 /// `stop_times.txt` had 36 MB in December 2026.  A small zip file can
@@ -52,8 +61,66 @@ pub struct Line {
     pub name: String,
     /// `route_color` as `#rrggbb`, when the timetable gives one.
     pub colour: Option<String>,
-    /// Each order of calls that a trip of the line makes.
-    patterns: Vec<Vec<Call>>,
+    /// Whether the line's vehicles are trains: `route_type` 1, a subway or
+    /// a metro, or 2, a railway.
+    train: bool,
+    /// Each order of calls that a trip of the line makes, once for each
+    /// direction that the timetable names for such a trip.
+    patterns: Vec<Pattern>,
+}
+
+/// A direction in which the trips of a line go, as `directions.txt` names
+/// it.  GTFS has no such file.  The timetables that 511.org publishes have
+/// one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Direction {
+    North,
+    South,
+    East,
+    West,
+    Inbound,
+    Outbound,
+}
+
+impl Direction {
+    const ALL: [Direction; 6] = [
+        Direction::North,
+        Direction::South,
+        Direction::East,
+        Direction::West,
+        Direction::Inbound,
+        Direction::Outbound,
+    ];
+
+    /// The direction that `word` names.  The case of its letters does not
+    /// count.  `None` for any other word: some timetables call the way
+    /// round a loop `Clockwise`.
+    pub fn from_word(word: &str) -> Option<Direction> {
+        Self::ALL
+            .into_iter()
+            .find(|direction| direction.word().eq_ignore_ascii_case(word))
+    }
+
+    /// The word for the direction, as the timetables write it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Direction::North => "North",
+            Direction::South => "South",
+            Direction::East => "East",
+            Direction::West => "West",
+            Direction::Inbound => "Inbound",
+            Direction::Outbound => "Outbound",
+        }
+    }
+}
+
+/// One order of calls that trips of a line make.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct Pattern {
+    /// The direction that the timetable names for these trips.  `None`
+    /// when it names none, or one that `Direction` does not have.
+    direction: Option<Direction>,
+    calls: Vec<Call>,
 }
 
 /// One call of a trip at a stop.
@@ -192,6 +259,15 @@ pub struct Fit {
 pub struct Boarding<'a> {
     pub stop: &'a Stop,
     pub line: &'a Line,
+}
+
+/// The trains that leave a station in one direction.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trains<'a> {
+    /// The platforms that they leave from, in the order of the timetable.
+    pub stops: Vec<&'a Stop>,
+    /// Their lines, in the order of the timetable.
+    pub lines: Vec<&'a Line>,
 }
 
 #[derive(Debug)]
@@ -345,6 +421,24 @@ pub fn metres_between(a: Place, b: Place) -> f64 {
     let h = half_latitude.sin().powi(2)
         + latitude_a.cos() * latitude_b.cos() * half_longitude.sin().powi(2);
     2.0 * EARTH_RADIUS_METRES * h.sqrt().asin()
+}
+
+/// The direction of the compass in which `b` lies from `a`, in degrees
+/// from north through east.
+fn bearing(a: Place, b: Place) -> f64 {
+    let (latitude_a, latitude_b) = (a.latitude.to_radians(), b.latitude.to_radians());
+    let longitude = (b.longitude - a.longitude).to_radians();
+    let east = longitude.sin() * latitude_b.cos();
+    let north =
+        latitude_a.cos() * latitude_b.sin() - latitude_a.sin() * latitude_b.cos() * longitude.cos();
+    east.atan2(north).to_degrees().rem_euclid(360.0)
+}
+
+/// The angle between two directions of the compass, in degrees: 180 at
+/// most.
+fn degrees_apart(a: f64, b: f64) -> f64 {
+    let apart = (a - b).rem_euclid(360.0);
+    apart.min(360.0 - apart)
 }
 
 /// Whether `mark` tells one bay of a terminal from another: a number such
@@ -577,6 +671,7 @@ impl Timetable {
                 "route_short_name",
                 "route_long_name",
                 "route_color",
+                "route_type",
             ],
             |row| {
                 let id = row.get(0).into_owned();
@@ -594,20 +689,44 @@ impl Timetable {
                     name: name.into_owned(),
                     colour: (colour.len() == 6 && colour.bytes().all(|b| b.is_ascii_hexdigit()))
                         .then(|| format!("#{}", colour.to_ascii_lowercase())),
+                    train: matches!(row.get(4).as_ref(), "1" | "2"),
                     patterns: Vec::new(),
                 });
             },
         )?;
 
-        // For each trip its line, and its calls as the place in the trip
-        // and the stop.
+        // The direction of the trips of a line that have one
+        // `direction_id`.  Of two rows for the same trips the first
+        // counts.
+        let mut directions: HashMap<(usize, String), Direction> = HashMap::new();
+        read_table(
+            archive,
+            limit,
+            "directions.txt",
+            &["route_id", "direction_id", "direction"],
+            |row| {
+                let (Some(&line), Some(direction)) = (
+                    line_index.get(row.get(0).as_ref()),
+                    Direction::from_word(&row.get(2)),
+                ) else {
+                    return;
+                };
+                directions
+                    .entry((line, row.get(1).into_owned()))
+                    .or_insert(direction);
+            },
+        )?;
+
+        // For each trip its line and its direction, and its calls as the
+        // place in the trip and the stop.
         let mut trip_index = HashMap::new();
         let mut trip_lines = Vec::new();
+        let mut trip_directions = Vec::new();
         read_required_table(
             archive,
             limit,
             "trips.txt",
-            &["trip_id", "route_id"],
+            &["trip_id", "route_id", "direction_id"],
             |row| {
                 let id = row.get(0).into_owned();
                 let Some(&line) = line_index.get(row.get(1).as_ref()) else {
@@ -618,6 +737,7 @@ impl Timetable {
                 }
                 trip_index.insert(id, trip_lines.len());
                 trip_lines.push(line);
+                trip_directions.push(directions.get(&(line, row.get(2).into_owned())).copied());
             },
         )?;
         let mut calls: Vec<Vec<(u32, Call)>> = vec![Vec::new(); trip_lines.len()];
@@ -657,7 +777,7 @@ impl Timetable {
                 calls[trip].push((sequence, call));
             },
         )?;
-        let mut patterns: Vec<HashSet<Vec<Call>>> = vec![HashSet::new(); lines.len()];
+        let mut patterns: Vec<HashSet<Pattern>> = vec![HashSet::new(); lines.len()];
         let mut ends: Vec<Option<TripEnd>> = vec![None; trip_lines.len()];
         for (trip, mut calls) in calls.into_iter().enumerate() {
             if calls.is_empty() {
@@ -667,7 +787,10 @@ impl Timetable {
             if !in_part[trip] {
                 ends[trip] = trip_end(&calls);
             }
-            patterns[trip_lines[trip]].insert(calls.into_iter().map(|(_, call)| call).collect());
+            patterns[trip_lines[trip]].insert(Pattern {
+                direction: trip_directions[trip],
+                calls: calls.into_iter().map(|(_, call)| call).collect(),
+            });
         }
         for (line, patterns) in lines.iter_mut().zip(patterns) {
             line.patterns = patterns.into_iter().collect();
@@ -799,7 +922,7 @@ impl Timetable {
     pub fn boarding(&self, line_name: &str, from: Place, to: Place) -> Option<Boarding<'_>> {
         let mut best: Option<(f64, Boarding<'_>)> = None;
         for line in self.lines.iter().filter(|line| line.name == line_name) {
-            for pattern in &line.patterns {
+            for pattern in line.patterns.iter().map(|pattern| &pattern.calls) {
                 // The nearest stop to `to` among the stops after each call.
                 let mut nearest_after = f64::INFINITY;
                 let mut alight_after = vec![f64::INFINITY; pattern.len()];
@@ -853,7 +976,7 @@ impl Timetable {
         };
         self.lines
             .iter()
-            .filter(|line| line.patterns.iter().any(goes_on))
+            .filter(|line| line.patterns.iter().any(|pattern| goes_on(&pattern.calls)))
             .collect()
     }
 
@@ -865,9 +988,114 @@ impl Timetable {
             return false;
         };
         line.patterns.iter().any(|pattern| {
-            let before_last = &pattern[..pattern.len().saturating_sub(1)];
+            let before_last = &pattern.calls[..pattern.calls.len().saturating_sub(1)];
             before_last.iter().any(|call| call.stop as usize == stop)
         })
+    }
+
+    /// Whether `a` and `b` are one stop, or parts of one station.
+    fn is_same_station(&self, a: u32, b: u32) -> bool {
+        let station = self.stops[a as usize].station;
+        a == b || (station.is_some() && station == self.stops[b as usize].station)
+    }
+
+    /// The trains that leave the station nearest to `from` in the direction
+    /// `direction`, when that station lies within `reach` metres of `from`.
+    ///
+    /// A train is a trip of a line that is a subway or a railway.  The
+    /// station is the nearest one at which a train takes riders on and goes
+    /// on to another station, whichever way the train goes.  A platform
+    /// that is no part of a station is a station of its own.  A train goes
+    /// in the direction that the timetable names for its trip.
+    ///
+    /// Platforms from which these trains leave the same way are one entry,
+    /// with the lines of them all: the trains toward Richmond and those
+    /// toward Antioch leave 19th Street Oakland from two platforms and are
+    /// both northbound.  Platforms from which they leave more than
+    /// `SAME_WAY_DEGREES` apart are an entry each.  The way is the
+    /// direction of the compass to the train's next station.  A platform
+    /// joins the first entry whose trains all leave within that angle of
+    /// its own trains.
+    ///
+    /// Empty when no train leaves the station in the direction, and for a
+    /// timetable that names no directions.
+    pub fn trains_toward(&self, direction: Direction, from: Place, reach: f64) -> Vec<Trains<'_>> {
+        // Each call at which a train takes riders on and goes on to
+        // another station: the stop, the line, the train's direction and
+        // the way in which it leaves.
+        let mut leaving: Vec<(u32, usize, Option<Direction>, f64)> = Vec::new();
+        for (index, line) in self.lines.iter().enumerate() {
+            if !line.train {
+                continue;
+            }
+            for pattern in &line.patterns {
+                for (n, call) in pattern.calls.iter().enumerate() {
+                    let next = pattern.calls[n + 1..]
+                        .iter()
+                        .find(|later| !self.is_same_station(call.stop, later.stop));
+                    if let (true, Some(next)) = (call.board, next) {
+                        let way = bearing(
+                            self.stops[call.stop as usize].place,
+                            self.stops[next.stop as usize].place,
+                        );
+                        leaving.push((call.stop, index, pattern.direction, way));
+                    }
+                }
+            }
+        }
+        let metres = |stop: u32| metres_between(from, self.stops[stop as usize].place);
+        let nearest = leaving
+            .iter()
+            .map(|&(stop, ..)| stop)
+            .min_by(|&a, &b| metres(a).total_cmp(&metres(b)));
+        let Some(nearest) = nearest.filter(|&stop| metres(stop) <= reach) else {
+            return Vec::new();
+        };
+
+        // The station's platforms with a train in the direction, in the
+        // order of the timetable, each with the lines and the ways of
+        // these trains.
+        let mut platforms: BTreeMap<u32, (Vec<usize>, Vec<f64>)> = BTreeMap::new();
+        for &(stop, line, of_train, way) in &leaving {
+            if of_train == Some(direction) && self.is_same_station(stop, nearest) {
+                let (lines, ways) = platforms.entry(stop).or_default();
+                lines.push(line);
+                ways.push(way);
+            }
+        }
+        let mut entries: Vec<Vec<u32>> = Vec::new();
+        for (&stop, (_, ways)) in &platforms {
+            let same_way = |other: &u32| {
+                let (_, others) = &platforms[other];
+                ways.iter().all(|&a| {
+                    others
+                        .iter()
+                        .all(|&b| degrees_apart(a, b) <= SAME_WAY_DEGREES)
+                })
+            };
+            match entries.iter_mut().find(|entry| entry.iter().all(same_way)) {
+                Some(entry) => entry.push(stop),
+                None => entries.push(vec![stop]),
+            }
+        }
+        entries
+            .into_iter()
+            .map(|stops| {
+                let mut lines: Vec<usize> = stops
+                    .iter()
+                    .flat_map(|stop| platforms[stop].0.iter().copied())
+                    .collect();
+                lines.sort_unstable();
+                lines.dedup();
+                Trains {
+                    stops: stops
+                        .into_iter()
+                        .map(|stop| &self.stops[stop as usize])
+                        .collect(),
+                    lines: lines.into_iter().map(|line| &self.lines[line]).collect(),
+                }
+            })
+            .collect()
     }
 
     /// The stops of the station that the stop `stop_id` is a part of, the
@@ -971,6 +1199,44 @@ mod tests {
         assert_eq!(Date::of_utc(0), day("19700101"));
         assert_eq!(Date::of_utc(1_790_812_800), day("20261001"));
         assert_eq!(Date::of_utc(-1), day("19691231"));
+    }
+
+    #[test]
+    fn a_way_is_counted_in_degrees_from_north_through_east() {
+        let here = Place {
+            latitude: 37.8,
+            longitude: -122.27,
+        };
+        let way_to = |north: f64, east: f64| {
+            let there = Place {
+                latitude: here.latitude + north,
+                longitude: here.longitude + east,
+            };
+            bearing(here, there)
+        };
+        for (north, east, degrees) in [
+            (0.01, 0.0, 0.0),
+            (0.0, 0.01, 90.0),
+            (-0.01, 0.0, 180.0),
+            (0.0, -0.01, 270.0),
+        ] {
+            let way = way_to(north, east);
+            assert!((way - degrees).abs() < 0.1, "{north} {east}: {way}");
+        }
+    }
+
+    #[test]
+    fn the_angle_between_two_ways_is_the_smaller_one() {
+        for (a, b, degrees) in [
+            (10.0, 350.0, 20.0),
+            (350.0, 10.0, 20.0),
+            (315.0, 45.0, 90.0),
+            (0.0, 180.0, 180.0),
+            (90.0, 90.0, 0.0),
+        ] {
+            let apart = degrees_apart(a, b);
+            assert!((apart - degrees).abs() < 1e-9, "{a} {b}: {apart}");
+        }
     }
 
     /// The longest file of the zip file below.

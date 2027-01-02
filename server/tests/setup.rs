@@ -17,14 +17,18 @@ use departsync_server::colours::{ColourStore, LineColours};
 use departsync_server::feed::FeedSource;
 use departsync_server::logos::Logos;
 use departsync_server::places::PlaceSource;
-use departsync_server::setup::{Agency, colours_in_answer, stop_rows, targets, weekday_noon};
-use departsync_server::timetable::Timetable;
+use departsync_server::setup::{
+    Agency, colours_in_answer, direction_asked, stop_rows, targets, targets_toward, weekday_noon,
+};
+use departsync_server::timetable::{Direction, Timetable};
 use departsync_server::timetables::Timetables;
 use departsync_server::transit::{Ride, RideColour, TransitSource};
 use departsync_server::walk::Place;
 use serde_json::{Value, json};
 
-use common::{ac_transit, bart, bay_ferry, serramonte, sign, transit_center};
+use common::{
+    ac_transit, bart, bart_at_lake_merritt, bay_ferry, caltrain, serramonte, sign, transit_center,
+};
 
 const KEY: &str = "test-key";
 
@@ -1817,6 +1821,322 @@ async fn does_not_follow_a_redirect_of_the_place_search_or_the_routing_service()
     )
     .await;
     assert_eq!(started.asked(), (0, 0));
+}
+
+/// The target for the southbound trains at 19th Street, as the timetable
+/// alone gives it.
+fn bart_target_southbound() -> Value {
+    json!({
+        "stop": ["19th Street", "Oakland"],
+        "via": "BART",
+        "destination": "South",
+        "agency": "BA",
+        "stopId": "900202",
+        "stopIds": ["900202"],
+        "lines": {
+            "Orange-S": {"colour": "#ff9933"},
+            "Red-S": {"colour": "#ff0000"},
+            "Yellow-S": {"colour": "#ffff33"},
+        },
+        // The platform: no routing service names an entrance.
+        "entrance": {"latitude": 37.80806, "longitude": -122.268722},
+        "secondsToPlatform": 0,
+    })
+}
+
+#[tokio::test]
+async fn a_direction_gives_the_trains_of_the_nearest_station_and_asks_no_service() {
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_for("South")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        answer,
+        json!({
+            "destination": {"name": "South", "address": ""},
+            "targets": [bart_target_southbound()],
+            "warnings": [],
+        })
+    );
+    assert_eq!(line_ids(&answer, 0), ["Orange-S", "Red-S", "Yellow-S"]);
+    assert_eq!(started.asked(), (0, 0));
+}
+
+#[tokio::test]
+async fn the_platforms_of_a_direction_are_one_target_with_the_name_of_the_station() {
+    let started = start().await;
+    for words in [
+        "North",
+        "northbound",
+        "North bound",
+        " NORTH-BOUND ",
+        "Northbound.",
+    ] {
+        let (status, answer) = post_setup(started.server, request_for(words)).await;
+
+        assert_eq!(status, StatusCode::OK, "{words}");
+        assert_eq!(
+            answer["destination"],
+            json!({"name": "North", "address": ""}),
+            "{words}"
+        );
+        assert_eq!(answer["targets"].as_array().unwrap().len(), 1, "{words}");
+        let target = &answer["targets"][0];
+        assert_eq!(target["stop"], json!(["19th Street", "Oakland"]), "{words}");
+        assert_eq!(target["destination"], "North", "{words}");
+        assert_eq!(target["stopId"], "900201", "{words}");
+        assert_eq!(target["stopIds"], json!(["900201", "900203"]), "{words}");
+        assert_eq!(
+            line_ids(&answer, 0),
+            ["Orange-N", "Red-N", "Yellow-N"],
+            "{words}"
+        );
+    }
+    assert_eq!(started.asked(), (0, 0));
+}
+
+#[tokio::test]
+async fn words_that_say_more_than_a_direction_name_a_place() {
+    for (words, direction) in [
+        ("south", Some(Direction::South)),
+        ("Westbound", Some(Direction::West)),
+        ("east  bound", Some(Direction::East)),
+        ("Inbound", Some(Direction::Inbound)),
+        ("out-bound", Some(Direction::Outbound)),
+        ("South San Francisco", None),
+        ("Southern", None),
+        ("South East", None),
+        ("North 40", None),
+        ("Northbound train", None),
+        ("bound", None),
+        ("", None),
+    ] {
+        assert_eq!(direction_asked(words), direction, "{words}");
+    }
+
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_for("South San Francisco")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["destination"]["name"], "Jack London Square");
+    assert_eq!(started.asked(), (1, 2));
+}
+
+#[tokio::test]
+async fn a_direction_with_a_place_is_the_name_of_that_place() {
+    let started = start().await;
+    let request = json!({
+        "from": {"latitude": FROM.0, "longitude": FROM.1},
+        "destination": "South",
+        "to": {"latitude": RICHMOND.0, "longitude": RICHMOND.1},
+    });
+    let (status, answer) = post_setup(started.server, request).await;
+
+    // The ways to Richmond start at the northbound platform.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(started.asked(), (0, 2));
+    assert_eq!(
+        answer["destination"],
+        json!({
+            "name": "South",
+            "address": "",
+            "place": {"latitude": RICHMOND.0, "longitude": RICHMOND.1},
+        })
+    );
+    assert_eq!(answer["targets"][0]["destination"], "South");
+    assert_eq!(answer["targets"][0]["stopId"], "900201");
+}
+
+#[tokio::test]
+async fn the_station_of_a_direction_is_the_one_nearest_to_the_origin() {
+    let started = start().await;
+    let request = request_with_origin("Richmond", "South");
+    let (status, answer) = post_setup(started.server, request).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["origin"]["name"], "Richmond");
+    assert_eq!(
+        answer["destination"],
+        json!({"name": "South", "address": ""})
+    );
+    assert_eq!(answer["targets"].as_array().unwrap().len(), 1);
+    assert_eq!(answer["targets"][0]["stop"], json!(["Richmond"]));
+    assert_eq!(answer["targets"][0]["stopIds"], json!(["904602"]));
+    assert_eq!(line_ids(&answer, 0), ["Orange-S", "Red-S"]);
+    // The origin is searched for, and the direction is not.
+    assert_eq!(started.asked(), (1, 0));
+    assert_eq!(
+        started.places_asked.lock().unwrap()[0]["textQuery"],
+        "Richmond"
+    );
+}
+
+#[tokio::test]
+async fn a_direction_without_a_train_near_the_start_finds_nothing() {
+    let started = start().await;
+    let reason = "no station near the start has trains in that direction";
+    let not_found = StatusCode::NOT_FOUND;
+
+    // The timetable calls no train at 19th Street eastbound.
+    assert_error(&started, request_for("East"), not_found, reason).await;
+    // The northbound trains end at Richmond.
+    let from_richmond = request_with_origin("Richmond", "North");
+    assert_error(&started, from_richmond, not_found, reason).await;
+    assert_eq!(started.asked(), (1, 0));
+
+    // A station more than 2 km from the start is not taken.  The places
+    // lie east of platform 900202, 1,978 m and 2,040 m from it.
+    let from = |longitude: f64| {
+        json!({
+            "from": {"latitude": 37.80806, "longitude": longitude},
+            "destination": "South",
+        })
+    };
+    let (status, answer) = post_setup(started.server, from(-122.2462)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"], json!([bart_target_southbound()]));
+    assert_error(&started, from(-122.2455), not_found, reason).await;
+}
+
+#[tokio::test]
+async fn a_line_of_a_direction_has_the_colour_that_the_server_keeps() {
+    let started = start().await;
+    let (status, _) = post_setup(started.server, request_for("Richmond")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The routing service gave the colours of the two lines to Richmond.
+    // The Yellow line has the timetable's colour.
+    let (status, answer) = post_setup(started.server, request_for("North")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        answer["targets"][0]["lines"],
+        json!({
+            "Orange-N": {"colour": "#f29130"},
+            "Red-N": {"colour": "#f20000"},
+            "Yellow-N": {"colour": "#ffff33"},
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_direction_tells_the_problems_of_the_timetables_as_a_destination_does() {
+    // AC Transit's timetable has ended, and no target comes from it.
+    let started = start_with("BA=BART,AC", &["BA", "AC"], || IN_LATE_DECEMBER, None).await;
+    let (status, answer) = post_setup(started.server, request_for("South")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["warnings"], json!([]));
+
+    let started = start_with("BA=BART,AC", &["BA"], || IN_OCTOBER, None).await;
+    let (status, answer) = post_setup(started.server, request_for("South")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        answer["warnings"],
+        json!(["no timetable of AC has been fetched"])
+    );
+
+    // Without any timetable the direction finds nothing to ask.
+    let started = start_with("BA=BART,AC", &[], || IN_OCTOBER, None).await;
+    assert_error(
+        &started,
+        request_for("South"),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "this server has fetched no timetable yet",
+    )
+    .await;
+}
+
+#[test]
+fn the_targets_of_a_direction_are_in_the_order_of_their_stations_from_the_start() {
+    let bart = Timetable::from_zip(&bart().zip()).unwrap();
+    let at_lake_merritt = Timetable::from_zip(&bart_at_lake_merritt().zip()).unwrap();
+    let agencies = [
+        Agency {
+            code: "BA",
+            via: Some("BART"),
+            timetable: &bart,
+        },
+        Agency {
+            code: "LM",
+            via: None,
+            timetable: &at_lake_merritt,
+        },
+    ];
+    // A place 300 m north of Lake Merritt.  The nearest platform of the
+    // first timetable is at 12th Street, 620 m away.
+    let start = place((37.8, -122.266));
+    let found = targets_toward(Direction::North, start, &agencies, &LineColours::default());
+
+    let seen: Vec<(&str, &str, &str)> = found
+        .iter()
+        .map(|target| {
+            (
+                target.agency.as_str(),
+                target.stop_id.as_str(),
+                target.via.as_str(),
+            )
+        })
+        .collect();
+    // The two targets of Lake Merritt keep the order of the timetable.
+    // An agency without a word of its own has the word `train`.
+    assert_eq!(
+        seen,
+        [
+            ("LM", "902101", "train"),
+            ("LM", "902102", "train"),
+            ("BA", "900101", "BART"),
+        ]
+    );
+    assert!(found.iter().all(|target| target.destination == "North"));
+    assert!(found.iter().all(|target| target.seconds_to_platform == 0));
+    assert!(found.iter().all(|target| target.walk_seconds.is_none()));
+    assert_eq!(found[0].stop, ["Lake Merritt"]);
+    assert_eq!(found[0].entrance, place((37.797296, -122.265287)));
+}
+
+#[test]
+fn a_target_of_one_platform_has_its_name_and_one_of_several_the_name_of_the_station() {
+    let at_san_francisco = place((37.7764, -122.3949));
+    let southbound = |files: common::Files| {
+        let timetable = Timetable::from_zip(&files.zip()).unwrap();
+        let agencies = [Agency {
+            code: "CT",
+            via: Some("Caltrain"),
+            timetable: &timetable,
+        }];
+        let colours = LineColours::default();
+        let mut found = targets_toward(Direction::South, at_san_francisco, &agencies, &colours);
+        assert_eq!(found.len(), 1);
+        found.remove(0)
+    };
+
+    let target = southbound(caltrain());
+    assert_eq!(target.stop_ids, ["70012"]);
+    assert_eq!(
+        target.stop,
+        stop_rows("San Francisco Caltrain Station Southbound")
+    );
+
+    // The Express leaves from the other platform of the station.
+    let target = southbound(
+        caltrain()
+            .with(
+                "trips.txt",
+                "route_id,service_id,trip_id,direction_id\n\
+                 Local Weekday,weekday,local-south,1\n\
+                 Express,weekday,express-south,1\n",
+            )
+            .with(
+                "stop_times.txt",
+                "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+                 local-south,08:00:00,08:00:00,70012,1\n\
+                 local-south,08:05:00,08:05:00,70022,2\n\
+                 local-south,08:17:00,08:17:00,70042,3\n\
+                 express-south,08:30:00,08:30:00,70011,1\n\
+                 express-south,08:35:00,08:35:00,70022,2\n\
+                 express-south,08:45:00,08:45:00,70042,3\n",
+            ),
+    );
+    assert_eq!(target.stop_ids, ["70011", "70012"]);
+    assert_eq!(target.stop, stop_rows("San Francisco Caltrain Station"));
 }
 
 #[tokio::test]

@@ -277,10 +277,12 @@ that lead from the one to the other.
   them to its place search and its routing service.  The position
   goes along also with a start place that the user named: the server
   searches for both places near it.  The position is not rounded, as
-  in a walk request.
+  in a walk request.  The word of a direction, such as `South`, is a
+  destination like any other for the app.  The server searches for
+  no place then and makes the targets from its timetables.
 - The answer names the destination that the server found, under
   `Ride to` and with its address, so that the user sees a wrong
-  place before a tap.  With a start place that the user named, it
+  place before a tap.  A direction has no address.  With a start place that the user named, it
   names that place first: under `Departure point` after `I know it`,
   and under `Walk from` after `Walk from elsewhere`.  The row
   `Tap a trip to add it` follows the places.  Under each stop's name

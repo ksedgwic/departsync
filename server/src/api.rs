@@ -20,7 +20,10 @@ use crate::departures::{Departure, departures_at_stops, set_colours};
 use crate::feed::{FeedSource, is_agency_code};
 use crate::logos::Logos;
 use crate::places::{FoundPlace, PlaceError, PlaceSource};
-use crate::setup::{Agency, Target, colours_in_answer, targets, weekday_noon};
+use crate::setup::{
+    Agency, Target, colours_in_answer, direction_asked, targets, targets_toward, weekday_noon,
+};
+use crate::timetable::Direction;
 use crate::timetables::{TimetableStatus, Timetables};
 use crate::transit::TransitSource;
 use crate::walk::{Place, Walk, WalkError, WalkSource};
@@ -158,10 +161,29 @@ struct SetupParams {
     /// What the user called the place where the ways start.  Without it
     /// they start at `from`.
     origin: Option<String>,
-    /// What the user called the destination.
+    /// What the user called the destination, or the word for a direction.
     destination: String,
     /// Where the destination is, when the watch knows it.
     to: Option<Place>,
+}
+
+/// What the targets of a setup answer lead to.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Destination {
+    Place(FoundPlace),
+    /// A direction has a name and no place.  The address is empty, as for
+    /// a place that the watch knew.
+    Direction {
+        name: &'static str,
+        address: &'static str,
+    },
+}
+
+/// What a setup request asks the way to.
+enum Asked {
+    Place(FoundPlace),
+    Direction(Direction),
 }
 
 #[derive(Serialize)]
@@ -169,7 +191,7 @@ struct SetupAnswer {
     /// The place where the ways start, when the request named one.
     #[serde(skip_serializing_if = "Option::is_none")]
     origin: Option<FoundPlace>,
-    destination: FoundPlace,
+    destination: Destination,
     targets: Vec<Target>,
     /// What is wrong with the timetables that the targets come from.
     warnings: Vec<String>,
@@ -192,6 +214,7 @@ enum ApiError {
     NoOrigin,
     NoStopCovered,
     NoTimetable,
+    NoTrainThatWay,
     NoTransitRoute,
     NoWalkingRoute,
     PlaceSearchUnavailable,
@@ -233,6 +256,10 @@ impl IntoResponse for ApiError {
             ApiError::NoTimetable => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "this server has fetched no timetable yet",
+            ),
+            ApiError::NoTrainThatWay => (
+                StatusCode::NOT_FOUND,
+                "no station near the start has trains in that direction",
             ),
             ApiError::NoTransitRoute => (
                 StatusCode::NOT_FOUND,
@@ -398,6 +425,11 @@ async fn setup(
     if covered.is_empty() {
         return Err(ApiError::NoTimetable);
     }
+    // With `to` the words are the name of that place, whatever they say.
+    let direction = match params.to {
+        Some(_) => None,
+        None => direction_asked(destination_words),
+    };
 
     // The log lines leave out the words and the places: they say where a
     // user is and where the user goes.
@@ -411,14 +443,19 @@ async fn setup(
         }
     };
     let find_destination = async {
-        match params.to {
-            Some(place) => Ok(FoundPlace {
+        // A direction is no place to search for.
+        if let Some(direction) = direction {
+            return Ok(Asked::Direction(direction));
+        }
+        let found = match params.to {
+            Some(place) => FoundPlace {
                 name: destination_words.to_string(),
                 address: String::new(),
                 place,
-            }),
-            None => setup.places.find(destination_words, params.from).await,
-        }
+            },
+            None => setup.places.find(destination_words, params.from).await?,
+        };
+        Ok(Asked::Place(found))
     };
     let (origin, destination) = tokio::join!(find_origin, find_destination);
     // Both results are read before either error is returned: a failure
@@ -427,8 +464,36 @@ async fn setup(
     let origin = origin.map_err(|error| search_error(error, ApiError::NoOrigin));
     let destination = destination.map_err(|error| search_error(error, ApiError::NoDestination));
     let origin = origin?.map(|found| named(found, origin_words.unwrap_or_default()));
-    let destination = named(destination?, destination_words);
+    let destination = destination?;
     let start = origin.as_ref().map_or(params.from, |origin| origin.place);
+    let agencies: Vec<Agency<'_>> = covered
+        .iter()
+        .map(|agency| Agency {
+            code: &agency.code,
+            via: agency.via.as_deref(),
+            timetable: &agency.timetable,
+        })
+        .collect();
+    let destination = match destination {
+        Asked::Place(found) => named(found, destination_words),
+        Asked::Direction(direction) => {
+            // The timetables say which trains go that way, so the routing
+            // service is not asked.
+            let targets = targets_toward(direction, start, &agencies, &setup.colours.known());
+            if targets.is_empty() {
+                return Err(ApiError::NoTrainThatWay);
+            }
+            return Ok(Json(SetupAnswer {
+                origin,
+                destination: Destination::Direction {
+                    name: direction.word(),
+                    address: "",
+                },
+                warnings: warnings(setup, (state.clock)(), &targets),
+                targets,
+            }));
+        }
+    };
     // The ways that leave now can lack a line that runs at other times.
     let later = weekday_noon((state.clock)(), start);
     let ways = setup
@@ -445,14 +510,6 @@ async fn setup(
     if ways.leaving_now.is_empty() && ways.leaving_later.is_empty() {
         return Err(ApiError::NoTransitRoute);
     }
-    let agencies: Vec<Agency<'_>> = covered
-        .iter()
-        .map(|agency| Agency {
-            code: &agency.code,
-            via: agency.via.as_deref(),
-            timetable: &agency.timetable,
-        })
-        .collect();
     // The colours of this answer are taken in first, so a target has them.
     let (colours, kept) = setup
         .colours
@@ -470,23 +527,27 @@ async fn setup(
     if targets.is_empty() {
         return Err(ApiError::NoStopCovered);
     }
-    // A timetable that is missing can have cost a target, so its problem
-    // is told as well.
-    let warnings = setup
+    Ok(Json(SetupAnswer {
+        origin,
+        destination: Destination::Place(destination),
+        warnings: warnings(setup, (state.clock)(), &targets),
+        targets,
+    }))
+}
+
+/// The problems at `now` of the timetables that `targets` come from.  A
+/// timetable that is missing can have cost a target, so its problem is
+/// told as well.
+fn warnings(setup: &Setup, now: i64, targets: &[Target]) -> Vec<String> {
+    setup
         .timetables
-        .status((state.clock)())
+        .status(now)
         .into_iter()
         .filter(|status| {
             status.fetched.is_none() || targets.iter().any(|t| t.agency == status.agency)
         })
         .flat_map(|status| status.problems)
-        .collect();
-    Ok(Json(SetupAnswer {
-        origin,
-        destination,
-        targets,
-        warnings,
-    }))
+        .collect()
 }
 
 /// The setup call's error for a place search that failed.  A search that

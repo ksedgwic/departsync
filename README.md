@@ -30,7 +30,10 @@ user does not know.
   at a station, stop or dock that the user names, at the watch's
   position, or at another place that the user names and walks from.
   Then the user says where to go.  The app offers the stops and
-  lines that lead there, and a tap saves one as a target.
+  lines that lead there, and a tap saves one as a target.  The word
+  of a direction, such as `South`, in place of a destination gives
+  the trains that leave the nearest train station in that direction,
+  wherever they end.
 
 ## The parts
 
@@ -74,7 +77,9 @@ through the phone's connection or through its own.
   Google's Places API, and the start and the destination as positions
   to Google's Routes API.  For a line that the Routes API names a
   picture for, the server fetches the picture from the address in the
-  answer.  That request names the picture and nothing else.
+  answer.  That request names the picture and nothing else.  For a
+  direction in place of a destination the server sends Google only
+  the words for a start place that the user named, with the position.
 - The server writes neither the positions nor the words to its
   output.
 - The targets that the user sets up are saved on the watch only; the
