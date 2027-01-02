@@ -4,7 +4,8 @@ Five questions about how departsync is built: whether the watch app
 needs a phone app, where the project is developed and tested, how
 the server part is built, how the dial and the chooser show a stop
 and its departures, and what the setup says to a new user.  State of
-2026-12-31.
+2026-12-31.  Section 3 also has Ken's decisions of 2027-01-02 about
+a direction in place of a destination.
 
 - Each point is marked **Decided** or **Open**.  A decided point
   names who decided it and when.  Dates are UTC.
@@ -315,6 +316,31 @@ section holds the decisions behind them.
   names one for the three gates of the Ferry Building.  The
   timetables of AC Transit, Muni, SamTrans and the Golden Gate Ferry
   name none.  (Timetables fetched on 2026-12-29.)
+- The timetables that 511.org publishes name a direction for each
+  trip.  A file `directions.txt`, which GTFS does not have, holds a
+  word for each line and `direction_id`.  BART and Caltrain call
+  their trains `North` and `South`, and BART some trips of one line
+  `Outbound`.  The other agencies also use `East`, `West`,
+  `Inbound`, `Outbound` and `Clockwise`.  In all seven timetables
+  every trip has a word.  (Timetables fetched on 2026-12-29.)
+- BART's word belongs to the line, not to the way in which a train
+  leaves a station.  At 11 of BART's 50 stations, from Lake Merritt
+  to Milpitas, the trains of one word leave from two platforms in
+  opposite ways.  At Caltrain each platform has the trains of one
+  word.
+- At a bus stop the word does not tell the way.  At AC Transit's
+  stop Broadway & 19th St in Oakland seven lines leave toward the
+  south-west, and the file calls them `South`, `North`, `East` and
+  `West`.  A bus stop is one side of a street: at more than nine
+  stops in ten of AC Transit, Muni and SamTrans all buses leave
+  within 45 degrees of each other.
+- The departures call takes stops and lines, and no destination.
+  The watch app sends the user's words as the destination of a
+  setup, and it uses a target's destination as a name only.
+- The routing service's time from a station's entrance to the
+  platform was 89 to 137 seconds at seven BART stations and 97
+  seconds at San Francisco's Caltrain station, in the setups made up
+  to 2027-01-02.
 - A feed lists a trip's call at its last stop, where the vehicle
   arrives and takes nobody on.  At a ferry terminal the feed held a
   line's departures and its arrivals under one stop and one line.
@@ -578,6 +604,71 @@ section holds the decisions behind them.
   so a line of one street is in the targets of both neighbouring
   stops.  A target that is saved on the watch keeps its lines until
   it is set up again.
+
+- **Decided: the word of a direction is a destination of its own.**
+  (Ken, 2027-01-02)
+  Ken: at a station he wants every train of one direction in a
+  single view, "because that's how people in the area think of a
+  station".  His cases: the southbound Caltrain trains at San
+  Francisco, and the southbound trains at 19th Street Oakland, which
+  go to San Francisco and to San Jose.
+  Before, a user named a destination that every such train calls at.
+  From San Francisco's Caltrain station that is 22nd Street: all 123
+  southbound trips that start at San Francisco call there.  Ken
+  called that a workaround: the user has to find such a station
+  first.
+  The setup call now takes the word of a direction in place of a
+  destination, and the timetables say which trains go that way.  It
+  is built for BART and Caltrain first.  The watch app is unchanged.
+  As built: the words are north, south, east, west, inbound and
+  outbound, alone or with "bound" after them.  Any longer text names
+  a place, so "South San Francisco" is still searched for.  A train
+  is a trip of a subway or railway line.  Of each agency the setup
+  takes the station nearest to the start, within 2 km.  So "South"
+  at San Francisco's Caltrain station also offers the BART station
+  at Powell Street.  The station's platforms with trains of the word
+  are one target.  Its name is the word, and the dial reads "to
+  South".
+  As built: at the eleven BART stations from Lake Merritt to
+  Milpitas a direction gives two targets, one for each platform.
+  Platforms are one target only when their trains leave within 90
+  degrees of each other, measured to each train's next station.
+  Ken's development agent proposed it on 2027-01-02.
+  Open under it: the view for buses.  Ken asked whether a bus stop
+  can have the same view, and was not sure which view he wants
+  (2027-01-02).  The timetable's word does not work there; see the
+  facts.  The stop itself gives the direction, so such a trip would
+  hold every line of one stop.  Buses, trams and ferries keep a
+  destination for now.
+
+- **Decided: a target for a direction takes its entrance from the
+  routing service.**  (Ken, 2027-01-02)
+  With the timetables alone such a target had no entrance.  Its walk
+  ended at the platform's position, and the time from the entrance
+  to the platform was 0.  Ken asked whether the walk is counted as
+  for other trips.  Of the time from the entrance to the platform he
+  said: "I think it's sometimes significant, yes?"  The facts have
+  its size.
+  The setup call now asks the routing service for the ways from the
+  start to the last stop of one of the target's trains.  The ride
+  that starts on one of the target's platforms gives the target its
+  entrance, the time from there to the platform and the walk from
+  the start.
+  That last stop selects no trains.  Ken: "South" at 19th Street is
+  to be all southbound trains.  The target's platforms and lines
+  come from the timetable, as before.  Ken, when he saw that the
+  request serves the walk alone: "that is great".
+  As built: of the last stops of the target's trains the setup asks
+  for the one farthest from the platform.  It asks at the two times
+  of a setup, so a direction costs two routing requests for each of
+  its targets.  When a request fails, the setup fails.  A ride from
+  another platform of the station does not count.  A target whose
+  ways all begin with another ride, such as a bus to a station far
+  from the start, has no entrance.
+  Checked on 2027-01-02 on the installed server: "South" at 19th
+  Street Oakland gave one target with the platform of the southbound
+  trains, the Orange, Red and Yellow lines, an entrance, and 109
+  seconds from there to the platform.
 
 - **Decided: the agencies' logos are files on the server.**  (Ken,
   2026-12-28)

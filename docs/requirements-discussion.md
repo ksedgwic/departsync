@@ -3,9 +3,10 @@
 This file records what departsync is to do, from the design
 discussion up to 2026-12-27 17:00 UTC.  The part "Setting up a
 target" also has Ken's decisions of 2026-12-30 and 2026-12-31 about
-the words and the screens of the setup.  Decisions and requirements
-name the person who stated them.  Dates are UTC.  Open questions are
-listed separately.  None of them is decided.
+the words and the screens of the setup, and those of 2027-01-02
+about a direction in place of a destination.  Decisions and
+requirements name the person who stated them.  Dates are UTC.  Open
+questions are listed separately.  None of them is decided.
 
 How the app and the server are built is in
 [design-decisions.md](./design-decisions.md).  What was built is
@@ -143,6 +144,21 @@ what was built are in section 5 of
   question.  Ken: fine for now; something better may come later.
   (Ken, 2026-12-31)
 
+Ken decided the following on 2027-01-02.  The reasons and what was
+built are in section 3 of
+[design-decisions.md](./design-decisions.md).
+
+- The user can name a direction, such as "South", in place of a
+  destination.  The trip then holds every train that leaves the
+  station in that direction, wherever it ends.  (Ken, 2027-01-02)
+  Ken: that is how people in the area think of a station.  His
+  cases: the southbound Caltrain trains at San Francisco, and the
+  southbound trains at 19th Street Oakland.  Requirement 22 names
+  the same choice: rail lines one way from a station.
+  Built for BART and Caltrain.
+- Such a trip has the station's entrance and the time from there to
+  the platform, as a trip for a destination has.  (Ken, 2027-01-02)
+
 ## Requirements
 
 All stated by Ken on 2026-12-23.  The example: a user who is at work
@@ -242,6 +258,12 @@ Stated by Ken on 2026-12-23.
 - What a chooser button shows.  Raunaq suggested that a button need
   not show the lines.  As built it shows the destination and the
   lines.  Ken has not decided it as a separate point.
+- A direction for buses.  Ken asked whether a bus stop can have the
+  view that a direction gives at a train station, and was not sure
+  which view he wants (2027-01-02).  The timetables' word for a
+  direction does not tell the way at a bus stop.  The stop itself
+  does, so such a trip would hold every line of one stop.  Buses
+  keep a destination for now.
 - The walking pace.  After the first walk with the app, on
   2026-12-26, Ken found the user's time mostly right; another walker
   was a little faster.  Whether the pace is fitted to the user is
