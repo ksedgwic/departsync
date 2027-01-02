@@ -13,19 +13,21 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use tokio::task::JoinSet;
 
 use crate::access::AccessToken;
-use crate::colours::ColourStore;
+use crate::colours::{ColourStore, LineColours};
 use crate::departures::{Departure, departures_at_stops, set_colours};
 use crate::feed::{FeedSource, is_agency_code};
 use crate::logos::Logos;
 use crate::places::{FoundPlace, PlaceError, PlaceSource};
 use crate::setup::{
-    Agency, Target, colours_in_answer, direction_asked, targets, targets_toward, weekday_noon,
+    Agency, Target, colours_in_answer, direction_asked, targets, targets_toward, trains_toward,
+    weekday_noon,
 };
 use crate::timetable::Direction;
 use crate::timetables::{TimetableStatus, Timetables};
-use crate::transit::TransitSource;
+use crate::transit::{RideColour, TransitSource, Ways};
 use crate::walk::{Place, Walk, WalkError, WalkSource};
 
 /// The longest origin or destination that the setup call takes, in bytes.
@@ -477,12 +479,53 @@ async fn setup(
     let destination = match destination {
         Asked::Place(found) => named(found, destination_words),
         Asked::Direction(direction) => {
-            // The timetables say which trains go that way, so the routing
-            // service is not asked.
-            let targets = targets_toward(direction, start, &agencies, &setup.colours.known());
-            if targets.is_empty() {
+            // The timetables say which trains go that way.
+            let found = trains_toward(direction, start, &agencies);
+            if found.is_empty() {
                 return Err(ApiError::NoTrainThatWay);
             }
+            // The routing service names a station's entrance.  It is asked
+            // for the way to a place that the trains of each target go to.
+            // The requests are made at the same time, so they take no
+            // longer together than one timeout, and they end when the
+            // client goes away.
+            let later = weekday_noon((state.clock)(), start);
+            let mut asked = JoinSet::new();
+            for (index, trains) in found.iter().enumerate() {
+                let transit = setup.transit.clone();
+                let end = trains.end();
+                asked.spawn(async move { (index, transit.ways(start, end, later).await) });
+            }
+            // Every result is read before an error is returned, so each
+            // failure is written to the output.
+            let mut answers: Vec<Option<Ways>> = vec![None; found.len()];
+            while let Some(joined) = asked.join_next().await {
+                match joined {
+                    Ok((index, Ok(ways))) => answers[index] = Some(ways),
+                    Ok((_, Err(error))) => {
+                        let _ = writeln!(std::io::stderr(), "transit routes: {error}");
+                    }
+                    Err(_) => {
+                        let _ = writeln!(std::io::stderr(), "transit routes: a request stopped");
+                    }
+                }
+            }
+            // As for a destination, the call fails when a request fails:
+            // a target without its entrance would differ from the target
+            // of the same request a minute later.
+            let answers: Vec<Ways> = answers
+                .into_iter()
+                .collect::<Option<_>>()
+                .ok_or(ApiError::RoutingUnavailable)?;
+            let seen: Vec<RideColour> = answers
+                .iter()
+                .flat_map(|ways| ways.colours.iter().cloned())
+                .collect();
+            for reason in answers.iter().flat_map(|ways| &ways.unread_pictures) {
+                let _ = writeln!(std::io::stderr(), "line picture: {reason}");
+            }
+            let colours = learn_colours(setup, &seen, &agencies).await;
+            let targets = targets_toward(direction, &found, &answers, &colours);
             return Ok(Json(SetupAnswer {
                 origin,
                 destination: Destination::Direction {
@@ -511,13 +554,7 @@ async fn setup(
         return Err(ApiError::NoTransitRoute);
     }
     // The colours of this answer are taken in first, so a target has them.
-    let (colours, kept) = setup
-        .colours
-        .learn(colours_in_answer(&ways.colours, &agencies))
-        .await;
-    if let Err(error) = kept {
-        let _ = writeln!(std::io::stderr(), "line colours: {error}");
-    }
+    let colours = learn_colours(setup, &ways.colours, &agencies).await;
     let targets = targets(
         &[&ways.leaving_now, &ways.leaving_later],
         &agencies,
@@ -533,6 +570,16 @@ async fn setup(
         warnings: warnings(setup, (state.clock)(), &targets),
         targets,
     }))
+}
+
+/// Takes the colours `seen` in answers of the routing service into the
+/// store, and returns all colours that the store holds after that.
+async fn learn_colours(setup: &Setup, seen: &[RideColour], agencies: &[Agency<'_>]) -> LineColours {
+    let (colours, kept) = setup.colours.learn(colours_in_answer(seen, agencies)).await;
+    if let Err(error) = kept {
+        let _ = writeln!(std::io::stderr(), "line colours: {error}");
+    }
+    colours
 }
 
 /// The problems at `now` of the timetables that `targets` come from.  A

@@ -279,7 +279,8 @@ that lead from the one to the other.
   searches for both places near it.  The position is not rounded, as
   in a walk request.  The word of a direction, such as `South`, is a
   destination like any other for the app.  The server searches for
-  no place then and makes the targets from its timetables.
+  no place then: it takes the trains from its timetables and asks its
+  routing service for the station's entrance.
 - The answer names the destination that the server found, under
   `Ride to` and with its address, so that the user sees a wrong
   place before a tap.  A direction has no address.  With a start place that the user named, it

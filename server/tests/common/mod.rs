@@ -43,6 +43,16 @@ impl Files {
         self
     }
 
+    /// These files with `rows` after the last row of the file `name`.
+    pub fn with_rows(mut self, name: &str, rows: &str) -> Self {
+        for (known, text) in &mut self.0 {
+            if *known == name {
+                text.push_str(rows);
+            }
+        }
+        self
+    }
+
     /// These files without the file `name`.
     pub fn without(mut self, name: &str) -> Self {
         self.0.retain(|(known, _)| *known != name);

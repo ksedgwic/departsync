@@ -925,6 +925,54 @@ fn a_line_whose_trains_end_at_different_stations_is_listed_once() {
         trains(&timetable, Direction::South, at_san_francisco),
         [(vec!["70012"], vec!["Local Weekday", "Express"])]
     );
+    // The entry names the last stop of the trains that go farther.
+    let found = timetable.trains_toward(Direction::South, at_san_francisco, REACH);
+    assert_eq!(found[0].end.id, "70042");
+}
+
+#[test]
+fn an_entry_names_the_farthest_of_the_last_stops_of_its_trains() {
+    let ends = |timetable: &Timetable, direction: Direction, from: Place| -> Vec<String> {
+        let found = timetable.trains_toward(direction, from, REACH);
+        found.iter().map(|trains| trains.end.id.clone()).collect()
+    };
+
+    // The northbound trains at 19th Street end at Richmond and at
+    // Rockridge, which is nearer.
+    let timetable = read(&bart());
+    let at_19th_street = place(37.808, -122.2687);
+    assert_eq!(
+        ends(&timetable, Direction::North, at_19th_street),
+        ["904601"]
+    );
+    assert_eq!(
+        ends(&timetable, Direction::South, at_19th_street),
+        ["900102"]
+    );
+
+    // The trains toward Rockridge, which leave from the second platform
+    // of the entry, go on to a last stop that is farther than Richmond.
+    let files = bart()
+        .with_rows("stops.txt", "909103,The End of the Line,38.5,-122.0,0,\n")
+        .with_rows("stop_times.txt", "yellow-n,08:40:00,08:40:00,909103,5\n");
+    let timetable = read(&files);
+    assert_eq!(
+        ends(&timetable, Direction::North, at_19th_street),
+        ["909103"]
+    );
+
+    // At Lake Merritt each entry has the last stop of its own trains: at
+    // Fruitvale, at West Oakland and at 12th Street.
+    let timetable = read(&bart_at_lake_merritt());
+    let at_lake_merritt = place(37.7973, -122.2652);
+    assert_eq!(
+        ends(&timetable, Direction::South, at_lake_merritt),
+        ["902201", "901101"]
+    );
+    assert_eq!(
+        ends(&timetable, Direction::North, at_lake_merritt),
+        ["902201", "900101"]
+    );
 }
 
 #[test]

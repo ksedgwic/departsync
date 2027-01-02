@@ -18,11 +18,12 @@ use departsync_server::feed::FeedSource;
 use departsync_server::logos::Logos;
 use departsync_server::places::PlaceSource;
 use departsync_server::setup::{
-    Agency, colours_in_answer, direction_asked, stop_rows, targets, targets_toward, weekday_noon,
+    Agency, colours_in_answer, direction_asked, stop_rows, targets, targets_toward, trains_toward,
+    weekday_noon,
 };
 use departsync_server::timetable::{Direction, Timetable};
 use departsync_server::timetables::Timetables;
-use departsync_server::transit::{Ride, RideColour, TransitSource};
+use departsync_server::transit::{Entrance, Ride, RideColour, TransitSource, WalkToRide, Ways};
 use departsync_server::walk::Place;
 use serde_json::{Value, json};
 
@@ -60,6 +61,13 @@ const STATION_19TH: (f64, f64) = (37.8077665, -122.2689671);
 
 /// An entrance of that station.
 const ENTRANCE: (f64, f64) = (37.808983, -122.26786);
+
+/// Another entrance of that station.
+const ENTRANCE_A1: (f64, f64) = (37.8075, -122.2695);
+
+/// The platform at 12th Street at which the southbound trains of the BART
+/// timetable end.
+const PLATFORM_900102: (f64, f64) = (37.803471, -122.271589);
 
 /// The entrance as the Routes API writes it.
 const ENTRANCE_AS_GIVEN: (f64, f64) = (37.808983, -122.26785999999998);
@@ -390,7 +398,14 @@ fn line_12_after_a_walk() -> Value {
 /// St & 2nd St with a walk of 110 seconds at the end at the later time.  46
 /// has line 12 now and an error status for the later time, and 47 has them
 /// the other way round.  48 has line 12 at both times, and each of its two
-/// requests gets its answer only when the other has arrived as well.
+/// requests gets its answer only when the other has arrived as well.  49
+/// has no way now, and at the later time BART toward the south from 19th
+/// Street, with a colour, after a walk of 300 seconds and an entrance of 84
+/// seconds.  50 has BART toward the south from 19th Street through an
+/// entrance of 130 seconds now, and through another one of 84 seconds at
+/// the later time.  51 has BART toward the south from 19th Street through
+/// an entrance of 84 seconds at both times, and each of its requests gets
+/// its answer 50 milliseconds after four requests have arrived.
 async fn routing_service(
     State(asked): State<Asked>,
     headers: HeaderMap,
@@ -422,6 +437,18 @@ async fn routing_service(
         if waited.is_err() {
             return (StatusCode::INTERNAL_SERVER_ERROR, String::new());
         }
+    }
+    if to == Some(51.0) {
+        let all_arrive = async {
+            while asked.lock().unwrap().len() < 4 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let waited = tokio::time::timeout(Duration::from_secs(2), all_arrive).await;
+        if waited.is_err() {
+            return (StatusCode::INTERNAL_SERVER_ERROR, String::new());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
     // The stand-in has the pictures as well.  The Routes API writes the
     // address of a picture without a scheme.
@@ -669,6 +696,20 @@ async fn routing_service(
         Some(46.0) if later => return (StatusCode::INTERNAL_SERVER_ERROR, String::new()),
         Some(47.0) if !later => return (StatusCode::INTERNAL_SERVER_ERROR, String::new()),
         Some(46.0..=48.0) => json!({"routes": [line_12_after_a_walk()]}),
+        Some(49.0) if !later => json!({}),
+        Some(49.0) => one_way(&[
+            walk_step("Walk to 19th St. Oakland", "300s", FROM),
+            walk_step("Take entrance A1", "84s", ENTRANCE_A1),
+            bart_ride("Orange-S", Some("#f29131"), STATION_19TH, STATION_12TH),
+        ]),
+        Some(50.0) if !later => one_way(&[
+            walk_step("Take entrance B4", "130s", ENTRANCE),
+            bart_ride("Orange-S", None, STATION_19TH, STATION_12TH),
+        ]),
+        Some(50.0 | 51.0) => one_way(&[
+            walk_step("Take entrance A1", "84s", ENTRANCE_A1),
+            bart_ride("Red-S", None, STATION_19TH, STATION_12TH),
+        ]),
         Some(latitude) if latitude == RICHMOND.0 => ways_to_richmond(),
         _ => ways_to_jack_london(),
     };
@@ -751,6 +792,43 @@ async fn start_with(
         routes_asked,
         pictures_asked,
     }
+}
+
+/// The server with `files` as the timetable of BART and no other, on a day
+/// in October.
+async fn start_with_bart(files: common::Files) -> Started {
+    let places_asked = Asked::default();
+    let routes_asked = Asked::default();
+    let pictures_asked = Asked::default();
+    let service = serve(services(&places_asked, &routes_asked, &pictures_asked)).await;
+    let timetables = Timetables::from_setting("BA=BART").unwrap();
+    let timetable = Timetable::from_zip(&files.zip()).unwrap();
+    timetables.put("BA", timetable, IN_OCTOBER);
+    let server = start_server(Some(setup_with(service, timetables)), || IN_OCTOBER, None).await;
+    Started {
+        server,
+        places_asked,
+        routes_asked,
+        pictures_asked,
+    }
+}
+
+/// BART's timetable with southbound trains that go on from 12th Street to
+/// a last stop at the latitude `latitude`.  For a direction the routing
+/// service is asked for the way to the last stop of a train, so the
+/// latitude chooses the answer of the stand-in.
+fn bart_ending_at(latitude: f64) -> common::Files {
+    bart()
+        .with_rows(
+            "stops.txt",
+            &format!("909102,The End of the Line,{latitude:.1},-122.3,0,\n"),
+        )
+        .with_rows(
+            "stop_times.txt",
+            "orange-s,08:45:00,08:45:00,909102,5\n\
+             red-s,08:55:00,08:55:00,909102,5\n\
+             yellow-s,08:34:00,08:34:00,909102,5\n",
+        )
 }
 
 /// The server of `start` with `colours` as its store of line colours.
@@ -1824,7 +1902,7 @@ async fn does_not_follow_a_redirect_of_the_place_search_or_the_routing_service()
 }
 
 /// The target for the southbound trains at 19th Street, as the timetable
-/// alone gives it.
+/// alone gives it: without a ride of the routing service.
 fn bart_target_southbound() -> Value {
     json!({
         "stop": ["19th Street", "Oakland"],
@@ -1845,21 +1923,199 @@ fn bart_target_southbound() -> Value {
 }
 
 #[tokio::test]
-async fn a_direction_gives_the_trains_of_the_nearest_station_and_asks_no_service() {
+async fn a_direction_gives_the_trains_of_the_nearest_station_and_the_entrance_of_a_ride_there() {
     let started = start().await;
     let (status, answer) = post_setup(started.server, request_for("South")).await;
 
+    // The stand-in answers with the ways to Jack London Square.  One of
+    // them starts on the southbound platform, after a walk of 240 seconds
+    // and through an entrance.
+    let mut target = bart_target_southbound();
+    target["entrance"] = json!({"latitude": ENTRANCE.0, "longitude": ENTRANCE.1});
+    target["secondsToPlatform"] = json!(130);
+    target["walkSeconds"] = json!(370);
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         answer,
         json!({
             "destination": {"name": "South", "address": ""},
-            "targets": [bart_target_southbound()],
+            "targets": [target],
             "warnings": [],
         })
     );
     assert_eq!(line_ids(&answer, 0), ["Orange-S", "Red-S", "Yellow-S"]);
-    assert_eq!(started.asked(), (0, 0));
+
+    // No place is searched for.  The ways are asked for from the start to
+    // the last stop of the southbound trains, for now and for the next
+    // noon of a weekday.
+    assert_eq!(started.asked(), (0, 2));
+    let ways = json!({
+        "origin": {"location": lat_lng(FROM)},
+        "destination": {"location": lat_lng(PLATFORM_900102)},
+        "travelMode": "TRANSIT",
+        "computeAlternativeRoutes": true,
+        "languageCode": "en",
+    });
+    let mut ways_at_noon = ways.clone();
+    ways_at_noon["departureTime"] = json!("2026-10-01T20:00:00Z");
+    assert_eq!(started.routes_asked(), [ways, ways_at_noon]);
+}
+
+#[tokio::test]
+async fn a_ride_from_another_platform_of_the_station_gives_a_direction_no_entrance() {
+    // The stand-in answers with the ways to Jack London Square.  Their
+    // ride by BART starts on the southbound platform.
+    let started = start().await;
+    let (status, answer) = post_setup(started.server, request_for("North")).await;
+    assert_eq!(status, StatusCode::OK);
+    let target = &answer["targets"][0];
+    assert_eq!(target["stopIds"], json!(["900201", "900203"]));
+    // The first platform.
+    assert_eq!(
+        target["entrance"],
+        json!({"latitude": 37.808065, "longitude": -122.26872})
+    );
+    assert_eq!(target["secondsToPlatform"], 0);
+    assert_eq!(target.get("walkSeconds"), None);
+
+    // A ride toward Richmond through an entrance.
+    let started = start_with_bart(bart_ending_at(15.0)).await;
+    let (status, answer) = post_setup(started.server, request_for("South")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"], json!([bart_target_southbound()]));
+}
+
+#[tokio::test]
+async fn a_direction_without_a_ride_from_its_platform_has_no_entrance() {
+    // No way, a way on foot only, a bus at the later time only, and a line
+    // of an agency without a timetable.
+    for latitude in [1.0, 4.0, 43.0, 5.0] {
+        let started = start_with_bart(bart_ending_at(latitude)).await;
+        let (status, answer) = post_setup(started.server, request_for("South")).await;
+        assert_eq!(status, StatusCode::OK, "{latitude}");
+        assert_eq!(
+            answer["targets"],
+            json!([bart_target_southbound()]),
+            "{latitude}"
+        );
+        assert_eq!(started.asked(), (0, 2), "{latitude}");
+    }
+}
+
+#[tokio::test]
+async fn a_direction_has_the_walk_of_the_ride_from_its_platform() {
+    // The ride starts after a walk of 900 seconds and 1100 metres, and the
+    // routing service names no entrance.
+    let started = start_with_bart(bart_ending_at(42.0)).await;
+    let (status, answer) = post_setup(started.server, request_for("South")).await;
+    let mut target = bart_target_southbound();
+    target["walkSeconds"] = json!(900);
+    target["walkMetres"] = json!(1100);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"], json!([target]));
+
+    // A walk of 240 seconds and 310 metres, and an entrance of 130 seconds
+    // and 40 metres.  The way before it is by bus.
+    let started = start_with_bart(bart_ending_at(39.0)).await;
+    let (status, answer) = post_setup(started.server, request_for("South")).await;
+    let mut target = bart_target_southbound();
+    target["entrance"] = json!({"latitude": ENTRANCE.0, "longitude": ENTRANCE.1});
+    target["secondsToPlatform"] = json!(130);
+    target["walkSeconds"] = json!(370);
+    target["walkMetres"] = json!(350);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"], json!([target]));
+}
+
+#[tokio::test]
+async fn the_ride_of_a_direction_that_leaves_now_comes_before_one_of_the_later_time() {
+    let through = |entrance: (f64, f64), seconds: u32, walk: u32| {
+        let mut target = bart_target_southbound();
+        target["entrance"] = json!({"latitude": entrance.0, "longitude": entrance.1});
+        target["secondsToPlatform"] = json!(seconds);
+        target["walkSeconds"] = json!(walk);
+        target
+    };
+
+    let started = start_with_bart(bart_ending_at(50.0)).await;
+    let (status, answer) = post_setup(started.server, request_for("South")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"], json!([through(ENTRANCE, 130, 130)]));
+
+    // No way leaves now.  The ride of the later time has a colour, and the
+    // target has it.
+    let started = start_with_bart(bart_ending_at(49.0)).await;
+    let (status, answer) = post_setup(started.server, request_for("South")).await;
+    let mut target = through(ENTRANCE_A1, 84, 384);
+    target["lines"]["Orange-S"]["colour"] = json!("#f29131");
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"], json!([target]));
+}
+
+#[tokio::test]
+async fn a_direction_fails_when_the_routing_service_fails() {
+    // An error status, a body that is not JSON, and an error status for
+    // one of the two times.
+    for latitude in [2.0, 3.0, 46.0, 47.0] {
+        let started = start_with_bart(bart_ending_at(latitude)).await;
+        assert_error(
+            &started,
+            request_for("South"),
+            StatusCode::BAD_GATEWAY,
+            "the routing service could not be asked",
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn the_targets_of_a_direction_each_take_the_answer_to_their_own_request() {
+    // The timetable calls the trains toward Rockridge southbound as well.
+    // They leave 19th Street the other way, so the direction has two
+    // targets.
+    let files = bart_ending_at(51.0).with(
+        "directions.txt",
+        "route_id,direction_id,direction\n\
+         Orange-N,0,North\n\
+         Orange-S,1,South\n\
+         Red-N,0,North\n\
+         Red-S,1,South\n\
+         Yellow-N,0,South\n\
+         Yellow-S,1,South\n",
+    );
+    let started = start_with_bart(files).await;
+    let (status, answer) = post_setup(started.server, request_for("South")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["targets"].as_array().unwrap().len(), 2);
+
+    // The answer to the first target's request comes last.  Its ride
+    // starts on the first target's platform.  The ways to Rockridge are
+    // those to Jack London Square, whose ride starts there too.
+    let first = &answer["targets"][0];
+    assert_eq!(first["stopIds"], json!(["900202"]));
+    assert_eq!(
+        first["entrance"],
+        json!({"latitude": ENTRANCE_A1.0, "longitude": ENTRANCE_A1.1})
+    );
+    assert_eq!(first["secondsToPlatform"], 84);
+    let second = &answer["targets"][1];
+    assert_eq!(second["stopIds"], json!(["900203"]));
+    assert_eq!(line_ids(&answer, 1), ["Yellow-N"]);
+    assert_eq!(second["secondsToPlatform"], 0);
+    assert_eq!(second.get("walkSeconds"), None);
+
+    // Each target has its two requests, to the last stop of its trains.
+    let mut ends: Vec<f64> = started
+        .routes_asked()
+        .iter()
+        .map(|asked| {
+            asked["destination"]["location"]["latLng"]["latitude"]
+                .as_f64()
+                .unwrap()
+        })
+        .collect();
+    ends.sort_by(f64::total_cmp);
+    assert_eq!(ends, [37.844725, 37.844725, 51.0, 51.0]);
 }
 
 #[tokio::test]
@@ -1892,7 +2148,8 @@ async fn the_platforms_of_a_direction_are_one_target_with_the_name_of_the_statio
             "{words}"
         );
     }
-    assert_eq!(started.asked(), (0, 0));
+    // The words are not searched for.
+    assert_eq!(started.asked(), (0, 10));
 }
 
 #[tokio::test]
@@ -1963,11 +2220,15 @@ async fn the_station_of_a_direction_is_the_one_nearest_to_the_origin() {
     assert_eq!(answer["targets"][0]["stopIds"], json!(["904602"]));
     assert_eq!(line_ids(&answer, 0), ["Orange-S", "Red-S"]);
     // The origin is searched for, and the direction is not.
-    assert_eq!(started.asked(), (1, 0));
+    assert_eq!(started.asked(), (1, 2));
     assert_eq!(
         started.places_asked.lock().unwrap()[0]["textQuery"],
         "Richmond"
     );
+    // The ways start at the origin.
+    for asked in started.routes_asked() {
+        assert_eq!(asked["origin"], json!({"location": lat_lng(RICHMOND)}));
+    }
 }
 
 #[tokio::test]
@@ -1993,8 +2254,10 @@ async fn a_direction_without_a_train_near_the_start_finds_nothing() {
     };
     let (status, answer) = post_setup(started.server, from(-122.2462)).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(answer["targets"], json!([bart_target_southbound()]));
+    assert_eq!(answer["targets"][0]["stopIds"], json!(["900202"]));
     assert_error(&started, from(-122.2455), not_found, reason).await;
+    // The routing service is asked only for a station that is found.
+    assert_eq!(started.asked(), (1, 2));
 }
 
 #[tokio::test]
@@ -2063,7 +2326,8 @@ fn the_targets_of_a_direction_are_in_the_order_of_their_stations_from_the_start(
     // A place 300 m north of Lake Merritt.  The nearest platform of the
     // first timetable is at 12th Street, 620 m away.
     let start = place((37.8, -122.266));
-    let found = targets_toward(Direction::North, start, &agencies, &LineColours::default());
+    let trains = trains_toward(Direction::North, start, &agencies);
+    let found = targets_toward(Direction::North, &trains, &[], &LineColours::default());
 
     let seen: Vec<(&str, &str, &str)> = found
         .iter()
@@ -2093,6 +2357,92 @@ fn the_targets_of_a_direction_are_in_the_order_of_their_stations_from_the_start(
 }
 
 #[test]
+fn a_target_of_a_direction_takes_the_entrance_from_the_answer_for_its_own_trains() {
+    let bart = Timetable::from_zip(&bart().zip()).unwrap();
+    let at_lake_merritt = Timetable::from_zip(&bart_at_lake_merritt().zip()).unwrap();
+    let agencies = [
+        Agency {
+            code: "BA",
+            via: Some("BART"),
+            timetable: &bart,
+        },
+        Agency {
+            code: "LM",
+            via: None,
+            timetable: &at_lake_merritt,
+        },
+    ];
+    // A place 300 m north of Lake Merritt: two targets there, and one at
+    // 12th Street.
+    let start = place((37.8, -122.266));
+    let trains = trains_toward(Direction::North, start, &agencies);
+
+    let lake_merritt = (37.7973, -122.2652);
+    let ride = |line: &str, from: (f64, f64), to: (f64, f64), seconds_to_platform: u32| Ride {
+        agency: "Bay Area Rapid Transit".to_string(),
+        line: line.to_string(),
+        vehicle: "SUBWAY".to_string(),
+        from: place(from),
+        to: place(to),
+        entrance: Some(Entrance {
+            place: place(ENTRANCE_AS_GIVEN),
+            seconds_to_platform,
+        }),
+        seconds_from_last_stop: Some(0),
+        walk_to_ride: Some(WalkToRide {
+            seconds: 300,
+            metres: Some(350),
+        }),
+    };
+    let answers = [
+        Ways::default(),
+        // The Orange line toward 12th Street leaves the second platform.
+        // The ride before it is of another agency.
+        Ways {
+            leaving_later: vec![
+                Ride {
+                    agency: "A Shuttle Company".to_string(),
+                    ..ride("Orange-N", lake_merritt, STATION_12TH, 55)
+                },
+                ride("Orange-N", lake_merritt, STATION_12TH, 89),
+            ],
+            ..Ways::default()
+        },
+        // The first timetable has no Blue line.
+        Ways {
+            leaving_now: vec![
+                ride("Blue-N", lake_merritt, (37.7748, -122.2241), 89),
+                ride("Orange-N", STATION_12TH, STATION_19TH, 137),
+            ],
+            ..Ways::default()
+        },
+    ];
+    let found = targets_toward(Direction::North, &trains, &answers, &LineColours::default());
+
+    // The platform, the entrance, the time to the platform and the walk.
+    let seen: Vec<_> = found
+        .iter()
+        .map(|target| {
+            (
+                target.stop_id.as_str(),
+                target.entrance,
+                target.seconds_to_platform,
+                target.walk_seconds,
+                target.walk_metres,
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("902101", place((37.797296, -122.265287)), 0, None, None),
+            ("902102", place(ENTRANCE), 89, Some(300), Some(350)),
+            ("900101", place(ENTRANCE), 137, Some(300), Some(350)),
+        ]
+    );
+}
+
+#[test]
 fn a_target_of_one_platform_has_its_name_and_one_of_several_the_name_of_the_station() {
     let at_san_francisco = place((37.7764, -122.3949));
     let southbound = |files: common::Files| {
@@ -2102,8 +2452,8 @@ fn a_target_of_one_platform_has_its_name_and_one_of_several_the_name_of_the_stat
             via: Some("Caltrain"),
             timetable: &timetable,
         }];
-        let colours = LineColours::default();
-        let mut found = targets_toward(Direction::South, at_san_francisco, &agencies, &colours);
+        let trains = trains_toward(Direction::South, at_san_francisco, &agencies);
+        let mut found = targets_toward(Direction::South, &trains, &[], &LineColours::default());
         assert_eq!(found.len(), 1);
         found.remove(0)
     };

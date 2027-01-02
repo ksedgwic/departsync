@@ -268,6 +268,9 @@ pub struct Trains<'a> {
     pub stops: Vec<&'a Stop>,
     /// Their lines, in the order of the timetable.
     pub lines: Vec<&'a Line>,
+    /// The last stop of one of these trains: of the last stops of them
+    /// all, the one that is farthest from the first platform.
+    pub end: &'a Stop,
 }
 
 #[derive(Debug)]
@@ -1017,13 +1020,17 @@ impl Timetable {
     /// joins the first entry whose trains all leave within that angle of
     /// its own trains.
     ///
+    /// Each entry names the last stop of one of its trains.  The way there
+    /// from the station begins with one of these trains, or with another
+    /// train from one of these platforms.
+    ///
     /// Empty when no train leaves the station in the direction, and for a
     /// timetable that names no directions.
     pub fn trains_toward(&self, direction: Direction, from: Place, reach: f64) -> Vec<Trains<'_>> {
         // Each call at which a train takes riders on and goes on to
-        // another station: the stop, the line, the train's direction and
-        // the way in which it leaves.
-        let mut leaving: Vec<(u32, usize, Option<Direction>, f64)> = Vec::new();
+        // another station: the stop, the line, the train's direction, the
+        // way in which it leaves and its last stop.
+        let mut leaving: Vec<(u32, usize, Option<Direction>, f64, u32)> = Vec::new();
         for (index, line) in self.lines.iter().enumerate() {
             if !line.train {
                 continue;
@@ -1038,7 +1045,10 @@ impl Timetable {
                             self.stops[call.stop as usize].place,
                             self.stops[next.stop as usize].place,
                         );
-                        leaving.push((call.stop, index, pattern.direction, way));
+                        // The calls from `n + 1` on are not empty: `next`
+                        // is one of them.
+                        let end = pattern.calls.last().map_or(next.stop, |last| last.stop);
+                        leaving.push((call.stop, index, pattern.direction, way, end));
                     }
                 }
             }
@@ -1052,22 +1062,30 @@ impl Timetable {
             return Vec::new();
         };
 
+        /// What the trains of the direction give one platform: their
+        /// lines, the ways in which they leave and their last stops.
+        #[derive(Default)]
+        struct Platform {
+            lines: Vec<usize>,
+            ways: Vec<f64>,
+            ends: Vec<u32>,
+        }
         // The station's platforms with a train in the direction, in the
-        // order of the timetable, each with the lines and the ways of
-        // these trains.
-        let mut platforms: BTreeMap<u32, (Vec<usize>, Vec<f64>)> = BTreeMap::new();
-        for &(stop, line, of_train, way) in &leaving {
+        // order of the timetable.
+        let mut platforms: BTreeMap<u32, Platform> = BTreeMap::new();
+        for &(stop, line, of_train, way, end) in &leaving {
             if of_train == Some(direction) && self.is_same_station(stop, nearest) {
-                let (lines, ways) = platforms.entry(stop).or_default();
-                lines.push(line);
-                ways.push(way);
+                let platform = platforms.entry(stop).or_default();
+                platform.lines.push(line);
+                platform.ways.push(way);
+                platform.ends.push(end);
             }
         }
         let mut entries: Vec<Vec<u32>> = Vec::new();
-        for (&stop, (_, ways)) in &platforms {
+        for (&stop, platform) in &platforms {
             let same_way = |other: &u32| {
-                let (_, others) = &platforms[other];
-                ways.iter().all(|&a| {
+                let others = &platforms[other].ways;
+                platform.ways.iter().all(|&a| {
                     others
                         .iter()
                         .all(|&b| degrees_apart(a, b) <= SAME_WAY_DEGREES)
@@ -1083,11 +1101,22 @@ impl Timetable {
             .map(|stops| {
                 let mut lines: Vec<usize> = stops
                     .iter()
-                    .flat_map(|stop| platforms[stop].0.iter().copied())
+                    .flat_map(|stop| platforms[stop].lines.iter().copied())
                     .collect();
                 lines.sort_unstable();
                 lines.dedup();
+                // An entry has a platform, and a platform has a train.  Of
+                // two last stops that are equally far the first of the
+                // timetable is taken.
+                let first = self.stops[stops[0] as usize].place;
+                let far = |stop: u32| metres_between(first, self.stops[stop as usize].place);
+                let end = stops
+                    .iter()
+                    .flat_map(|stop| platforms[stop].ends.iter().copied())
+                    .min_by(|&a, &b| far(b).total_cmp(&far(a)).then(a.cmp(&b)))
+                    .unwrap_or(stops[0]);
                 Trains {
+                    end: &self.stops[end as usize],
                     stops: stops
                         .into_iter()
                         .map(|stop| &self.stops[stop as usize])

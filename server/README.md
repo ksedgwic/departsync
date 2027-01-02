@@ -26,8 +26,9 @@ start at a place that the user names.  Google names a stop by its
 position and a line by its name.  The server looks both up in the
 agency's timetable, which gives the ids that the live feed uses.
 For the word of a direction in place of a destination, such as
-`South`, the targets come from the timetables alone: the trains that
-leave the nearest station in that direction.
+`South`, the timetables give the targets: the trains that leave the
+nearest station in that direction.  The Routes API names the
+station's entrance.
 
 A client shows an agency's logo with the name of a stop.  The server
 holds the logos as files, so a logo for another agency needs no new
@@ -101,8 +102,10 @@ Without `DEPARTSYNC_ACCESS_TOKEN_FILE` the server answers anyone who
 reaches it.  That suits a server that listens only on its own machine.
 Each request to the walk call makes one request to the Routes API,
 and each request to the setup call makes at most two to the Places
-API and two to the Routes API.  They count against the key's quota,
-so a server that others can reach needs the token.
+API and two to the Routes API.  A setup for a direction makes two
+requests to the Routes API for each of its targets.  They count
+against the key's quota, so a server that others can reach needs the
+token.
 
 With the token, a request has to carry it in a header:
 
@@ -475,8 +478,9 @@ them: `south`, `Northbound`, `east bound`.  Any other words name a
 place, and so does such a word in a request with `to`.
 
 The server asks the Places API for the origin when the request has
-one, and for nothing else.  It makes the targets from the timetables
-in these steps:
+one, and not for the direction.  It makes the targets in these
+steps.  The timetables give the trains, and the Routes API the
+entrance:
 
 1. A train is a trip of a line with `route_type` 1 or 2 in
    `routes.txt`: a subway or a metro, or a railway.  In the
@@ -509,6 +513,23 @@ in these steps:
    degrees of each other.  In BART's timetable of December 2026 a
    direction has two targets at the eleven stations from Lake Merritt
    to Milpitas, and at no other station.
+6. The Routes API names a station's entrance in a way that starts
+   there.  For each target the server asks it for the ways by public
+   transit from the place where the user starts to the last stop of
+   one of the target's trains: of the last stops of these trains the
+   one farthest from the target's first platform.  It asks for the
+   ways of two times, as for a destination.  The server looks each
+   way's first ride up in the timetable, as for a destination.  The
+   first ride that starts on one of the target's platforms gives the
+   target its entrance, the time from there to the platform and the
+   walk from the start.  The ways that leave now come before those of
+   the later time.  A ride from another platform of the station does
+   not count: the time to the platform is that of the ride's own
+   platform.
+7. A target without such a ride has no entrance: the walk ends at its
+   first platform.  That is so when the Routes API finds no way, and
+   when each way begins with another ride, such as a bus to the
+   station for a user who starts far from it.
 
 The answer has the form of the answer for a destination, with these
 differences:
@@ -522,15 +543,19 @@ differences:
 | `destination` (of a target) | The direction's word. |
 | `stopIds` | The `stop_id` of each platform of the target, in the order of the timetable. |
 | `lines` | The lines of the trains of the direction, in the order of the timetable, with `colour` and `name` as for a destination. |
-| `entrance` | The first platform of the target: no routing service names an entrance. |
-| `secondsToPlatform` | 0. |
-| `walkSeconds`, `walkMetres` | Left out. |
+| `entrance` | The entrance of the ride of step 6, as for a destination.  Without such a ride it is the first platform of the target. |
+| `secondsToPlatform` | The time from that entrance to the platform.  Without such a ride it is 0. |
+| `walkSeconds`, `walkMetres` | The walk before the ride of step 6, as for a destination.  Left out without such a ride. |
 
-When no target comes of these steps, the answer has status 404 and
+When the timetables give no target, the answer has status 404 and
 the sentence `no station near the start has trains in that
-direction`.  The other errors are those of a destination.
+direction`, and the Routes API is not asked.  When a request to the
+Routes API fails, the answer has status 502, as for a destination.
+The other errors are those of a destination.
 
-A request for a direction without an origin sends nothing to Google.
+For a direction the server sends the Routes API the place where the
+user starts and the position of a train's last stop.  It sends the
+direction's word to no service.
 
 ## Line colours
 
@@ -823,9 +848,12 @@ agency and whoever runs the server.
   `directions.txt`: at AC Transit's stop Broadway & 19th St in
   Oakland seven lines leave toward the south-west, and the file calls
   them `South`, `North`, `East` and `West`.
-- A target for a direction has no entrance and no time to the
-  platform, and the answer has no walk to it.  The walk ends at the
-  target's first platform.
+- A target for a direction has an entrance and a time to the platform
+  only when a way of the Routes API from the start begins with a
+  train from one of the target's platforms.  For a user who starts
+  far from the station the way begins with a bus or with another
+  train.  The walk of that target ends at its first platform, and the
+  way from the entrance to the platform is not counted.
 - A direction gives one station of each agency, the nearest.  A
   station that is a little farther is offered only when the user
   names it as the origin.

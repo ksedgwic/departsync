@@ -1,12 +1,13 @@
 //! Makes targets for the watch app: from the ways that a routing service
-//! found to a destination, or from the timetables for a direction.
+//! found to a destination, or from the timetables for a direction, with
+//! the entrance that the routing service names.
 
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
 use crate::colours::{LineColours, shows_on_black};
-use crate::timetable::{Boarding, Direction, Line, Stop, Timetable, metres_between};
-use crate::transit::{Ride, RideColour};
+use crate::timetable::{Boarding, Direction, Line, Stop, Timetable, Trains, metres_between};
+use crate::transit::{Ride, RideColour, Ways};
 use crate::walk::Place;
 
 /// The colour of a line for which neither the routing service nor the
@@ -60,17 +61,18 @@ pub struct Target {
     #[serde(serialize_with = "lines_by_id")]
     pub lines: Vec<TargetLine>,
     /// Where the walk on the street ends: the station's entrance, or the
-    /// stop itself.  For a direction it is the target's first platform.
+    /// stop itself.  For a direction without a ride of the routing service
+    /// it is the target's first platform.
     pub entrance: Place,
     /// The seconds from the entrance to the platform.  0 at a stop on the
-    /// street, and for a direction.
+    /// street, and for a direction without a ride of the routing service.
     pub seconds_to_platform: u32,
     /// The time on foot from the start of the ways to the vehicle, in
     /// seconds, with the way from the entrance to the platform: that of the
     /// first way that starts at this target.  It belongs to the request,
     /// not to the target: a client shows it and does not save it.  Left out
     /// when the routing service gives a step there without a time that can
-    /// be read, and for a direction.
+    /// be read, and for a direction without a ride of the routing service.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub walk_seconds: Option<u32>,
     /// The length of that way in metres.  Left out without `walk_seconds`,
@@ -252,19 +254,73 @@ pub fn direction_asked(words: &str) -> Option<Direction> {
     Direction::from_word(&word).or_else(|| Direction::from_word(word.strip_suffix("bound")?))
 }
 
-/// Makes the targets for a direction that the user named in place of a
+/// The trains that become one target for a direction, with their agency.
+pub struct TrainsToward<'t> {
+    agency: Agency<'t>,
+    trains: Trains<'t>,
+}
+
+impl TrainsToward<'_> {
+    /// A place that these trains go to: the last stop of one of them.  The
+    /// way there from the station starts on one of the target's platforms,
+    /// so a routing service that is asked for it names the station's
+    /// entrance.
+    pub fn end(&self) -> Place {
+        self.trains.end.place
+    }
+}
+
+/// The trains of a direction that the user named in place of a
 /// destination, for a user who starts at `start`.
 ///
 /// Each agency gives the trains that leave its station nearest to `start`
 /// in the direction, when that station lies within `STATION_REACH_METRES`.
 /// `Timetable::trains_toward` says which trains they are and which
-/// platforms are taken together.  Each of its entries becomes one target,
-/// with the direction's word as its destination.  The targets of the
-/// nearest station come first.
+/// platforms are taken together.  Each of its entries is one entry here
+/// and becomes one target.  The entries of the nearest station come first.
+pub fn trains_toward<'t>(
+    direction: Direction,
+    start: Place,
+    agencies: &[Agency<'t>],
+) -> Vec<TrainsToward<'t>> {
+    let mut found: Vec<(f64, TrainsToward<'t>)> = Vec::new();
+    for &agency in agencies {
+        let entries = agency
+            .timetable
+            .trains_toward(direction, start, STATION_REACH_METRES);
+        // One distance for the station, so that its entries stay in the
+        // order of the timetable.
+        let metres = entries
+            .iter()
+            .flat_map(|trains| &trains.stops)
+            .map(|stop| metres_between(start, stop.place))
+            .fold(f64::INFINITY, f64::min);
+        for trains in entries {
+            found.push((metres, TrainsToward { agency, trains }));
+        }
+    }
+    // The sort keeps the order of equal distances.
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found.into_iter().map(|(_, trains)| trains).collect()
+}
+
+/// Makes the targets for a direction: one for each entry of `found`, in
+/// that order, with the direction's word as its destination.
 ///
-/// No routing service is asked.  So a target has no entrance and no time
-/// to the platform: the walk ends at its first platform.  It has no walk
-/// from `start` either.
+/// The timetable gives a target its platforms and its lines, and the
+/// routing service its entrance.  `answers` holds the service's ways from
+/// the place where the user starts to `end` of each entry, in the order of
+/// `found`.  The first ride of an entry's ways that starts on one of its
+/// platforms gives the target the entrance, the time from there to the
+/// platform and the walk from the start, as a ride does in `targets`.  The
+/// ways that leave now come before those of the later time.  A ride from
+/// another platform of the station does not count: the time to the
+/// platform is that of the ride's own platform.
+///
+/// An entry without such a ride, or without an answer, becomes a target
+/// without an entrance and without a time to the platform: the walk ends
+/// at its first platform.  It has no walk from the start either.  The way
+/// of a user who starts far from the station begins with another ride.
 ///
 /// The departures call keeps each line of a target at each of its stops.
 /// A line whose id is the same in both directions leaves a platform in one
@@ -275,53 +331,55 @@ pub fn direction_asked(words: &str) -> Option<Direction> {
 /// A line has the colour that `colours` holds for it, as in `targets`.
 pub fn targets_toward(
     direction: Direction,
-    start: Place,
-    agencies: &[Agency<'_>],
+    found: &[TrainsToward<'_>],
+    answers: &[Ways],
     colours: &LineColours,
 ) -> Vec<Target> {
-    let mut found: Vec<(f64, Target)> = Vec::new();
-    for agency in agencies {
-        let entries = agency
-            .timetable
-            .trains_toward(direction, start, STATION_REACH_METRES);
-        // One distance for the station, so that its targets stay in the
-        // order of the timetable.
-        let metres = entries
-            .iter()
-            .flat_map(|trains| &trains.stops)
-            .map(|stop| metres_between(start, stop.place))
-            .fold(f64::INFINITY, f64::min);
-        for trains in entries {
-            let Some(&first) = trains.stops.first() else {
-                continue;
-            };
-            let name = match agency.timetable.station_name(first) {
-                Some(station) if trains.stops.len() > 1 => station,
-                _ => &first.name,
-            };
-            let target = Target {
-                stop: stop_rows(name),
-                via: agency.via.unwrap_or("train").to_string(),
-                destination: direction.word().to_string(),
-                agency: agency.code.to_string(),
-                stop_id: first.id.clone(),
-                stop_ids: trains.stops.iter().map(|stop| stop.id.clone()).collect(),
-                lines: trains
-                    .lines
-                    .iter()
-                    .map(|line| target_line(agency.code, line, colours))
-                    .collect(),
-                entrance: rounded(first.place),
-                seconds_to_platform: 0,
-                walk_seconds: None,
-                walk_metres: None,
-            };
-            found.push((metres, target));
-        }
+    let mut targets = Vec::new();
+    for (index, TrainsToward { agency, trains }) in found.iter().enumerate() {
+        let Some(&first) = trains.stops.first() else {
+            continue;
+        };
+        let name = match agency.timetable.station_name(first) {
+            Some(station) if trains.stops.len() > 1 => station,
+            _ => &first.name,
+        };
+        let starts_here = |ride: &&Ride| {
+            agency.timetable.is_agency(&ride.agency)
+                && agency
+                    .timetable
+                    .boarding(&ride.line, ride.from, ride.to)
+                    .is_some_and(|boarding| {
+                        trains.stops.iter().any(|stop| stop.id == boarding.stop.id)
+                    })
+        };
+        let ride = answers.get(index).and_then(|ways| {
+            ways.leaving_now
+                .iter()
+                .chain(&ways.leaving_later)
+                .find(starts_here)
+        });
+        let entrance = ride.and_then(|ride| ride.entrance);
+        let walk = ride.and_then(|ride| ride.walk_to_ride);
+        targets.push(Target {
+            stop: stop_rows(name),
+            via: agency.via.unwrap_or("train").to_string(),
+            destination: direction.word().to_string(),
+            agency: agency.code.to_string(),
+            stop_id: first.id.clone(),
+            stop_ids: trains.stops.iter().map(|stop| stop.id.clone()).collect(),
+            lines: trains
+                .lines
+                .iter()
+                .map(|line| target_line(agency.code, line, colours))
+                .collect(),
+            entrance: rounded(entrance.map_or(first.place, |entrance| entrance.place)),
+            seconds_to_platform: entrance.map_or(0, |entrance| entrance.seconds_to_platform),
+            walk_seconds: walk.map(|walk| walk.seconds),
+            walk_metres: walk.and_then(|walk| walk.metres),
+        });
     }
-    // The sort keeps the order of equal distances.
-    found.sort_by(|a, b| a.0.total_cmp(&b.0));
-    found.into_iter().map(|(_, target)| target).collect()
+    targets
 }
 
 /// A ride whose agency has a timetable here, with the stop and the line
