@@ -59,6 +59,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // A debug build is an app of its own on the watch, beside a
+            // release.  The two are signed by different keys, and a watch
+            // does not install one over the other under one id.
+            applicationIdSuffix = ".debug"
+        }
         release {
             // A release build goes to other people's watches.  It holds
             // neither the developer's own targets nor the sample targets.

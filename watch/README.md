@@ -546,6 +546,11 @@ Run these in `watch/`:
 - `./gradlew :app:installDebug` installs the app on a watch that is
   connected over adb.
 
+A debug build has the id `com.bonsai.departsync.debug` and the name
+"departsync debug".  A release has the id `com.bonsai.departsync` and
+the name "departsync".  So the watch holds both side by side, each
+with its own targets, permissions and kept logos.
+
 ### A release build
 
 `./gradlew :app:bundleRelease` builds
@@ -575,9 +580,11 @@ A release build takes the server's address and the access token as a
 debug build does.  Without `departsync.server` the app asks the watch
 itself, which is of no use on another person's watch.
 
-A watch does not install a build over one that another key signed.
-The installed app has to be removed first, and the targets that were
-set up on the watch go with it.
+A watch does not install a release over one that another key signed.
+Google Play signs the app that it delivers with a key of its own, so
+a release that is installed over adb and the app from Google Play do
+not replace each other.  The installed one has to be removed first,
+and the targets that were set up in it go with it.
 
 Google Play takes each version code once.  Raise `versionCode` in
 `app/build.gradle.kts` for each bundle that is uploaded.

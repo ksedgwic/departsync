@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A debug build is installed beside a release.  The name tells the two apart in the watch's list of apps. -->
+    <string name="app_name">departsync debug</string>
+</resources>
